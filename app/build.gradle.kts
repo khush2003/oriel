@@ -179,7 +179,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Fake MediaCodec decoders, so ExoPlayer can play a live stream under Robolectric.
     testImplementation("androidx.media3:media3-test-utils-robolectric:1.11.1")
-    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.76.0")
     testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.76.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
