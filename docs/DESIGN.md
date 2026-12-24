@@ -105,7 +105,7 @@ Every visual change needs screenshots in the pull request, dark and light (see "
   inline. Titles are heavier and tighter, as iOS's are.
 - Colours come from the theme and `themePalette()`. Primary is white on dark and black on light,
   not a brand colour; red is for LIVE and destructive actions only. Support dark and light; test both.
-- The **accent** (`accent()`, chosen in Settings, coral from the app icon by default) marks state:
+- The **accent** (`accent()`, chosen in Settings, coral by default) marks state:
   a switch that's on, the tick on a choice, watch progress, an unread dot, and it colours the
   wash behind a page with no picture to take light from. Buttons, chips and the tab bar stay primary;
   tiles never take it. Over a video or artwork use `accentOnMedia()`. The player's scrubber stays

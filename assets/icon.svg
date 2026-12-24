@@ -1,13 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">
-  <!-- Oriel's mark: an arched window half full of liquid. Mirrors the launcher icon in app/src/main/res/drawable. -->
+  <!-- Oriel's mark: a tilted O, thick at the sides and thin at the ends. Mirrors the launcher icon in app/src/main/res/drawable. -->
   <defs>
-    <radialGradient id="bg" cx="38" cy="30" r="78" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFA06B"/><stop offset=".5" stop-color="#FF6B47"/><stop offset="1" stop-color="#E23B2E"/></radialGradient>
-    <linearGradient id="pane" x1="40" y1="29" x2="68" y2="62" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFF" stop-opacity=".5"/><stop offset="1" stop-color="#FFF" stop-opacity=".14"/></linearGradient>
-    <linearGradient id="rim" x1="38" y1="30" x2="64" y2="56" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFF" stop-opacity=".85"/><stop offset="1" stop-color="#FFF" stop-opacity="0"/></linearGradient>
-    <linearGradient id="liquid" x1="40" y1="52" x2="66" y2="80" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFF"/><stop offset="1" stop-color="#FFE6DA"/></linearGradient>
+    <radialGradient id="bg" cx="44" cy="30" r="84" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#232326"/><stop offset=".6" stop-color="#111113"/><stop offset="1" stop-color="#08080A"/></radialGradient>
+    <linearGradient id="o" x1="40" y1="30" x2="68" y2="80" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFF"/><stop offset="1" stop-color="#C9C9D1"/></linearGradient>
   </defs>
   <rect x="18" y="18" width="72" height="72" rx="16.5" fill="url(#bg)"/>
-  <path fill="url(#pane)" d="M54,28.5C65.6,28.5 73.5,37 73.5,48.5V70C73.5,75.5 69.5,79.5 64,79.5H44C38.5,79.5 34.5,75.5 34.5,70V48.5C34.5,37 42.400,28.5 54,28.5Z"/>
-  <path fill="none" stroke="url(#rim)" stroke-width="1.2" d="M54,29.1C65.2,29.1 72.9,37.3 72.9,48.5V70C72.9,75.2 69.2,78.9 64,78.9H44C38.8,78.9 35.1,75.2 35.1,70V48.5C35.1,37.3 42.8,29.1 54,29.1Z"/>
-  <path fill="url(#liquid)" d="M34.5,56.5C40.5,50.5 47.5,50.5 54,55.5C60.5,60.5 67.5,60.5 73.5,54.5V70C73.5,75.5 69.5,79.5 64,79.5H44C38.5,79.5 34.5,75.5 34.5,70Z"/>
+  <path transform="rotate(-14 54 54)" fill="url(#o)" fill-rule="evenodd" d="M54,30A23,24 0,1 0,54 78A23,24 0,1 0,54 30Z M54,32.2A12.5,21.8 0,1 1,54 75.8A12.5,21.8 0,1 1,54 32.2Z"/>
 </svg>

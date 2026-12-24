@@ -5,27 +5,14 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:pathData="M54,28.5C65.6,28.5 73.5,37 73.5,48.5V70C73.5,75.5 69.5,79.5 64,79.5H44C38.5,79.5 34.5,75.5 34.5,70V48.5C34.5,37 42.400,28.5 54,28.5Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="40" android:startY="29" android:endX="68" android:endY="62"
-                android:startColor="#80FFFFFF" android:endColor="#24FFFFFF" />
-        </aapt:attr>
-    </path>
-    <path
-        android:pathData="M54,29.1C65.2,29.1 72.9,37.3 72.9,48.5V70C72.9,75.2 69.2,78.9 64,78.9H44C38.8,78.9 35.1,75.2 35.1,70V48.5C35.1,37.3 42.8,29.1 54,29.1Z"
-        android:strokeWidth="1.2"
-        android:fillColor="#00000000">
-        <aapt:attr name="android:strokeColor">
-            <gradient android:type="linear" android:startX="38" android:startY="30" android:endX="64" android:endY="56"
-                android:startColor="#D9FFFFFF" android:endColor="#00FFFFFF" />
-        </aapt:attr>
-    </path>
-    <path
-        android:pathData="M34.5,56.5C40.5,50.5 47.5,50.5 54,55.5C60.5,60.5 67.5,60.5 73.5,54.5V70C73.5,75.5 69.5,79.5 64,79.5H44C38.5,79.5 34.5,75.5 34.5,70Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="40" android:startY="52" android:endX="66" android:endY="80"
-                android:startColor="#FFFFFFFF" android:endColor="#FFFFE6DA" />
-        </aapt:attr>
-    </path>
+    <group android:pivotX="54" android:pivotY="54" android:rotation="-14">
+        <path
+            android:pathData="M54,30A23,24 0,1 0,54 78A23,24 0,1 0,54 30Z M54,32.2A12.5,21.8 0,1 1,54 75.8A12.5,21.8 0,1 1,54 32.2Z"
+            android:fillType="evenOdd">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="40" android:startY="30" android:endX="68" android:endY="80"
+                    android:startColor="#FFFFFFFF" android:endColor="#FFC9C9D1" />
+            </aapt:attr>
+        </path>
+    </group>
 </vector>
