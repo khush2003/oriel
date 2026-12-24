@@ -1,14 +1,23 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center"><img src="assets/hero.webp" alt="Oriel: a fluid, open-source YouTube client for Android. Three phones show a video page, Home and a Short."></p>
 
 # Oriel
 
-A YouTube client for Android, written in Kotlin with Jetpack Compose and Media3. It's for watching videos, not music, and its interface is iOS-like: liquid glass, a floating tab bar, large titles, rubber-band overscroll and press-and-hold menus. The design follows [BitChord](https://github.com/kushagrasinghx/BitChord).
+A YouTube client for Android with a liquid glass interface. Pages grow out of what you tap and follow your finger, cards take their colour from their pictures, and videos and Shorts load ahead so they open quickly. It's for watching videos, not music, and it works signed out: signing in is optional and brings in your own home feed, subscriptions, playlists, likes and history.
 
-Oriel works signed out. Signing in is optional and brings in your own home feed, subscriptions, playlists, likes and history.
+**[Get the latest release](https://github.com/khush2003/oriel/releases/latest)** · Android 8 or newer · Free, GPL-3.0, no ads
 
-Made by [khush2003](https://github.com/khush2003). Oriel is an independent project. It is not affiliated with, endorsed by or connected to YouTube or Google.
+Oriel is an independent project made by [khush2003](https://github.com/khush2003). It is not affiliated with, endorsed by or connected to YouTube or Google.
 
-Oriel is in beta. APKs are on the [releases page](https://github.com/khush2003/oriel/releases), and the app offers newer versions itself.
+<p align="center"><img src="assets/screens.webp" alt="Following, comments over a video, the You page in light mode, and Appearance settings"></p>
+
+<sub>Rendered from Oriel's own interface code. The videos, channels, comments and pictures are invented.</sub>
+
+## Install
+
+1. On your phone, open the [latest release](https://github.com/khush2003/oriel/releases/latest) and download `Oriel-…-arm64-v8a.apk`. If it won't install, use the `universal` one.
+2. Open the file, and allow your browser to install apps if Android asks.
+
+Oriel offers newer versions itself. [Obtainium](https://github.com/ImranR98/Obtainium) works too: add `https://github.com/khush2003/oriel`. To check a download first, see [Checking a release](docs/RELEASING.md#checking-a-release).
 
 ## Features
 
@@ -16,26 +25,26 @@ Oriel is in beta. APKs are on the [releases page](https://github.com/khush2003/o
 - **Background play.** Sound carries on with the screen off, from the notification, Bluetooth and Android Auto, or in Android's picture-in-picture.
 - **Quality.** 144p to 2160p, set per network, with a data saver. Auto adapts as it plays. Audio tracks (original language preferred), captions with auto-translate, speed, loop and a sleep timer.
 - **No ad breaks.**
-- **Watch page.** Description, comments with replies and sorting, chapters, the playlist panel, related videos and Autoplay.
+- **Watch page.** Description, chapters you can tap, comments with replies and sorting (signed in, you can write them too), the playlist panel, related videos and Autoplay.
 - **Shorts.** A vertical pager with comments, sounds and scrubbing.
 - **Search.** Suggestions, recent searches, voice, and all of YouTube's filters.
-- **Home and Subscriptions.** YouTube's own feeds when signed in, and feeds that work signed out. Videos you've watched stay out of them.
+- **Home and Following.** YouTube's own feeds when signed in, and feeds that work signed out. Videos you've watched stay out of them.
 - **Channels and playlists.** Channel tabs, sorting and About; playlists you can play, shuffle and save; local playlists you can rename and reorder.
 - **Library.** History you can search and pause, Watch later, likes, playlists and a notifications inbox. Changes work offline; signed in, they're mirrored to your account, and what you watch reaches your YouTube history.
 - **Accounts.** A Guest and several signed-in accounts, each with its own library.
 - **Phones and tablets.**
 - **Community extras.** SponsorBlock and Return YouTube Dislike; both can be turned off.
-- **Appearance.** Light and dark themes. Liquid glass and liquid motion each have a switch, as do Reduce motion and Reduce transparency.
+- **Appearance.** Light, dark and true black, with seven accent colours. Liquid glass and liquid motion each have a switch, as do Reduce motion and Solid surfaces.
 
 ## What it doesn't do
 
 - Downloads, Premium unlocking and getting around YouTube's bot checks or region locks: never ([`docs/SCOPE.md`](docs/SCOPE.md)).
-- Posting comments, casting, push notifications, live chat, uploading: not supported.
+- Casting, push notifications, live chat, uploading: not supported.
 - Google can block sign-in inside apps at any time; Oriel works signed out.
 
 ## Building
 
-JDK 17 runs Gradle, with Android SDK platform 37. Tests also need JDK 21, which Gradle downloads.
+Oriel is written in Kotlin with Jetpack Compose and Media3. JDK 17 runs Gradle, with Android SDK platform 37. Tests also need JDK 21, which Gradle downloads.
 
 ```sh
 ./gradlew :app:assembleDebug     # app/build/outputs/apk/debug/
@@ -58,6 +67,6 @@ Start with [`CONTRIBUTING.md`](CONTRIBUTING.md), then [`docs/SCOPE.md`](docs/SCO
 
 Oriel © 2026 [khush2003](https://github.com/khush2003). It's free software under the GNU GPL v3.0 only (`LICENSE`), with additional attribution terms under the GPL's section 7 (`NOTICE`). In short, you can use, study, change and share Oriel, including commercially, as long as you keep the source open under the same terms, keep the credit to khush2003 (in the app's About screen and in your README or store listing), and give a modified version its own name, icon and app ID. The name and logo aren't covered by the licence; see `TRADEMARKS.md`.
 
-Oriel uses InnerTubeX (GPL-3.0) and adapts code from BitChord (GPL-3.0); those parts stay under their authors' terms. The liquid-glass backdrop is Kyant's library (Apache-2.0), and those files keep its header. `THIRD_PARTY.md` lists every source, library, font and data set with its licence; licence texts are in `LICENSES/`.
+Oriel uses InnerTubeX (GPL-3.0), and adapts code and design from [BitChord](https://github.com/kushagrasinghx/BitChord) (GPL-3.0); those parts stay under their authors' terms. The liquid-glass backdrop is Kyant's library (Apache-2.0), and those files keep its header. `THIRD_PARTY.md` lists every source, library, font and data set with its licence; licence texts are in `LICENSES/`.
 
 YouTube's Terms of Service don't permit access through unofficial clients. Oriel talks to the same internal APIs as YouTube's own apps and website, and it doesn't show ads. Use it at your own risk: an account you sign in with could be restricted.

@@ -2,20 +2,9 @@
 
 Oriel is a small project, so the plan is too.
 
-## Now: 1.0.0
+## Now: 1.1, 1.2, …
 
-The repository is public, and builds before 1.0 are `1.0.0-beta.N` pre-releases. The focus is
-fixes and the important things, so that 1.0 is stable enough to use every day:
-
-- Crash and playback bugs fixed; errors that say why a video won't play
-- A polish pass on the main screens: Home, the player, Shorts, Search, You
-- README screenshots
-
-Issues for it are in the **1.0.0** milestone.
-
-## Later: 1.1, 1.2, …
-
-After 1.0, things ship when they're ready: a feature release (`1.1.0`) every week or two,
+Things ship when they're ready: a feature release (`1.1.0`) every week or two,
 hotfixes (`1.1.1`) when something breaks, and a beta first (`1.2.0-beta.1`) when a change is big.
 Issues go in the **Later** milestone. In no particular order:
 
