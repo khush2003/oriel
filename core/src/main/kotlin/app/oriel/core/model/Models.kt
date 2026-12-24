@@ -325,6 +325,8 @@ data class Comment(
     val isArtist: Boolean = false,
     val isCreator: Boolean = false,
     val isReply: Boolean = false,
+    /** What an answer to it is sent with; null when signed out or replies are off. */
+    val replyToken: String? = null,
 )
 
 @Serializable
@@ -337,6 +339,8 @@ data class CommentsPage(
     val continuation: String? = null,
     val sort: List<SortOption> = emptyList(),
     val disabledReason: String? = null,
+    /** What a new comment is sent with; null when signed out or comments can't be written. */
+    val writeToken: String? = null,
 )
 
 // ---- search ------------------------------------------------------------------------------

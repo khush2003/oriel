@@ -207,7 +207,7 @@ fun ActionPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        if (icon != null) Icon(icon, null, tint = content, modifier = Modifier.size(if (large) 18.dp else 19.dp))
+        if (icon != null) Icon(icon, null, tint = content, modifier = Modifier.size(if (large) 18.dp else 16.dp))
         if (icon != null && text != null) Spacer(Modifier.width(if (large) 8.dp else 6.dp))
         if (text != null) Text(text, style = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
     }
@@ -300,7 +300,7 @@ private fun LiquidSubscribePill(subscribed: Boolean, onClick: () -> Unit, modifi
         horizontalArrangement = Arrangement.Center,
     ) {
         if (subscribed) {
-            Icon(OrielIcons.Bell, null, tint = content, modifier = Modifier.size(if (large) 18.dp else 19.dp).graphicsLayer { transformOrigin = TransformOrigin(0.5f, 0.1f); rotationZ = ring.value })
+            Icon(OrielIcons.Bell, null, tint = content, modifier = Modifier.size(if (large) 18.dp else 16.dp).graphicsLayer { transformOrigin = TransformOrigin(0.5f, 0.1f); rotationZ = ring.value })
             Spacer(Modifier.width(if (large) 8.dp else 6.dp))
         }
         Text(if (subscribed) "Following" else "Follow", style = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge, color = content, maxLines = 1)

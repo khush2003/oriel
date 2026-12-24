@@ -44,6 +44,26 @@ fun blurb(description: String, chapters: Boolean): Blurb {
 
 private fun StringBuilder.tidy(): String = toString().replace(Regex("\n{3,}"), "\n\n").trim()
 
+private const val SHORTEST_LEAD = 24
+
+/** What [description] opens with once its adverts are passed over: a line that holds a link, or stands right above a bare one, is there for the link. */
+fun lead(description: String): String {
+    val lines = description.lines().map(String::trim)
+    fun speaks(i: Int): Boolean {
+        val line = lines[i]
+        val next = lines.getOrNull(i + 1)?.let(URL::find)
+        return line.isNotEmpty() && !URL.containsMatchIn(line) && next?.range?.first != 0 &&
+            !line.startsWith('#') && !line.endsWith(':') && !CHAPTER_LINE.matches(line)
+    }
+    val first = lines.indices.firstOrNull { lines[it].length >= SHORTEST_LEAD && speaks(it) } ?: return ""
+    return (first..lines.lastIndex).takeWhile(::speaks).joinToString(" ") { lines[it] }
+}
+
+private val BARE_COUNT = Regex("""[\d.,]+\s?\p{L}?""")
+
+/** YouTube sometimes sends the count alone ("1.4K"); then it's given its word. */
+fun audience(count: String, live: Boolean): String = if (BARE_COUNT.matches(count)) "$count ${if (live) "watching" else "views"}" else count
+
 private val AGO = Regex("""(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago""")
 private val UNITS = mapOf("second" to "s", "minute" to "m", "hour" to "h", "day" to "d", "week" to "w", "month" to "mo", "year" to "y")
 

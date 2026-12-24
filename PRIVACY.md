@@ -35,7 +35,7 @@ everything it sends, and to whom.
 
 Oriel talks to YouTube the way its website does: to load feeds, search and play videos,
 and, if you sign in, to read and update your account (likes, subscriptions, playlists, watch
-history). The hosts are youtube.com, googlevideo.com (video), ytimg.com, ggpht.com and
+history, and the comments you post, which are public). The hosts are youtube.com, googlevideo.com (video), ytimg.com, ggpht.com and
 googleusercontent.com (images), and accounts.google.com when you sign in. Signed out, YouTube
 gives the app a visitor ID, as it gives a browser, and Oriel sends it back with later requests.
 It also asks youtube.com and ytimg.com for an empty page, without your cookie, to see whether the

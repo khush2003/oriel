@@ -1,7 +1,9 @@
 package app.oriel.ui
 
 import app.oriel.ui.player.BlurbLink
+import app.oriel.ui.player.audience
 import app.oriel.ui.player.blurb
+import app.oriel.ui.player.lead
 import app.oriel.ui.player.moments
 import app.oriel.ui.player.shortAge
 import org.junit.Assert.assertEquals
@@ -33,6 +35,21 @@ class BlurbTest {
 
     @Test fun wordsAfterTheLinksAreTheBodyWhenThereAreNoneBefore() =
         assertEquals("Hello there.", blurb("Shop: https://example.com\nHello there.", chapters = false).body)
+
+    @Test fun leadPassesOverAdverts() {
+        assertEquals("We built a cabin over one winter.", lead(text))
+        assertEquals(
+            "In this video we test the saw on oak. It went badly.",
+            lead("Get 7 days free of the best saw there is\nhttps://example.com/saw\n\nMy links, all in one place:\nUse code CABIN at https://example.com\n#cabin #saw #winter #woodwork\n\nIn this video we test the saw on oak.\nIt went badly.\n0:00 The plan and the saw we chose"),
+        )
+        assertEquals("", lead("Shop: https://example.com"))
+    }
+
+    @Test fun givesABareCountItsWord() {
+        assertEquals("1.4K views", audience("1.4K", live = false))
+        assertEquals("312 watching", audience("312", live = true))
+        assertEquals("1.2M views", audience("1.2M views", live = false))
+    }
 
     @Test fun readsAges() {
         assertEquals("2h", shortAge("2 hours ago"))

@@ -200,9 +200,10 @@ private fun WatchList(
     val mosaic = remember(video.id) { Mosaic() }
     val clear = TAB_BAR_HEIGHT + floatingBarInsets.asPaddingValues().calculateBottomPadding() + 24.dp
     LazyColumn(state = list, modifier = Modifier.fillMaxSize().newPage(video.id), contentPadding = PaddingValues(bottom = clear)) {
-        item(key = "title") { TitleBlock(video, page, palette) }
+        item(key = "title") { TitleBlock(video, palette) }
         item(key = "channel") { ChannelLine(app, video, page?.subscribersText, palette) }
-        item(key = "about") { AboutLines(page, palette, Modifier.onPlaced { onCard("about", it) }) { onOpen("about") } }
+        item(key = "about") { AboutLines(video, page, palette, Modifier.onPlaced { onCard("about", it) }) { onOpen("about") } }
+        if (page != null && page.chapters.size > 1) item(key = "chapters") { ChapterStrip(app, page.chapters, palette) }
         if (page?.commentTeaser != null) item(key = "comments") { CommentsTeaser(page, palette, Modifier.onPlaced { onCard("comments", it) }) { onOpen("comments") } }
         if (playlist != null) playlistPanelItems(app, playlist, current?.id, playlistOpen, { playlistOpen = !playlistOpen }, palette)
         if (related) upNext(app, state, palette, rows) { relatedItems(groups, palette, rows, mosaic) }

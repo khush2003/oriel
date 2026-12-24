@@ -29,6 +29,7 @@ import app.oriel.core.net.Answer
 import app.oriel.core.net.Link
 import app.oriel.core.net.pageClient
 import app.oriel.core.net.streamingClient
+import app.oriel.core.parse.CommentPages
 import app.oriel.core.parse.Pages
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.InnerTubeLogger
@@ -422,7 +423,7 @@ class YouTube(
     /** Related videos beyond the first page. */
     suspend fun relatedMore(token: String): Feed = Pages.continuation(post("next") { put("continuation", token) })
 
-    suspend fun comments(token: String): CommentsPage = Pages.comments(post("next") { put("continuation", token) })
+    suspend fun comments(token: String): CommentsPage = CommentPages.comments(post("next") { put("continuation", token) })
 
     // ---- channels & playlists ------------------------------------------------------------
 

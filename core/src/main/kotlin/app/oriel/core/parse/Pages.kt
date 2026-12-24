@@ -24,8 +24,6 @@ import app.oriel.core.model.ChannelRef
 import app.oriel.core.model.ChannelTab
 import app.oriel.core.model.Chapter
 import app.oriel.core.model.Chip
-import app.oriel.core.model.Comment
-import app.oriel.core.model.CommentsPage
 import app.oriel.core.model.Feed
 import app.oriel.core.model.Item
 import app.oriel.core.model.LikeStatus
@@ -40,7 +38,6 @@ import app.oriel.core.model.ShortInfo
 import app.oriel.core.model.ShortSound
 import app.oriel.core.model.SoundPage
 import app.oriel.core.model.ShortsBatch
-import app.oriel.core.model.SortOption
 import app.oriel.core.model.Video
 import app.oriel.core.model.WatchPage
 import kotlinx.serialization.json.Json
@@ -291,7 +288,7 @@ object Pages {
             }
         val commentsCount = commentsPanel.at("header", "engagementPanelTitleHeaderRenderer", "contextualInfo").text
         // Top / Newest: offered on the watch page's panel now, no longer in the comments' own header.
-        val commentSort = sortOptions(commentsPanel.at("header", "engagementPanelTitleHeaderRenderer", "menu", "sortFilterSubMenuRenderer", "subMenuItems").arr)
+        val commentSort = CommentPages.sortOptions(commentsPanel.at("header", "engagementPanelTitleHeaderRenderer", "menu", "sortFilterSubMenuRenderer", "subMenuItems").arr)
         val description = secondary.at("attributedDescription", "content").string
             ?: root.findFirst("expandableVideoDescriptionBodyRenderer")?.at("attributedDescriptionBodyText", "content").string
 
@@ -553,84 +550,6 @@ object Pages {
             metadata = texts.filterNot { it == ownerLabel || it.startsWith("by ") || it == "Playlist" },
             videos = videos,
             continuation = feed.continuation,
-        )
-    }
-
-    // ---- comments ------------------------------------------------------------------------
-
-    private fun sortOptions(items: List<JsonElement>): List<SortOption> = items.mapNotNull { s ->
-        val token = s.at("serviceEndpoint", "continuationCommand", "token").string
-            ?: s.at("continuation", "reloadContinuationData", "continuation").string
-            ?: return@mapNotNull null
-        SortOption(s["title"].string ?: return@mapNotNull null, token, s["selected"].bool == true)
-    }
-
-    fun comments(root: JsonElement): CommentsPage {
-        val entities = HashMap<String, JsonElement>()
-        root.at("frameworkUpdates", "entityBatchUpdate", "mutations").arr.forEach { m ->
-            val key = m["entityKey"].string ?: return@forEach
-            m["payload"]?.let { entities[key] = it }
-        }
-        val items = root["onResponseReceivedEndpoints"].arr.flatMap { ep ->
-            (ep.at("reloadContinuationItemsCommand", "continuationItems") ?: ep.at("appendContinuationItemsAction", "continuationItems")).arr
-        }
-        var countText: String? = null
-        var sort = emptyList<SortOption>()
-        var disabled: String? = null
-        var continuation: String? = null
-        val comments = ArrayList<Comment>()
-        for (item in items) {
-            when (item.rendererKey) {
-                "commentsHeaderRenderer" -> {
-                    val h = item.renderer
-                    countText = h["countText"].text ?: h["commentsCount"].text
-                    sort = sortOptions(h.at("sortMenu", "sortFilterSubMenuRenderer", "subMenuItems").arr)
-                }
-                "commentThreadRenderer" -> {
-                    val t = item.renderer
-                    val vm = t.at("commentViewModel", "commentViewModel") ?: t["commentViewModel"]
-                    val repliesToken = t.at("replies", "commentRepliesRenderer", "subThreads").arr.firstNotNullOfOrNull {
-                        it.at("continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token").string
-                    } ?: t.at("replies", "commentRepliesRenderer", "contents").arr.firstNotNullOfOrNull {
-                        it.at("continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token").string
-                    }
-                    commentFrom(vm, entities, repliesToken, isReply = false)?.let(comments::add)
-                }
-                "commentViewModel" -> commentFrom(item.renderer, entities, null, isReply = true)?.let(comments::add)
-                "continuationItemRenderer" -> {
-                    val c = item.renderer
-                    continuation = c.at("continuationEndpoint", "continuationCommand", "token").string
-                        ?: c.at("button", "buttonRenderer", "command", "continuationCommand", "token").string
-                }
-                "messageRenderer" -> disabled = item.renderer["text"].text
-            }
-        }
-        return CommentsPage(countText, comments, continuation, sort, disabled)
-    }
-
-    private fun commentFrom(vm: JsonElement?, entities: Map<String, JsonElement>, repliesToken: String?, isReply: Boolean): Comment? {
-        val key = vm["commentKey"].string ?: return null
-        val entity = entities[key]?.get("commentEntityPayload") ?: return null
-        val props = entity["properties"]
-        val author = entity["author"]
-        val toolbar = entity["toolbar"]
-        val toolbarState = vm["toolbarStateKey"].string?.let { entities[it]?.get("engagementToolbarStateEntityPayload") }
-        return Comment(
-            id = props["commentId"].string ?: key,
-            author = author["displayName"].string ?: "",
-            authorAvatar = author["avatarThumbnailUrl"].string,
-            authorChannelId = author["channelId"].string,
-            text = props.at("content", "content").string ?: "",
-            published = props["publishedTime"].string,
-            likes = toolbar["likeCountNotliked"].string?.takeIf { it.isNotBlank() && it != "0" },
-            replyCount = toolbar["replyCount"].string?.filter(Char::isDigit)?.toIntOrNull() ?: 0,
-            repliesToken = repliesToken,
-            pinned = vm["pinnedText"] != null,
-            hearted = toolbarState["heartState"].string == "TOOLBAR_HEART_STATE_HEARTED",
-            verified = author["isVerified"].bool == true,
-            isArtist = author["isArtist"].bool == true,
-            isCreator = author["isCreator"].bool == true,
-            isReply = isReply || (props["replyLevel"].long ?: 0L) > 0L,
         )
     }
 

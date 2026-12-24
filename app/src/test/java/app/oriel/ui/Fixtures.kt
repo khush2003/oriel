@@ -1,5 +1,8 @@
 package app.oriel.ui
 
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import app.oriel.core.Storyboard
 import app.oriel.core.model.Channel
 import app.oriel.core.model.ChannelRef
@@ -16,6 +19,9 @@ import app.oriel.core.model.Video
 import app.oriel.core.model.WatchPage
 import app.oriel.ui.player.CommentsState
 import app.oriel.ui.player.WatchState
+
+/** The watch page's description, by what a tap on it does. */
+internal val opensDescription = SemanticsMatcher("opens the description") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open the description" }
 
 /** An invented catalogue for screenshots: every title, name and comment here is original placeholder text. */
 object Fixtures {
@@ -76,6 +82,7 @@ object Fixtures {
     )
 
     val chapters = listOf(Chapter("Intro", 0), Chapter("Picking the spot", 62_000), Chapter("Foundations", 245_000), Chapter("Walls and roof", 610_000), Chapter("First night", 980_000))
+        .mapIndexed { i, part -> part.copy(thumbnail = "https://i.ytimg.com/vi/chapter$i/hqdefault.jpg") }
 
     val watch: WatchState get() {
         val v = video(0).copy(durationSec = 1260)

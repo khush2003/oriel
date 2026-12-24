@@ -1,13 +1,23 @@
 package app.oriel.ui.player
 
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import app.oriel.core.YouTube
+import app.oriel.core.model.AccountInfo
 import app.oriel.core.model.Comment
 import app.oriel.core.model.CommentsPage
 import app.oriel.core.model.SortOption
+import app.oriel.core.parse.CommentRefused
+import app.oriel.core.writeComment
+import app.oriel.core.writeReply
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +43,9 @@ data class CommentsState(
     val repliesContinuation: String? = null,
     val loadingReplies: Boolean = false,
     val repliesFailed: Boolean = false,
+    /** The comment being answered; null while what's written is a comment of its own. */
+    val answering: Comment? = null,
+    val sending: Boolean = false,
 )
 
 /** The comments under one video or Short: their order, their pages, and one open thread of replies. */
@@ -47,11 +60,15 @@ class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) 
     private var repliesJob: Job? = null
     private var firstToken: String? = null
 
+    /** What's being written. Kept while the panel is closed, gone with the video. */
+    var draft by mutableStateOf(TextFieldValue())
+
     fun clear(to: CommentsState = CommentsState()) {
         job?.cancel()
         moreJob?.cancel()
         repliesJob?.cancel()
         firstToken = null
+        draft = TextFieldValue()
         _state.value = to
     }
 
@@ -69,25 +86,26 @@ class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) 
         closeReplies()
         _state.update { it.copy(loading = true, loadingMore = false, moreFailed = false, error = null, failed = false, comments = if (it.sort.isEmpty()) emptyList() else it.comments) }
         job = scope.launch {
-            val p = answer(token)
+            val p = ask(token)
             if (p == null) {
                 _state.update { it.copy(loading = false, failed = true, error = "Couldn't load comments", sort = previousSort ?: it.sort) }
             } else {
                 _state.update {
-                    CommentsState(page = p, comments = p.comments, continuation = p.continuation, sort = p.sort.ifEmpty { it.sort }.ifEmpty { sort }, error = p.disabledReason)
+                    CommentsState(page = p, comments = p.comments, continuation = p.continuation,
+                        sort = p.sort.ifEmpty { it.sort }.ifEmpty { sort }, error = p.disabledReason, answering = it.answering, sending = it.sending)
                 }
             }
         }
     }
 
-    private suspend fun answer(token: String): CommentsPage? = withContext(Dispatchers.IO) { runCatching { yt.comments(token) }.getOrNull() }
+    private suspend fun ask(token: String): CommentsPage? = withContext(Dispatchers.IO) { runCatching { yt.comments(token) }.getOrNull() }
 
     fun loadMore() {
         val token = _state.value.continuation ?: return
         if (_state.value.loadingMore) return
         _state.update { it.copy(loadingMore = true, moreFailed = false) }
         moreJob = scope.launch {
-            val more = answer(token)
+            val more = ask(token)
             _state.update {
                 if (it.continuation != token) it
                 else if (more == null) it.copy(loadingMore = false, moreFailed = true)
@@ -125,7 +143,7 @@ class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) 
     }
 
     private suspend fun addReplies(threadId: String, token: String) {
-        val page = answer(token)
+        val page = ask(token)
         // Another thread may have been opened meanwhile; these aren't its replies.
         _state.update {
             when {
@@ -140,4 +158,53 @@ class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) 
         repliesJob?.cancel()
         _state.update { it.copy(thread = null, replies = emptyList(), repliesContinuation = null, loadingReplies = false, repliesFailed = false) }
     }
+
+    // ---- writing ---------------------------------------------------------------------------
+
+    /** Turns what's written into an answer to [comment], or with null back into a comment. */
+    fun answer(comment: Comment?) {
+        val before = _state.value.answering?.let(::mention).orEmpty()
+        val mention = comment?.let(::mention).orEmpty()
+        val text = mention + draft.text.removePrefix(before)
+        draft = TextFieldValue(text, TextRange(text.length))
+        _state.update { it.copy(answering = comment) }
+    }
+
+    /** An answer to a reply sits in the same thread, so it names who it's for. */
+    private fun mention(comment: Comment) = if (comment.isReply) "@${comment.author.removePrefix("@")} " else ""
+
+    /** Sends what's written as [me]. [onDone] hears null once it's up, or why it isn't; the words are kept then. */
+    fun send(me: AccountInfo?, onDone: (String?) -> Unit) {
+        val now = _state.value
+        val text = draft.text.trim()
+        val to = now.answering
+        val token = (if (to != null) to.replyToken else now.page?.writeToken) ?: return
+        if (text.isEmpty() || now.sending) return
+        val page = firstToken
+        _state.update { it.copy(sending = true) }
+        scope.launch {
+            // Once asked for it's seen through: closing the comments doesn't leave it half sent.
+            val sent = withContext(Dispatchers.IO + NonCancellable) {
+                runCatching { if (to != null) yt.writeReply(token, text) else yt.writeComment(token, text) }
+            }
+            if (firstToken != page) return@launch
+            sent.onSuccess { put(it ?: written(text, me, to != null), to); draft = TextFieldValue() }
+            _state.update { it.copy(sending = false, answering = if (sent.isSuccess) null else it.answering) }
+            onDone(sent.exceptionOrNull()?.let { (it as? CommentRefused)?.message ?: "Couldn't post your comment" })
+        }
+    }
+
+    /** Shows [mine] where it was written: first of the comments, or last in the thread it answers. */
+    private fun put(mine: Comment, to: Comment?) = _state.update { s ->
+        if (to == null) return@update s.copy(comments = listOf(mine) + s.comments, error = null)
+        val open = s.thread
+        val inOpen = open != null && (open.id == to.id || s.replies.any { it.id == to.id })
+        val parent = if (inOpen) open else to
+        val counted = s.comments.map { if (it.id == parent.id) it.copy(replyCount = it.replyCount + 1) else it }
+        if (inOpen) s.copy(comments = counted, replies = s.replies + mine)
+        else s.copy(comments = counted, thread = parent, replies = listOf(mine), repliesContinuation = parent.repliesToken, loadingReplies = false, repliesFailed = false)
+    }
+
+    private fun written(text: String, me: AccountInfo?, reply: Boolean) =
+        Comment("mine${System.nanoTime()}", me?.handle ?: me?.name.orEmpty(), me?.avatar, text = text, published = "Just now", isReply = reply)
 }

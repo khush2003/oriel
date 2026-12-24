@@ -23,10 +23,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,53 +44,47 @@ import app.oriel.ui.components.rowLine
 import app.oriel.ui.components.veil
 import app.oriel.ui.theme.ArtworkPalette
 import app.oriel.ui.theme.CardPress
+import app.oriel.ui.theme.LiveRed
 import app.oriel.ui.theme.TilePress
 
 
-private val LINE_BREAKS = Regex("\\s*\n\\s*")
-
 /**
- * What the video is about, set on the page itself: the start of what its author says, and what
- * else there is to find. A tap opens the whole of it ([AboutPanel]).
+ * What the video is about, set on the page itself: how many watched and when, then the first
+ * thing its author says of it. A tap opens the whole of it ([AboutPanel]).
  */
 @Composable
-internal fun AboutLines(page: WatchPage?, palette: ArtworkPalette, modifier: Modifier, onClick: () -> Unit) {
-    val parts = remember(page?.description, page?.chapters?.isEmpty()) { page?.blurb() }
+internal fun AboutLines(video: Video, page: WatchPage?, palette: ArtworkPalette, modifier: Modifier, onClick: () -> Unit) {
+    val lead = remember(page?.description) { lead(page?.description.orEmpty()) }
+    val ink = palette.onBackground
     Column(
         Modifier.fillMaxWidth().then(modifier).clickable(null, CardPress, enabled = page != null, onClickLabel = "Open the description", onClick = onClick)
-            .padding(horizontal = PAGE_GUTTER, vertical = 8.dp),
+            .padding(horizontal = PAGE_GUTTER, vertical = 10.dp),
     ) {
-        when {
-            page == null -> {
-                SkeletonLine(0.95f, height = 11.dp)
-                SkeletonLine(0.6f, height = 11.dp, modifier = Modifier.padding(top = 8.dp))
-            }
-            !parts?.body.isNullOrEmpty() -> Text(
-                parts.body.replace(LINE_BREAKS, "  "), style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp), color = palette.onBackground.copy(alpha = 0.9f),
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (video.isLive) Text(
+                "LIVE", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.W700), color = Color.White,
+                modifier = Modifier.padding(end = 8.dp).background(LiveRed, RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
             )
-        }
-        Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            val facts = listOfNotNull((page?.viewCountShort ?: video.viewsText)?.let { audience(it, video.isLive) }, page?.relativeDate ?: video.publishedText)
             Text(
-                contents(page, parts), style = MaterialTheme.typography.labelLarge, color = palette.onBackground.copy(alpha = QUIET),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                facts.joinToString("  ·  "), style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
-            Icon(OrielIcons.Chevron, null, tint = palette.onBackground.copy(alpha = QUIET), modifier = Modifier.padding(start = 6.dp).size(11.dp))
+            if (page != null) Icon(OrielIcons.Chevron, null, tint = ink.copy(alpha = QUIET), modifier = Modifier.padding(start = 6.dp).size(11.dp))
+        }
+        if (page == null) {
+            SkeletonLine(0.95f, height = 11.dp, modifier = Modifier.padding(top = 10.dp))
+            SkeletonLine(0.6f, height = 11.dp, modifier = Modifier.padding(top = 8.dp))
+        } else if (lead.isNotEmpty()) {
+            Text(
+                lead, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp), color = ink.copy(alpha = QUIET),
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
 
 private fun WatchPage.blurb(): Blurb = blurb(description.orEmpty(), chapters = chapters.isNotEmpty())
-
-private fun contents(page: WatchPage?, parts: Blurb?): String {
-    val chapters = page?.chapters?.size ?: 0
-    val links = parts?.links?.size ?: 0
-    return listOfNotNull(
-        "About",
-        if (chapters > 0) (if (chapters == 1) "1 chapter" else "$chapters chapters") else null,
-        if (links > 0) (if (links == 1) "1 link" else "$links links") else null,
-    ).joinToString("  ·  ")
-}
 
 /** The whole description: its figures, what the author says, the chapters, their links, and whatever they put after those. */
 @Composable

@@ -19,11 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.oriel.core.model.Channel
@@ -40,29 +39,18 @@ import app.oriel.ui.components.SubscribePill
 import app.oriel.ui.components.VerifiedBadge
 import app.oriel.ui.theme.ArtworkPalette
 import app.oriel.ui.theme.CardPress
-import app.oriel.ui.theme.LiveRed
 import app.oriel.util.Format
 
-/** What it's called, then how many watched and since when. */
 @Composable
-internal fun TitleBlock(video: Video, page: WatchPage?, palette: ArtworkPalette) {
-    val figures = listOfNotNull(page?.viewCountShort ?: video.viewsText, page?.relativeDate ?: video.publishedText).joinToString(" · ")
+internal fun TitleBlock(video: Video, palette: ArtworkPalette) {
     Column(Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER).padding(top = 16.dp, bottom = 6.dp)) {
         if (video.title.isNotEmpty()) {
             Text(
-                video.title, style = MaterialTheme.typography.headlineMedium, color = palette.onBackground, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                video.title, style = MaterialTheme.typography.headlineMedium.copy(lineBreak = LineBreak.Heading), color = palette.onBackground, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() },
             )
         } else {
             SkeletonLine(0.8f, height = 22.dp)
-        }
-        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (video.isLive) Text(
-                "LIVE", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.W700), color = Color.White,
-                modifier = Modifier.padding(end = 8.dp).clip(RoundedCornerShape(6.dp)).background(LiveRed).padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-            // Its line is kept while it's on its way, so nothing under it moves.
-            Text(figures, style = MaterialTheme.typography.bodyMedium, color = palette.onBackground.copy(alpha = QUIET), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -654,7 +654,7 @@ class ScreenshotTest {
     }
 
     @Test fun description() = shoot("28_description", setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onNode(hasText("About", substring = true)).performClick()
+        rule.onNode(opensDescription).performClick()
     })
 
     @Test fun timedComments() = shoot("28b_timed", setup = { it.sheet.progress.snapTo(1f) }, after = {

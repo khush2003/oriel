@@ -38,10 +38,10 @@ Every visual change needs screenshots in the pull request, dark and light (see "
   lens (`glassSurface(lens = …)`), moved without recomposing.
 - Pages take their light from what they show (`Ambient.kt`), brightest at the top and gone as it scrolls.
   The watch page is lit by its video the same way: what's said about it sits on the page itself, not in grey boxes.
-- **The watch page** reads down: title, channel, a card for the description and one for the
-  comments, what's next. What can be done with the video is on its own dock
-  (`ActionsDock.kt`). Both cards open as panels under the picture, which plays on (`AboutVideo.kt`,
-  `Comments.kt`). Panels are for reading: mostly opaque, body text at 23sp lines, replies in place; those that name a moment can follow the video.
+- **The watch page** reads down: title, channel, how many watched with the first line its author says
+  of it, its chapters as pictures, a comment, what's next. What can be done with the video is on its own dock
+  (`ActionsDock.kt`). The description and the comments open as panels under the picture, which plays on (`AboutVideo.kt`,
+  `Comments.kt`). Panels are for reading: mostly opaque, body text at 23sp lines, replies in place; those that name a moment can follow the video. Writing one is a single line at the panel's foot (`CommentWriter.kt`), which rides on the keyboard.
 - Confirmations are alerts (`AlertSpec`), not Material dialogs. Item actions are press-and-hold menus
   (`HeldContextMenu`) or the ⋮ sheet. A notice is a glass pill above the dock.
 - Losing the connection never takes a page away: what's loaded stays, a notice says so once, and whatever

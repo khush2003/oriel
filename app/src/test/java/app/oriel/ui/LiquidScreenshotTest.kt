@@ -311,7 +311,7 @@ class LiquidScreenshotTest {
     /** The page a video is on, its description opened over it, with a notice risen over the dock. */
     @Test fun watchPage() {
         start(setup = { it.sheet.progress.snapTo(1f) })
-        rule.onNode(hasText("About", substring = true)).performClick()
+        rule.onNode(opensDescription).performClick()
         settle(8)
         capture("93_watch_more")
         rule.runOnUiThread { state.notice("Added to queue", "Undo") {} }
@@ -333,7 +333,7 @@ class LiquidScreenshotTest {
         start(ThemeMode.LIGHT, setup = { it.sheet.progress.snapTo(1f) })
         settle(6)
         capture("93_watch_light")
-        rule.onNode(hasText("About", substring = true)).performClick()
+        rule.onNode(opensDescription).performClick()
         settle(8)
         capture("93_about_light")
     }

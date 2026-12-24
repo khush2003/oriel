@@ -173,7 +173,7 @@ class LiveAppTest {
         shot("10_shared_link")
 
         // The description, with its timestamps and links.
-        rule.onNode(hasText("About", substring = true)).performClick()
+        rule.onNode(opensDescription).performClick()
         settleImages(2_000)
         shot("11_shared_description")
         rule.onAllNodes(hasContentDescription("Close")).onFirst().performClick()

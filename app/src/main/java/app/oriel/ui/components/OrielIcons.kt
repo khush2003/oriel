@@ -6,6 +6,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BugReport
@@ -109,6 +110,7 @@ object OrielIcons {
     val Shuffle = Icons.Rounded.Shuffle
     val Sleep = Icons.Rounded.Bedtime
     val Comments = Glyphs.Comment
+    val Send = Icons.Rounded.ArrowUpward
     val Verified = Icons.Rounded.Verified
     val Bell = Icons.Rounded.Notifications
     val BellOutline = Icons.Rounded.NotificationsNone
