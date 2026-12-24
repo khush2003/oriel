@@ -63,7 +63,7 @@ import java.util.Locale
 /** Settings' sheets, each opened from its tile. */
 enum class SettingsSection(val title: String) {
     QUALITY("Quality"), PLAYBACK("Playback"), COMMUNITY("Skipping"), APPEARANCE("Appearance"),
-    PRIVACY("Privacy"), PHONE("This phone"), COUNTRY("Popular in"), LICENCES("Licences"), ABOUT("Oriel"),
+    PRIVACY("Privacy"), PHONE("This phone"), COUNTRY("Popular in"), LICENCES("Licences"), ABOUT("Oriel"), NEWS("What's new"), NOTIFICATIONS("Notifications"),
 }
 
 @Composable
@@ -80,6 +80,7 @@ fun SettingsSectionScreen(name: String?) {
     val expired by graph.account.sessionExpired.collectAsState()
     val profiles by graph.account.profiles.collectAsState()
     val recent by graph.library.state.collectSlice { l -> l.history.take(6).map { it.video } }
+    val rules by graph.notifications.rules.collectAsState()
     val context = LocalContext.current
     val updates = remember(context) { Updates.get(context) }
     val update by updates.state.collectAsState()
@@ -98,7 +99,7 @@ fun SettingsSectionScreen(name: String?) {
                 else -> HubAccount("Sign in with Google", "Sync likes, subscriptions and playlists", null, onClick = { app.signIn() }) { GlyphDisc(OrielIcons.You, 54.dp) }
             }
         }
-        item(key = "tiles") { SettingsHub(s, recent) { section = it } }
+        item(key = "tiles") { SettingsHub(s, recent, bellSummary(rules).takeIf { signedIn }) { section = it } }
         item(key = "oriel") {
             val links = listOf<Pair<String, () -> Unit>>(
                 "Report a problem" to { app.reportProblem() },
@@ -106,7 +107,12 @@ fun SettingsSectionScreen(name: String?) {
                 "About" to { section = SettingsSection.ABOUT },
             )
             val release = update.available?.takeIf { update.supported }
-            HubFooter(if (release != null) listOf<Pair<String, () -> Unit>>("Update to ${release.version}" to updates::open) + links else links, release != null)
+            val first: Pair<String, () -> Unit>? = when {
+                release != null -> "Update to ${release.version}" to updates::open
+                update.history.unread -> "What's new" to { section = SettingsSection.NEWS }
+                else -> null
+            }
+            HubFooter(listOfNotNull(first) + links, first != null)
         }
     }
 
@@ -133,10 +139,12 @@ private fun ColumnScope.SettingsSheet(section: SettingsSection, page: SettingsPa
         SettingsSection.COMMUNITY -> CommunitySettings(page)
         SettingsSection.APPEARANCE -> AppearanceSettings(page)
         SettingsSection.PRIVACY -> PrivacySettings(page)
-        SettingsSection.PHONE -> PhoneSettings(page) { go(SettingsSection.COUNTRY) }
+        SettingsSection.PHONE -> PhoneSettings(page, { go(SettingsSection.NEWS) }) { go(SettingsSection.COUNTRY) }
         SettingsSection.COUNTRY -> Countries(page) { go(SettingsSection.PHONE) }
         SettingsSection.LICENCES -> LICENCES.forEachIndexed { i, l -> LicenceRow(l, line = i > 0) }
-        SettingsSection.ABOUT -> AboutOriel(page.app)
+        SettingsSection.ABOUT -> AboutOriel(page.app) { go(SettingsSection.NEWS) }
+        SettingsSection.NEWS -> WhatsNew(page.app)
+        SettingsSection.NOTIFICATIONS -> NotificationSettings(page)
     }
 }
 
@@ -150,7 +158,7 @@ private fun LicenceRow(l: Licensed, line: Boolean) = Row(Modifier.rowLine(line).
 }
 
 @Composable
-private fun AboutOriel(app: AppState) {
+private fun AboutOriel(app: AppState, news: () -> Unit) {
     Row(Modifier.padding(horizontal = SHEET_GUTTER).padding(top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         AppMark(64.dp)
         Column(Modifier.padding(start = 16.dp)) {
@@ -160,7 +168,7 @@ private fun AboutOriel(app: AppState) {
         }
     }
     SheetNote("$COPYRIGHT. Free software under the GNU GPL v3; see Licences. Not affiliated with or endorsed by YouTube or Google.")
-    SheetActions(listOf("Source code" to { app.openExternally(SOURCE_URL) }))
+    SheetActions(listOf("What's new" to news, "Source code" to { app.openExternally(SOURCE_URL) }))
 }
 
 /** The app's own icon, drawn from the launcher's layers. */

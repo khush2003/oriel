@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -22,6 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,12 +51,15 @@ import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.OrielSheet
 import app.oriel.ui.components.RemoteImage
 import app.oriel.ui.components.SHEET_GUTTER
+import app.oriel.ui.components.SheetActions
+import app.oriel.ui.components.SheetCircle
 import app.oriel.ui.components.SheetTitle
 import app.oriel.ui.components.SkeletonLine
 import app.oriel.ui.components.feedItem
 import app.oriel.ui.components.quietInk
 import app.oriel.ui.components.rowLine
 import app.oriel.ui.components.shimmer
+import app.oriel.ui.navigation.SettingsSectionRoute
 import app.oriel.ui.theme.accent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -140,16 +147,26 @@ class InboxModel(private val graph: AppGraph) : ViewModel() {
 fun InboxSheet(app: AppState) {
     val model: InboxModel = viewModel(key = "inbox:${app.graph.account.active.collectAsState().value.id}") { InboxModel(app.graph) }
     val state by model.state.collectAsState()
+    val rules by app.graph.notifications.rules.collectAsState()
+    var all by remember { mutableStateOf(false) }
+    val wanted = remember(state.items, rules) { state.items.filter(rules::allows) }
     val list = rememberPageState()
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.let { i -> i.totalItemsCount > 0 && (i.visibleItemsInfo.lastOrNull()?.index ?: 0) >= i.totalItemsCount - 4 } }
             .distinctUntilChanged().filter { it }.collect { model.loadMore() }
     }
+    // Pages that are mostly muted would otherwise leave too little to scroll, which is what asks for the next.
+    LaunchedEffect(wanted.size, state.items.size) { if (rules.on && wanted.size < FEW && state.items.size in 1..MOST) model.loadMore() }
     OrielSheet({ app.inbox = false }, scrollable = false, maxHeight = 640.dp) {
         val close = LocalSheetClose.current
-        SheetTitle("Notifications")
+        SheetTitle("Notifications", trailing = {
+            SheetCircle(OrielIcons.Settings, "Notification settings", 17.dp) { close { app.navigate(SettingsSectionRoute(SettingsSection.NOTIFICATIONS.name)) } }
+        })
         LazyColumn(Modifier.fillMaxWidth(), list) {
             when {
+                !rules.on -> item(key = "off") {
+                    MessageState("Notifications are off for this account.", icon = OrielIcons.BellOff, action = "Turn on", onAction = { app.graph.notifications.update { it.copy(on = true) } })
+                }
                 state.loading -> items(5, key = { "sk$it" }, contentType = { "skeleton" }) { InboxSkeleton() }
                 state.error != null && state.items.isEmpty() -> item(key = "error") {
                     MessageState(state.error!!, icon = OrielIcons.Offline, action = "Try again", onAction = { model.load() })
@@ -157,22 +174,36 @@ fun InboxSheet(app: AppState) {
                 state.items.isEmpty() -> item(key = "empty") { MessageState("You're all caught up. New uploads and replies show up here.", icon = OrielIcons.Bell) }
                 else -> {
                     state.error?.let { e -> item(key = "notice") { NoticeRow(e, action = "Try again", onAction = { model.load(refresh = true) }) } }
-                    itemsIndexed(state.items, key = { _, n -> n.id }, contentType = { _, _ -> "notification" }) { i, n ->
+                    val shown = if (all) state.items else wanted
+                    itemsIndexed(shown, key = { _, n -> n.id }, contentType = { _, _ -> "notification" }) { i, n ->
                         InboxRow(n, feedItem(), line = i > 0) {
-                            close {
-                                when {
-                                    n.videoId != null -> app.openVideo(Video(n.videoId!!, ""))
-                                    n.url != null -> if (!app.openLink("https://www.youtube.com" + n.url)) app.notice("Couldn't open this notification")
-                                }
-                            }
+                            close { open(app, n) }
                         }
                     }
                 }
             }
-            moreFooter(state.loadingMore, state.moreFailed, model::retryMore)
+            val muted = state.items.size - wanted.size
+            if (rules.on) {
+                mutedFooter(if (all) 0 else muted) { all = true }
+                moreFooter(state.loadingMore, state.moreFailed, model::retryMore)
+            }
         }
     }
 }
+
+private fun LazyListScope.mutedFooter(count: Int, onShow: () -> Unit) {
+    if (count > 0) item(key = "muted") { SheetActions(listOf("Show $count muted" to onShow)) }
+}
+
+private fun open(app: AppState, n: InboxNotification) {
+    when {
+        n.videoId != null -> app.openVideo(Video(n.videoId!!, ""))
+        n.url != null -> if (!app.openLink("https://www.youtube.com" + n.url)) app.notice("Couldn't open this notification")
+    }
+}
+
+private const val FEW = 8
+private const val MOST = 100
 
 @Composable
 private fun InboxRow(n: InboxNotification, modifier: Modifier, line: Boolean, onClick: () -> Unit) {

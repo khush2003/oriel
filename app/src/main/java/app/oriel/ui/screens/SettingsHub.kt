@@ -99,9 +99,9 @@ private fun Value(value: String, of: String) = Column {
 @Composable
 private fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = quiet(), maxLines = 1, overflow = TextOverflow.Ellipsis)
 
-/** Every page of settings, as tiles; [recent] are the last videos watched, to draw them with. */
+/** Every page of settings, as tiles; [recent] are the last videos watched, to draw them with, and [bells] what notifies, signed in. */
 @Composable
-internal fun SettingsHub(s: SettingsState, recent: List<Video>, open: (SettingsSection) -> Unit) {
+internal fun SettingsHub(s: SettingsState, recent: List<Video>, bells: String?, open: (SettingsSection) -> Unit) {
     Column(Modifier.padding(horizontal = FEED_GAP), verticalArrangement = Arrangement.spacedBy(FEED_GAP)) {
         HubTile("Appearance", WIDE_TILE, Modifier.fillMaxWidth(), { open(SettingsSection.APPEARANCE) }) {
             MiniFeed(s.feedLayout, recent, Modifier.align(Alignment.TopEnd).padding(top = 13.dp, end = 13.dp))
@@ -132,6 +132,11 @@ internal fun SettingsHub(s: SettingsState, recent: List<Video>, open: (SettingsS
             HubTile("Privacy", TILE, Modifier.weight(1f), { open(SettingsSection.PRIVACY) }) {
                 PictureFan(recent.map { Thumbnails.of(it, 240) }, Modifier.padding(start = 14.dp, top = 40.dp), faded = s.pauseHistory)
                 Foot { Quiet(if (s.pauseHistory) "History paused" else "Keeping history") }
+            }
+        }
+        bells?.let {
+            HubTile("Notifications", 48.dp, Modifier.fillMaxWidth(), { open(SettingsSection.NOTIFICATIONS) }) {
+                Box(Modifier.align(Alignment.TopEnd).padding(horizontal = 14.dp).height(48.dp), contentAlignment = Alignment.Center) { Quiet(it) }
             }
         }
         HubTile("This phone", 48.dp, Modifier.fillMaxWidth(), { open(SettingsSection.PHONE) }) {

@@ -14,8 +14,11 @@ data class Release(
     val prerelease: Boolean,
     val notes: String,
     val assets: List<ReleaseAsset>,
+    /** When it came out, as GitHub writes it (ISO 8601). */
+    val published: String? = null,
 ) {
     val semVer: SemVer get() = SemVer.parse(version)!!
+    val page: String get() = "https://github.com/${Releases.REPO}/releases/tag/$tag"
 }
 
 @Serializable
@@ -33,6 +36,7 @@ object Releases {
         val draft: Boolean = false,
         val prerelease: Boolean = false,
         val body: String? = null,
+        @SerialName("published_at") val published: String? = null,
         val assets: List<GhAsset> = emptyList(),
     )
 
@@ -56,6 +60,7 @@ object Releases {
                 prerelease = r.prerelease || v.isPreRelease,
                 notes = r.body.orEmpty(),
                 assets = r.assets.filter { it.size >= 0 && isAllowedUrl(it.url) }.map { ReleaseAsset(it.name, it.size, it.url) },
+                published = r.published,
             )
         }
 
@@ -98,23 +103,4 @@ object Releases {
     }
 
     fun isAllowedUrl(url: String): Boolean = url.toHttpUrlOrNull()?.let(::isAllowedHost) == true
-
-    /**
-     * Markdown release notes as plain text: headings and emphasis unmarked, links as their text,
-     * list items as bullets, and cut short at [max] characters.
-     */
-    fun plainNotes(markdown: String, max: Int = 1_500): String {
-        val text = markdown.replace("\r\n", "\n").lineSequence().map { raw ->
-            var l = raw.trimEnd()
-            l = l.replace(Regex("^#{1,6}\\s+"), "")
-            l = l.replace(Regex("^(\\s*)[-*+]\\s+"), "$1• ")
-            l = l.replace(Regex("!?\\[([^\\]]*)]\\([^)]*\\)"), "$1")
-            l = l.replace(Regex("(\\*\\*|__)(.+?)\\1"), "$2")
-            l = l.replace(Regex("(?<![\\w*])[*_]([^*_\\s][^*_]*?)[*_](?![\\w*])"), "$1")
-            l.replace("`", "")
-        }.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
-        if (text.length <= max) return text
-        val cut = text.take(max)
-        return cut.substring(0, cut.lastIndexOf(' ').takeIf { it > max / 2 } ?: max).trimEnd() + "…"
-    }
 }

@@ -267,7 +267,7 @@ internal fun PrivacySettings(p: SettingsPage) {
 /** What's kept on the phone, and where and in what language it says it is. [country] opens the list of countries. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun PhoneSettings(p: SettingsPage, country: () -> Unit) {
+internal fun PhoneSettings(p: SettingsPage, news: () -> Unit, country: () -> Unit) {
     val s = p.s
     val graph = p.graph
     val context = LocalContext.current
@@ -282,6 +282,7 @@ internal fun PhoneSettings(p: SettingsPage, country: () -> Unit) {
     SheetRow("Popular in", country, value = s.country?.let(::countryName) ?: "Automatic", trailing = { Icon(OrielIcons.Chevron, null, tint = quietInk(), modifier = Modifier.size(13.dp)) })
     SheetChoice("Language", langs, s.language, { it?.let { l -> Locale.forLanguageTag(l).displayName } ?: "Automatic" }) { v -> p.set { it.copy(language = v) }; graph.applyLocale() }
     SheetChoice("Video delivery", Transport.entries, s.transport, { it.label }, detail = s.transport.detail) { v -> p.set { it.copy(transport = v) } }
+    SheetRow("What's new", news)
     UpdateRows()
     Row(Modifier.fillMaxWidth().rowLine()) {
         SheetActions(listOf("Clear caches" to {

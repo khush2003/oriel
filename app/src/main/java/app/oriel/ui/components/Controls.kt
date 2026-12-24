@@ -49,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -223,11 +224,14 @@ fun ActionPill(
 fun SubscribePill(subscribed: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, size: PillSize = PillSize.Compact) {
     val haptic = if (subscribed) Haptic.ToggleOff else Haptic.ToggleOn
     if (!LocalLiquidMotion.current) {
-        ActionPill(if (subscribed) "Following" else "Follow", if (subscribed) OrielIcons.Bell else null, onClick, modifier, filled = !subscribed, size = size, haptic = haptic)
+        ActionPill(if (subscribed) "Following" else "Follow", if (subscribed && LocalPillBell.current) OrielIcons.Bell else null, onClick, modifier, filled = !subscribed, size = size, haptic = haptic)
         return
     }
     LiquidSubscribePill(subscribed, onClick, modifier, size, haptic)
 }
+
+/** Whether Following carries a bell: not beside a channel's own. */
+val LocalPillBell = staticCompositionLocalOf { true }
 
 @Composable
 private fun LiquidSubscribePill(subscribed: Boolean, onClick: () -> Unit, modifier: Modifier, size: PillSize, haptic: Haptic) {
@@ -299,7 +303,7 @@ private fun LiquidSubscribePill(subscribed: Boolean, onClick: () -> Unit, modifi
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        if (subscribed) {
+        if (subscribed && LocalPillBell.current) {
             Icon(OrielIcons.Bell, null, tint = content, modifier = Modifier.size(if (large) 18.dp else 16.dp).graphicsLayer { transformOrigin = TransformOrigin(0.5f, 0.1f); rotationZ = ring.value })
             Spacer(Modifier.width(if (large) 8.dp else 6.dp))
         }

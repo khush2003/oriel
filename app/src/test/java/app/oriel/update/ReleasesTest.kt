@@ -103,14 +103,6 @@ class ReleasesTest {
         assertFalse(Releases.isAllowedUrl("not a url"))
     }
 
-    @Test fun notesBecomePlainText() {
-        val md = "## Fixes\r\n- **Faster** start, see [the issue](https://github.com/khush2003/oriel/issues/1)\n* `Shorts` *resume*\n\n\n\nThanks"
-        assertEquals("Fixes\n• Faster start, see the issue\n• Shorts resume\n\nThanks", Releases.plainNotes(md))
-        val long = Releases.plainNotes("word ".repeat(1_000), max = 100)
-        assertTrue(long.length <= 101)
-        assertTrue(long.endsWith("…"))
-    }
-
     @Test fun releaseSurvivesBeingStored() {
         val r = releases.first()
         val json = kotlinx.serialization.json.Json.encodeToString(Release.serializer(), r)

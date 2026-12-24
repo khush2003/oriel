@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.data.ThemeMode
@@ -15,8 +16,8 @@ import app.oriel.ui.screens.UpdateSheet
 import app.oriel.ui.theme.OrielTheme
 import app.oriel.update.Release
 import app.oriel.update.ReleaseAsset
+import app.oriel.update.UpdateProblem
 import app.oriel.update.UpdateStep
-import app.oriel.update.Updates
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -42,9 +43,12 @@ class UpdateSheetScreenshotTest {
         assets = listOf(apk),
     )
 
+    private val missed = listOf(Release("v9.0.1", "9.0.1", false, "- A calmer seek bar", emptyList(), "2026-11-02T09:00:00Z"))
+
     private val log = mutableListOf<String>()
     private val actions = UpdateActions(
         update = { log += "update" }, later = { log += "later" }, skip = { log += "skip" }, cancel = { log += "cancel" }, openSettings = { log += "settings" },
+        openPage = { log += it },
     )
 
     private fun shoot(name: String, theme: ThemeMode, step: UpdateStep) {
@@ -52,7 +56,7 @@ class UpdateSheetScreenshotTest {
         rule.setContent {
             OrielTheme(theme, reduceAnimation = true) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    WithSheets { UpdateSheet(release, apk, step, actions) }
+                    WithSheets { UpdateSheet(release, apk, "9.0.0", missed, step, actions) }
                 }
             }
         }
@@ -64,13 +68,30 @@ class UpdateSheetScreenshotTest {
     @Test fun offerDark() = shoot("offer_dark", ThemeMode.DARK, UpdateStep.Offer)
     @Test fun offerLight() = shoot("offer_light", ThemeMode.LIGHT, UpdateStep.Offer)
     @Test fun downloadingDark() = shoot("downloading_dark", ThemeMode.DARK, UpdateStep.Downloading(2_200_000, 5_696_090))
-    @Test fun unverifiedLight() = shoot("unverified_light", ThemeMode.LIGHT, UpdateStep.Failed(Updates.UNVERIFIED))
+    @Test fun unverifiedLight() = shoot("unverified_light", ThemeMode.LIGHT, UpdateStep.Failed(UpdateProblem.UNVERIFIED))
     @Test fun permissionLight() = shoot("permission_light", ThemeMode.LIGHT, UpdateStep.NeedsPermission)
+
+    @Test fun readyDark() = shoot("ready_dark", ThemeMode.DARK, UpdateStep.Ready)
+    @Test fun noRoomDark() = shoot("space_dark", ThemeMode.DARK, UpdateStep.Failed(UpdateProblem.SPACE))
+
+    @Test fun readyInstalls() {
+        shoot("ready_dark", ThemeMode.DARK, UpdateStep.Ready)
+        rule.mainClock.autoAdvance = true
+        rule.onNode(hasText("Install")).performClick()
+        assertEquals(listOf("update"), log)
+    }
+
+    @Test fun anUnverifiedFileLeadsToGitHub() {
+        shoot("unverified_light", ThemeMode.LIGHT, UpdateStep.Failed(UpdateProblem.UNVERIFIED))
+        rule.mainClock.autoAdvance = true
+        rule.onAllNodes(hasText("Open on GitHub")).onLast().performClick()
+        assertEquals(listOf("https://github.com/khush2003/oriel/releases/tag/v9.1.0"), log)
+    }
 
     @Test fun buttonsDoWhatTheySay() {
         shoot("offer_dark", ThemeMode.DARK, UpdateStep.Offer)
         rule.mainClock.autoAdvance = true
-        rule.onNode(hasText("Update")).performClick()
+        rule.onNode(hasText("Download")).performClick()
         assertEquals(listOf("update"), log)
     }
 }

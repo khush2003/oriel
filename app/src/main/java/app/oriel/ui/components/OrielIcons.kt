@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
@@ -114,6 +115,7 @@ object OrielIcons {
     val Verified = Icons.Rounded.Verified
     val Bell = Icons.Rounded.Notifications
     val BellOutline = Icons.Rounded.NotificationsNone
+    val BellOff = Icons.Rounded.NotificationsOff
     val Chevron = Glyphs.Chevron
     val Xmark = Glyphs.Xmark
     val Autoplay = Icons.Rounded.PlayCircleOutline

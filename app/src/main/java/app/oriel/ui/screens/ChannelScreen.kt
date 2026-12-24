@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.oriel.core.model.Channel
+import app.oriel.data.Bell
 import app.oriel.ui.LocalAppState
 import app.oriel.ui.LocalWindowLayout
 import app.oriel.ui.PageWidth
@@ -38,6 +39,7 @@ import app.oriel.ui.components.MessageState
 import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.PAGE_GUTTER
 import app.oriel.ui.components.PillAction
+import app.oriel.ui.components.LocalPillBell
 import app.oriel.ui.components.PillSize
 import app.oriel.ui.components.SearchField
 import app.oriel.ui.components.SkeletonLine
@@ -64,6 +66,9 @@ fun ChannelScreen(id: String, params: String?) {
     val subscribed by graph.library.subscribedIds.collectAsState()
     val listState = rememberPageState()
     var aboutOpen by remember { mutableStateOf(false) }
+    var bellOpen by remember { mutableStateOf(false) }
+    val rules by graph.notifications.rules.collectAsState()
+    val signedIn by graph.account.signedIn.collectAsState()
     val haptics = rememberHaptics()
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -91,7 +96,12 @@ fun ChannelScreen(id: String, params: String?) {
         },
     ) {
         item(key = "header", contentType = "header") {
-            ChannelHead(channel, state.page?.aboutToken != null, channel?.id in subscribed, onFollow = { channel?.let(app::toggleSubscribe) }) {
+            val following = channel?.id in subscribed
+            ChannelHead(
+                channel, state.page?.aboutToken != null, following, onFollow = { channel?.let(app::toggleSubscribe) },
+                // The inbox is the account's: a guest's follows notify no one.
+                bell = if (following && signedIn) rules.bellOf(id) else null, onBell = { bellOpen = true },
+            ) {
                 haptics.play(Haptic.Tap); model.loadAbout(); aboutOpen = true
             }
         }
@@ -121,6 +131,7 @@ fun ChannelScreen(id: String, params: String?) {
         }
         moreFooter(state.loadingMore, state.moreFailed, model::retryMore)
     } }
+    if (bellOpen && channel != null) ChannelBellSheet(channel, rules, graph.notifications::update) { bellOpen = false }
     if (aboutOpen) state.page?.channel?.let { ch ->
         ChannelAboutSheet(ch, state.about, state.aboutFailed, onRetry = model::loadAbout, onDismiss = { aboutOpen = false })
     }
@@ -128,7 +139,7 @@ fun ChannelScreen(id: String, params: String?) {
 
 /** Whose page it is, on the light of its banner: picture, name and figures, then a line about it beside Follow. */
 @Composable
-private fun ChannelHead(channel: Channel?, hasAbout: Boolean, following: Boolean, onFollow: () -> Unit, onAbout: () -> Unit) = Column(
+private fun ChannelHead(channel: Channel?, hasAbout: Boolean, following: Boolean, onFollow: () -> Unit, bell: Bell?, onBell: () -> Unit, onAbout: () -> Unit) = Column(
     Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER).padding(top = topBarContentPadding() + 4.dp, bottom = 10.dp),
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -164,6 +175,7 @@ private fun ChannelHead(channel: Channel?, hasAbout: Boolean, following: Boolean
                     .heightIn(min = 44.dp).wrapContentHeight().padding(end = 14.dp),
             )
         }
-        SubscribePill(following, onFollow, size = PillSize.Medium)
+        bell?.let { BellButton(it, onBell) }
+        CompositionLocalProvider(LocalPillBell provides (bell == null)) { SubscribePill(following, onFollow, size = PillSize.Medium) }
     }
 }

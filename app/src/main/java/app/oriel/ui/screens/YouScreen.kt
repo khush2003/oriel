@@ -112,7 +112,7 @@ fun YouScreen() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(signedIn, profile.id, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            unseen = if (!signedIn) 0 else withContext(Dispatchers.IO) { runCatching { graph.yt.unseenNotifications() }.getOrDefault(0) }
+            unseen = if (!signedIn) 0 else withContext(Dispatchers.IO) { runCatching { graph.notifications.unseen() }.getOrDefault(0) }
         }
     }
     val mosaic = rememberMosaic("you")
@@ -130,7 +130,7 @@ fun YouScreen() {
         ) {
             if (signedIn && expired) item(key = "expired", contentType = "card") { SessionExpiredCard(onSignIn = { app.navigate(LoginRoute(reauth = profile.id)) }) }
             item(key = "account", contentType = "account") {
-                AccountHead(app, profiles, profile, signedIn, unseen) { unseen = 0; app.inbox = true }
+                AccountHead(app, profiles, profile, signedIn, unseen) { unseen = 0; graph.notifications.opened(); app.inbox = true }
                 if (!signedIn) {
                     // An account signed out here: its library is still this profile's, and signing in picks the account up again.
                     val back = !profile.isGuest

@@ -15,6 +15,7 @@ import app.oriel.data.Ahead
 import app.oriel.data.Connection
 import app.oriel.data.HomeComposer
 import app.oriel.data.LibraryActions
+import app.oriel.data.Notifications
 import app.oriel.data.PageDiskCache
 import app.oriel.data.ProfileStore
 import app.oriel.data.SecretBox
@@ -176,6 +177,7 @@ class AppGraph(val context: Context) {
     val homeComposer by lazy { HomeComposer(yt, library) }
     val pages = PageDiskCache(File(context.cacheDir, "pages"), scope, report, profiles.index.active)
     val account = AccountManager(profiles, { yt }, { builtYt }, { premium -> resolver.onSessionChanged(); resolver.premium = premium }, library, pages, scope)
+    val notifications = Notifications(account.active, profiles::dir, { yt }, scope, report)
     val actions = LibraryActions(this).also(account::addSwitchListener)
     val caches by lazy { MediaCaches(context, settings) }
     val dataSources by lazy { StreamDataSources(this) }
