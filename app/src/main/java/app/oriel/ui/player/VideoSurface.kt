@@ -19,6 +19,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.ContentFrame
@@ -38,18 +39,11 @@ import kotlin.math.roundToInt
 @Composable
 fun VideoSurface(connection: PlayerConnection, video: Video?, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Fit, audioOnly: Boolean = false) {
     val player by connection.surfacePlayer.collectAsState()
-    // Which video the picture last showed a frame of. The frame is kept across a re-prepare
-    // (no flash on a recovered error), but a different video shows its own poster, not the
-    // last one's final frame, until its first frame arrives.
     // A fresh surface has nothing to keep: ContentFrame's own shutter covers it until a frame lands.
-    var framed by remember(player) { mutableStateOf(player?.takeIf { it.playbackState == Player.STATE_READY }?.currentMediaItem?.mediaId) }
-    DisposableEffect(player) {
-        val p = player ?: return@DisposableEffect onDispose { }
-        val listener = object : Player.Listener {
-            override fun onRenderedFirstFrame() { framed = p.currentMediaItem?.mediaId }
-        }
-        p.addListener(listener)
-        onDispose { p.removeListener(listener) }
+    val framed = remember(player) { player?.let(::FramedVideo) }
+    DisposableEffect(framed) {
+        framed?.let { it.player.addListener(it) }
+        onDispose { framed?.let { it.player.removeListener(it) } }
     }
     Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         if (!audioOnly && player != null) {
@@ -61,10 +55,34 @@ fun VideoSurface(connection: PlayerConnection, video: Video?, modifier: Modifier
                 keepContentOnReset = true,
                 shutter = { if (video != null) Poster(video) },
             )
-            if (video != null && framed != video.id) Poster(video)
+            if (video != null && framed?.id != video.id) Poster(video)
         } else if (video != null) {
             Poster(video)
         }
+    }
+}
+
+/**
+ * Which video [player]'s picture last showed a frame of. The frame is kept across a re-prepare
+ * (no flash on a recovered error), but a different video shows its own poster, not the
+ * last one's final frame, until its first frame arrives.
+ */
+internal class FramedVideo(val player: Player) : Player.Listener {
+    var id by mutableStateOf(player.currentMediaItem?.mediaId?.takeIf { player.playbackState == Player.STATE_READY })
+        private set
+
+    /** A video running on into the next draws the next one's first frame just before it becomes the current one. */
+    private var nextFramed = false
+
+    override fun onRenderedFirstFrame() {
+        val current = player.currentMediaItem?.mediaId
+        nextFramed = id == current
+        id = current
+    }
+
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        if (nextFramed && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) id = mediaItem?.mediaId
+        nextFramed = false
     }
 }
 
