@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher mark in coral: the launch screen is white or black, where the white one would be lost. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M54,28.5C65.6,28.5 73.5,37 73.5,48.5V70C73.5,75.5 69.5,79.5 64,79.5H44C38.5,79.5 34.5,75.5 34.5,70V48.5C34.5,37 42.400,28.5 54,28.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="40" android:startY="29" android:endX="68" android:endY="62"
+                android:startColor="#80FF8A5C" android:endColor="#40FF6B47" />
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M34.5,56.5C40.5,50.5 47.5,50.5 54,55.5C60.5,60.5 67.5,60.5 73.5,54.5V70C73.5,75.5 69.5,79.5 64,79.5H44C38.5,79.5 34.5,75.5 34.5,70Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="38" android:startY="52" android:endX="70" android:endY="80">
+                <item android:offset="0" android:color="#FFFFA06B" />
+                <item android:offset="0.5" android:color="#FFFF6B47" />
+                <item android:offset="1" android:color="#FFE23B2E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
