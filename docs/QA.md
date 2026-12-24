@@ -3,7 +3,7 @@
 ## Setup and automated checks
 
 Use JDK 17 to run the committed Gradle wrapper, Python 3 and Bash for repository checks, and
-Android SDK platform 37 with build tools 36.0.0 (the same versions as `.github/workflows/ci.yml`).
+Android SDK platform 37.1 with build tools 36.0.0 (the same versions as `.github/workflows/ci.yml`).
 Point `ANDROID_HOME` at your SDK, or set `sdk.dir` in an ignored `local.properties`.
 Gradle provisions JDK 21 for tests; first-time setup needs access to artifact repositories.
 Never print or commit local configuration or signing files.

@@ -44,7 +44,7 @@ Oriel offers newer versions itself. [Obtainium](https://github.com/ImranR98/Obta
 
 ## Building
 
-Oriel is written in Kotlin with Jetpack Compose and Media3. JDK 17 runs Gradle, with Android SDK platform 37. Tests also need JDK 21, which Gradle downloads.
+Oriel is written in Kotlin with Jetpack Compose and Media3. JDK 17 runs Gradle, with Android SDK platform 37.1. Tests also need JDK 21, which Gradle downloads.
 
 ```sh
 ./gradlew :app:assembleDebug     # app/build/outputs/apk/debug/

@@ -16,7 +16,7 @@ please read this page before you write code. It's short.
 
 ## Setting up
 
-- JDK 17 to run Gradle, and the Android SDK with platform 37. The tests also need JDK 21 (InnerTubeX
+- JDK 17 to run Gradle, and the Android SDK with platform 37.1. The tests also need JDK 21 (InnerTubeX
   ships Java 21 bytecode); Gradle downloads it the first time.
 - `./gradlew :app:assembleDebug` builds a debug APK into `app/build/outputs/apk/debug/`.
 - Builds are tuned for a 16 GB machine (`gradle.properties`); run one build at a time.

@@ -31,7 +31,7 @@ changing anything, and follow it over any conflicting habit.
   Check branch drift against fetched `origin/main` before building on an existing checkout.
 - **One verification command.** `scripts/verify.sh` runs guardrails, the no-new-debt check,
   offline tests, detekt, lint and a debug build, and stops Gradle even on failure. CI uses it too.
-  It requires Bash, Python 3, JDK 17 and Android SDK platform 37 (Gradle provisions test JDK 21),
+  It requires Bash, Python 3, JDK 17 and Android SDK platform 37.1 (Gradle provisions test JDK 21),
   and takes about six minutes. Run it before you say you're done and report the results as they
   are. While iterating, run one test class ([`docs/QA.md`](docs/QA.md#targeted-feedback)).
 - **Build gently.** The project is tuned for a 16 GB machine. Run one Gradle build at a time with

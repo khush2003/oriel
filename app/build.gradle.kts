@@ -17,8 +17,8 @@ val hostQuickJs = tasks.register<Sync>("hostQuickJs") {
 
 android {
     namespace = "app.oriel"
-    // InnerTubeX's Android artifact is compiled against 37; runtime behaviour targets 36.
-    compileSdk = 37
+    // Compose is compiled against 37.1; runtime behaviour targets 36.
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "app.oriel"
@@ -154,7 +154,7 @@ composeCompiler {
 dependencies {
     implementation(project(":core"))
 
-    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -164,7 +164,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.core:core-splashscreen:1.2.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
