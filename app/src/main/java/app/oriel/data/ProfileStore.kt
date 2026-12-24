@@ -226,7 +226,7 @@ class ProfileStore(
      * Earlier versions kept the cookie as plain text; it's sealed in place, and the session carries
      * on. If the keystore can't seal it now, it stays as it was and the next launch tries again.
      */
-    fun sealPlain(credential: String): Unit = synchronized(prefs) {
+    fun sealPlain(credential: String) = synchronized(prefs) {
         val stored = prefs.getString(cookieKey(credential), null) ?: return
         if (SecretBox.isSealed(stored) || !YouTube.isSignedInCookie(stored)) return
         val sealed = seal(stored) ?: return
