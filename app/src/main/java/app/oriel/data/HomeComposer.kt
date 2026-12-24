@@ -1,6 +1,7 @@
 package app.oriel.data
 
 import app.oriel.core.Topic
+import app.oriel.core.YTException
 import app.oriel.core.YouTube
 import app.oriel.core.model.Chip
 import app.oriel.core.model.Feed
@@ -9,16 +10,19 @@ import app.oriel.core.model.Shelf
 import app.oriel.core.model.ShelfKind
 import app.oriel.core.model.Video
 import app.oriel.util.Format
+import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.IOException
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * A home feed made on the device, for when YouTube won't make one.
@@ -44,9 +48,10 @@ class HomeComposer(private val yt: YouTube, private val library: ActiveLibrary) 
             val topics = HOME_TOPICS.map { t -> async { limited { yt.topic(t, fresh) } } }
 
             val watched = library.watchedIds()
-            val uploadLists = uploads.awaitAll()
-            val relatedLists = related.awaitAll()
-            val topicResults = topics.awaitAll()
+            awaitEnough(uploads + related + topics)
+            val uploadLists = uploads.map { it.landed() }
+            val relatedLists = related.map { it.landed() }
+            val topicResults = topics.map { it.landed() }
             val sources = uploadLists + relatedLists + topicResults
             // Nothing came back at all: an error the feed can show and retry, not a bare home.
             if (sources.isNotEmpty() && sources.all { it == null }) throw IOException("None of the home's sources loaded")
@@ -71,7 +76,71 @@ class HomeComposer(private val yt: YouTube, private val library: ActiveLibrary) 
         shelves += Shelf(items = main.take(4), kind = ShelfKind.FEED)
         if (shorts.isNotEmpty()) shelves += Shelf(title = "Shorts", items = shorts.take(12), kind = ShelfKind.SHORTS)
         shelves += Shelf(items = main.drop(4), kind = ShelfKind.FEED)
-        return Feed(shelves = shelves.filter { it.items.isNotEmpty() }, chips = chips())
+        // Paging starts from what the last recommendations didn't come from.
+        val next = main.drop(2).filterIndexed { i, _ -> i % 3 == 0 }.map { it.id }.take(HomeSeeds.QUEUED)
+        return Feed(shelves = shelves.filter { it.items.isNotEmpty() }, chips = chips(), continuation = HomeSeeds(next, state.history.take(SEEDS).map { it.video.id }).token)
+    }
+
+    /**
+     * [topic] as a feed of its own rather than YouTube's page of rails: its videos in turn from each
+     * rail, its Shorts as a shelf, and what's recommended next to them after that. A topic page
+     * with next to nothing on it is filled out by a search for it.
+     */
+    suspend fun topic(topic: Topic, fresh: Boolean = false): Feed = withContext(Dispatchers.IO) {
+        val page = runCatching { yt.topic(topic, fresh) }
+        val rails = page.getOrNull()?.shelves.orEmpty().map { it.items.filterIsInstance<Video>() }.toMutableList()
+        if (rails.sumOf { it.size } < FEW) {
+            val found = runCatching { yt.search(topic.title).feed.items.filterIsInstance<Video>() }
+            rails += found.getOrElse { throw page.exceptionOrNull() ?: it }
+        }
+        val all = interleave(rails).distinctBy { it.id }
+        feedOf(all.filterNot { it.isShort }, all.filter { it.isShort })
+    }
+
+    /**
+     * YouTube's own Home narrowed to [chip]. Its token is only good for the page it came with, and
+     * some chips carry none; with nothing to show for it, the chip's words are searched for.
+     */
+    suspend fun filter(chip: Chip, fresh: Boolean = false): Feed {
+        val page = try {
+            chip.token?.let { yt.homeFilter(chip.title, it, fresh) } ?: yt.homeFilter(chip.title, "", fresh = true)
+        } catch (_: YTException) {
+            null
+        }
+        return page?.takeIf { !it.isEmpty } ?: yt.search(chip.title).feed.copy(chips = emptyList())
+    }
+
+    private fun feedOf(main: List<Video>, shorts: List<Video>): Feed {
+        val next = main.filterIndexed { i, _ -> i % 4 == 0 }.map { it.id }.take(HomeSeeds.QUEUED)
+        val shelves = listOf(
+            Shelf(items = main.take(4), kind = ShelfKind.FEED),
+            Shelf(title = "Shorts", items = shorts.take(12), kind = ShelfKind.SHORTS),
+            Shelf(items = main.drop(4), kind = ShelfKind.FEED),
+        )
+        return Feed(shelves.filter { it.items.isNotEmpty() }, continuation = HomeSeeds(next, emptyList()).token)
+    }
+
+    /**
+     * Waits for all of [sources], or, past [SOON_MS], only until a third of them have something:
+     * the slowest channel shouldn't decide when Home opens.
+     */
+    private suspend fun awaitEnough(sources: List<Deferred<Any?>>) {
+        if (withTimeoutOrNull(SOON_MS) { sources.awaitAll() } != null) return
+        while (sources.any { !it.isCompleted } && sources.count { it.landed() != null } * 3 < sources.size) delay(POLL_MS)
+        sources.forEach { it.cancel() }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun <T> Deferred<T?>.landed(): T? = if (isCompleted && !isCancelled) getCompleted() else null
+
+    /** The page after [token]: what YouTube recommends next to videos further down the list, so the home doesn't end. */
+    suspend fun more(token: String): Feed = withContext(Dispatchers.IO) {
+        val seeds = HomeSeeds.read(token)
+        val pages = coroutineScope { seeds.now.map { id -> async { limited { yt.watch(id).related.filterIsInstance<Video>().filterNot { it.isShort } } } }.awaitAll() }
+        if (seeds.now.isNotEmpty() && pages.all { it == null }) throw IOException("None of the page's sources loaded")
+        val watched = library.watchedIds()
+        val items = interleave(pages.filterNotNull()).distinctBy { it.id }.filterNot { it.id in watched }
+        Feed(shelves = listOf(Shelf(items = items, kind = ShelfKind.FEED)), continuation = seeds.after(items.map { it.id }).token)
     }
 
     /** One source, given [REQUEST_TIMEOUT_MS] once it's let through: a slow or failed one is left out rather than holding up the home. */
@@ -109,8 +178,14 @@ class HomeComposer(private val yt: YouTube, private val library: ActiveLibrary) 
         /** The shelf of videos to pick up again: watched by definition, so never filtered as watched. */
         const val RESUME_TITLE = "Continue watching"
         private const val SEEDS = 6
+        /** A continuation made here ([more]) rather than by YouTube starts with this. */
+        const val MORE = HomeSeeds.PREFIX
         private const val CHANNELS = 16
         private const val REQUEST_TIMEOUT_MS = 6_000L
+        private const val SOON_MS = 1_500L
+        private const val POLL_MS = 40L
+        /** Fewer videos than this isn't a feed. */
+        private const val FEW = 12
         /** The Videos tab of a channel, newest first. */
         const val VIDEOS_TAB = "EgZ2aWRlb3PyBgQKAjoA"
         private val HOME_TOPICS = listOf(Topic.MUSIC, Topic.GAMING, Topic.NEWS, Topic.SPORTS)
@@ -155,5 +230,32 @@ class HomeComposer(private val yt: YouTube, private val library: ActiveLibrary) 
         }
 
         fun topicOf(chip: Chip): Topic? = chip.token?.takeIf { it.startsWith(TOPIC_PREFIX) }?.removePrefix(TOPIC_PREFIX)?.let { n -> Topic.entries.firstOrNull { it.name == n } }
+    }
+}
+
+/**
+ * Where a home made here goes on from: the videos whose recommendations come next ([queued]),
+ * and those already [used], so it doesn't circle. Written as the feed's continuation [token].
+ */
+internal class HomeSeeds(private val queued: List<String>, private val used: List<String>) {
+    val now: List<String> get() = queued.take(PER_PAGE)
+    val token: String? get() = if (queued.isEmpty()) null else PREFIX + queued.joinToString(",") + ";" + used.joinToString(",")
+
+    /** The seeds once [now]'s page came back with [items]. */
+    fun after(items: List<String>): HomeSeeds {
+        val done = (used + now).takeLast(KEPT)
+        return HomeSeeds((queued.drop(PER_PAGE) + items.filterIndexed { i, _ -> i % 5 == 0 }).distinct().filterNot { it in done }.take(QUEUED), done)
+    }
+
+    companion object {
+        const val PREFIX = "composed:"
+        const val QUEUED = 12
+        private const val PER_PAGE = 3
+        private const val KEPT = 60
+
+        fun read(token: String): HomeSeeds {
+            val parts = token.removePrefix(PREFIX).split(';').map { part -> part.split(',').filter { it.isNotEmpty() } }
+            return HomeSeeds(parts[0], parts.getOrElse(1) { emptyList() })
+        }
     }
 }

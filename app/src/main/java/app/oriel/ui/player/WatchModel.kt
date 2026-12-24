@@ -1,20 +1,18 @@
 package app.oriel.ui.player
 
-import app.oriel.ui.screens.notePageFailure
 import androidx.compose.runtime.Stable
 import app.oriel.AppGraph
 import app.oriel.core.CaptionTrack
 import app.oriel.core.Cue
 import app.oriel.core.Storyboard
 import app.oriel.core.extras.ReturnDislike
-import app.oriel.core.model.Comment
-import app.oriel.core.model.CommentsPage
 import app.oriel.core.model.Item
-import app.oriel.core.model.SortOption
 import app.oriel.core.model.Video
 import app.oriel.core.model.WatchPage
 import app.oriel.playback.PlayerConnection
 import app.oriel.ui.screens.friendlyError
+import app.oriel.ui.screens.notePageFailure
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -30,7 +28,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 data class WatchState(
     val video: Video? = null,
@@ -41,23 +38,6 @@ data class WatchState(
     val relatedContinuation: String? = null,
     val loadingMore: Boolean = false,
     val votes: ReturnDislike.Votes? = null,
-)
-
-data class CommentsState(
-    val loading: Boolean = false,
-    val page: CommentsPage? = null,
-    val comments: List<Comment> = emptyList(),
-    val continuation: String? = null,
-    val loadingMore: Boolean = false,
-    val sort: List<SortOption> = emptyList(),
-    val error: String? = null,
-    /** The last load failed (rather than the comments being off): [error] then offers Try again. */
-    val failed: Boolean = false,
-    /** Replies opened under a comment: the parent and its replies. */
-    val thread: Comment? = null,
-    val replies: List<Comment> = emptyList(),
-    val repliesContinuation: String? = null,
-    val loadingReplies: Boolean = false,
 )
 
 data class CaptionsState(
@@ -77,8 +57,7 @@ data class CaptionsState(
 class WatchModel(private val graph: AppGraph, private val connection: PlayerConnection, private val scope: CoroutineScope) {
     private val _state = MutableStateFlow(WatchState())
     val state: StateFlow<WatchState> = _state.asStateFlow()
-    private val _comments = MutableStateFlow(CommentsState())
-    val comments: StateFlow<CommentsState> = _comments.asStateFlow()
+    val talk = CommentsModel(graph.yt, scope)
     private val _captions = MutableStateFlow(CaptionsState())
     val captions: StateFlow<CaptionsState> = _captions.asStateFlow()
     /** Scrub previews for the video on the page; null until loaded, and for live streams. */
@@ -86,14 +65,10 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
     val storyboard: StateFlow<Storyboard?> = _storyboard.asStateFlow()
 
     private var loadJob: Job? = null
-    private var commentsJob: Job? = null
     private var captionsJob: Job? = null
     private var storyboardJob: Job? = null
-    // Paging and reply loads, tracked so a new video or thread cancels them: a late answer
-    // would otherwise land on whatever the page shows by then.
+    // Tracked so a new video cancels it: a late answer would otherwise land on whatever the page shows by then.
     private var relatedMoreJob: Job? = null
-    private var commentsMoreJob: Job? = null
-    private var repliesJob: Job? = null
     /** Released when the current video's captions and storyboard should be fetched; see [load]. */
     private var extrasWanted: CompletableDeferred<Unit>? = null
     private var playlistId: String? = null
@@ -111,7 +86,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
     @androidx.annotation.VisibleForTesting
     internal fun preview(state: WatchState, comments: CommentsState = CommentsState(), storyboard: Storyboard? = null) {
         _state.value = state
-        _comments.value = comments
+        talk.clear(comments)
         _storyboard.value = storyboard
     }
 
@@ -120,11 +95,8 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         this.playlistId = playlistId
         this.index = index
         loadJob?.cancel()
-        commentsJob?.cancel()
         relatedMoreJob?.cancel()
-        commentsMoreJob?.cancel()
-        repliesJob?.cancel()
-        _comments.value = CommentsState()
+        talk.clear()
         _state.value = WatchState(video = video, loading = true)
         loadJob = scope.launch {
             val page = try {
@@ -201,86 +173,12 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         }
     }
 
-    // ---- comments --------------------------------------------------------------------------
-
-    /** [previousSort] is the chips as they were before a re-sort, put back if it fails. */
-    fun loadComments(token: String? = _state.value.page?.commentsToken, previousSort: List<SortOption>? = null) {
-        token ?: run {
-            _comments.value = CommentsState(error = "Comments are turned off")
-            return
-        }
-        commentsJob?.cancel()
-        // A page of the old sort order (or video) mustn't be appended to the new list.
-        commentsMoreJob?.cancel()
-        _comments.update { it.copy(loading = true, loadingMore = false, error = null, failed = false, comments = if (it.sort.isEmpty()) emptyList() else it.comments) }
-        commentsJob = scope.launch {
-            runCatching { withContext(Dispatchers.IO) { graph.yt.comments(token) } }
-                .onSuccess { p ->
-                    _comments.value = CommentsState(
-                        page = p,
-                        comments = p.comments,
-                        continuation = p.continuation,
-                        sort = p.sort.ifEmpty { _comments.value.sort }.ifEmpty { _state.value.page?.commentSort.orEmpty() },
-                        error = p.disabledReason,
-                    )
-                }
-                .onFailure { _comments.update { it.copy(loading = false, failed = true, error = "Couldn't load comments", sort = previousSort ?: it.sort) } }
-        }
-    }
-
-    fun loadMoreComments() {
-        val c = _comments.value
-        val token = c.continuation ?: return
-        if (c.loadingMore) return
-        _comments.update { it.copy(loadingMore = true) }
-        commentsMoreJob = scope.launch {
-            val more = runCatching { withContext(Dispatchers.IO) { graph.yt.comments(token) } }.getOrNull()
-            _comments.update {
-                if (it.continuation != token) it
-                else if (more == null) it.copy(loadingMore = false)
-                else it.copy(comments = (it.comments + more.comments).distinctBy { c -> c.id }, continuation = more.continuation, loadingMore = false)
-            }
-        }
-    }
-
-    fun sortComments(option: SortOption) {
-        val before = _comments.value.sort
-        _comments.update { it.copy(sort = it.sort.map { s -> s.copy(selected = s.token == option.token) }) }
-        loadComments(option.token, previousSort = before)
-    }
-
-    /** Tries the last load again, in the order that's selected. */
-    fun retryComments() {
-        val selected = _comments.value.sort.firstOrNull { it.selected }?.token
-        loadComments(selected ?: _state.value.page?.commentsToken)
-    }
-
-    fun openReplies(comment: Comment) {
-        val token = comment.repliesToken ?: return
-        repliesJob?.cancel()
-        _comments.update { it.copy(thread = comment, replies = emptyList(), repliesContinuation = null, loadingReplies = true) }
-        repliesJob = scope.launch {
-            val page = runCatching { withContext(Dispatchers.IO) { graph.yt.comments(token) } }.getOrNull()
-            // Another thread may have been opened meanwhile; these aren't its replies.
-            _comments.update { if (it.thread?.id != comment.id) it else it.copy(replies = page?.comments.orEmpty(), repliesContinuation = page?.continuation, loadingReplies = false) }
-        }
-    }
-
-    fun loadMoreReplies() {
-        val c = _comments.value
-        val token = c.repliesContinuation ?: return
-        if (c.loadingReplies) return
-        val threadId = c.thread?.id
-        _comments.update { it.copy(loadingReplies = true) }
-        repliesJob = scope.launch {
-            val page = runCatching { withContext(Dispatchers.IO) { graph.yt.comments(token) } }.getOrNull()
-            _comments.update { if (it.thread?.id != threadId) it else it.copy(replies = it.replies + page?.comments.orEmpty(), repliesContinuation = page?.continuation, loadingReplies = false) }
-        }
-    }
-
-    fun closeReplies() {
-        repliesJob?.cancel()
-        _comments.update { it.copy(thread = null, replies = emptyList(), repliesContinuation = null, loadingReplies = false) }
+    /** Loads the comments the first time they're opened. */
+    fun openComments() {
+        val c = talk.state.value
+        if (c.page != null || c.loading || c.failed) return
+        val page = _state.value.page
+        talk.load(page?.commentsToken, page?.commentSort.orEmpty())
     }
 
     // ---- captions --------------------------------------------------------------------------

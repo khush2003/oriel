@@ -52,7 +52,6 @@ import app.oriel.ui.components.TabStrip
 import app.oriel.ui.navigation.ChannelRoute
 import app.oriel.ui.navigation.SettingsRoute
 import app.oriel.ui.screens.ChannelModel
-import app.oriel.ui.screens.LiquidMotionPrompt
 import app.oriel.ui.theme.LocalLiquidMotion
 import app.oriel.ui.theme.OrielTheme
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -340,17 +339,6 @@ class LiquidAppStripTest {
         start(setup = { it.navigate(SettingsRoute) })
         settle(8)
         strip("title_stretch", Rect(0f, 0f, 412f, 300f), 1f, drag(206f, 300f, 0f, 260f, 400), caps = listOf(0L, 200, 400, 550, 800))
-    }
-
-    @Test fun promptPreview() {
-        rule.mainClock.autoAdvance = false
-        rule.setContent {
-            OrielTheme(ThemeMode.DARK, reduceAnimation = false) {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { LiquidMotionPrompt {} }
-            }
-        }
-        // The first trip starts 1.1 s in; catch the bloom, then the drop's crossing.
-        strip("prompt_preview", Rect(40f, 270f, 372f, 650f), 1.5f, emptyList(), caps = listOf(0L, 60, 140, 400, 1100, 1160, 1220, 1300, 1400, 1600))
     }
 
     private companion object {

@@ -107,6 +107,11 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        app?.touchedAt = System.currentTimeMillis()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Before Android 12 picture-in-picture has to be entered by hand on the way out.

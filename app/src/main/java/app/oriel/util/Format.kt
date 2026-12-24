@@ -51,6 +51,14 @@ object Format {
         }
     }
 
+    /** "3 days ago" as "3d", for a card half the screen wide; anything it can't read (another language, "Premieres…") as it is. */
+    fun shortAge(published: String): String {
+        val (n, unit) = SHORT_AGE.matchEntire(published)?.destructured ?: return published
+        return n + when (unit) { "month" -> "mo"; else -> unit.take(1) }
+    }
+
+    private val SHORT_AGE = Regex("""(\d+) (second|minute|hour|day|week|month|year)s? ago""")
+
     fun ago(epochMs: Long, now: Long = System.currentTimeMillis()): String {
         val s = ((now - epochMs) / 1000).coerceAtLeast(0)
         fun plural(n: Long, unit: String) = "$n $unit${if (n == 1L) "" else "s"} ago"

@@ -39,6 +39,7 @@ JDK 17 runs Gradle, with Android SDK platform 37. Tests also need JDK 21, which 
 
 ```sh
 ./gradlew :app:assembleDebug     # app/build/outputs/apk/debug/
+./gradlew :app:assembleDev       # the release's optimised code under the debug package: judge smoothness on this
 ./gradlew :app:assembleRelease   # app/build/outputs/apk/release/, one APK per ABI and a universal one
 scripts/verify.sh                # guardrails, tests, lint and a debug build, as CI runs them
 ```

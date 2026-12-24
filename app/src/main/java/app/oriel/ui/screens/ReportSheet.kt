@@ -4,12 +4,17 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -28,25 +33,28 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.oriel.BuildConfig
 import app.oriel.ui.AlertAction
 import app.oriel.ui.AlertSpec
 import app.oriel.ui.AppState
-import kotlinx.coroutines.launch
 import app.oriel.ui.ReportRequest
 import app.oriel.ui.components.ActionPill
-import app.oriel.ui.components.GlassChoiceRow
-import app.oriel.ui.components.GlassPane
-import app.oriel.ui.components.GlassRow
-import app.oriel.ui.components.Glyphs
+import app.oriel.ui.components.ChipFlow
+import app.oriel.ui.components.ChoiceChip
 import app.oriel.ui.components.LocalSheetClose
-import app.oriel.ui.components.PAGE_GUTTER
-import app.oriel.ui.components.PaneHeader
 import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.OrielSheet
-import app.oriel.ui.components.SheetAction
+import app.oriel.ui.components.SHEET_GUTTER
+import app.oriel.ui.components.SheetActions
+import app.oriel.ui.components.SheetNote
+import app.oriel.ui.components.SheetSwitch
 import app.oriel.ui.components.SheetTitle
+import app.oriel.ui.components.quietInk
+import app.oriel.ui.components.rowLine
+import app.oriel.ui.components.veil
+import app.oriel.ui.theme.accent
 import app.oriel.util.CrashLog
 import app.oriel.util.CrashRecord
 import app.oriel.util.IssueLink
@@ -54,6 +62,7 @@ import app.oriel.util.ProblemReport
 import app.oriel.util.ReportInput
 import app.oriel.util.ReportKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private class Stored(val crashes: List<CrashRecord>, val trail: List<String>) {
@@ -99,72 +108,54 @@ fun ReportSheet(app: AppState, request: ReportRequest, onDismiss: () -> Unit) {
         if (previewing) {
             SheetTitle("Preview", onBack = { previewing = false })
             val text = remember(kind, description, link, include, stored, settings, signedIn) { ProblemReport.compose(input()) }
-            PaneHeader("Exactly what's sent", "Share: sends this text as it is.\nGitHub: gets the same text, split into the form's fields.")
-            GlassPane(dividers = false) {
-                SelectionContainer {
-                    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                }
+            SheetNote("Exactly what's sent. Share passes this text on as it is; GitHub gets it split into the form's fields.")
+            SelectionContainer {
+                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = SHEET_GUTTER, vertical = 12.dp))
             }
             return@OrielSheet
         }
 
-        SheetTitle("Report a problem", trailing = { SheetAction("Cancel") { close {} } })
-        PaneHeader("What kind of problem")
-        GlassPane(dividers = false) {
-            Column(Modifier.padding(horizontal = 3.dp)) {
-                ReportKind.entries.forEach { k -> GlassChoiceRow(k.label, k == kind) { kind = k } }
-            }
+        SheetTitle("Report a problem")
+        ChipFlow(Modifier.padding(horizontal = SHEET_GUTTER).padding(top = 2.dp, bottom = 14.dp)) {
+            ReportKind.entries.forEach { k -> ChoiceChip(k.label, k == kind) { kind = k } }
         }
-        PaneHeader("What happened?")
-        GlassPane(dividers = false) {
-            // What to write is the field's own prompt, gone once there are words in it.
-            ReportField(
-                description, { description = it },
-                when (kind) {
-                    ReportKind.BROKEN -> "What you did, what you saw, and what you expected instead."
-                    ReportKind.PLAYBACK -> "The message on screen, if any, and what you tried: retry, another quality, signing in."
-                    ReportKind.CRASH -> "What you were doing when it closed, if you remember."
-                },
-                "What happened?", minLines = 4,
-            )
-        }
-        PaneHeader(
-            "Video link",
-            if (kind == ReportKind.PLAYBACK) "The video that won't play. It's the only thing about what you watch that goes in the report." else "Optional: a video where it happens. It's the only thing about what you watch that goes in the report.",
+        // What to write is the field's own prompt, gone once there are words in it.
+        ReportField(
+            description, { description = it },
+            when (kind) {
+                ReportKind.BROKEN -> "What you did, what you saw, and what you expected instead."
+                ReportKind.PLAYBACK -> "The message on screen, if any, and what you tried: retry, another quality, signing in."
+                ReportKind.CRASH -> "What you were doing when it closed, if you remember."
+            },
+            "What happened?", minLines = 4,
         )
-        GlassPane(dividers = false) {
-            ReportField(link, { link = it }, "https://youtu.be/…", "Video link", singleLine = true)
-        }
+        Spacer(Modifier.height(8.dp))
+        ReportField(link, { link = it }, if (kind == ReportKind.PLAYBACK) "Link to the video that won't play" else "Link to a video where it happens, if any", "Video link", singleLine = true)
+        Spacer(Modifier.height(8.dp))
         val held = stored
-        PaneHeader(
-            if (cleared) "Diagnostics, cleared" else "Diagnostics",
-            "Included: app and Android version, device, a few settings, " +
-                (held?.let { "${count(it.crashes.size, "crash", "crashes")} and ${count(it.trail.size, "recent error", "recent errors")}" } ?: "recent crashes and errors") +
-                ".\nNever included: your account, cookies, email addresses, stream addresses and long tokens.\nSwitched off: only what you wrote and the video link are sent.",
+        val found = held?.let { "${count(it.crashes.size, "crash", "crashes").replaceFirstChar(Char::uppercase)} and ${count(it.trail.size, "recent error", "recent errors")}" }
+        SheetSwitch(
+            "Include diagnostics", include, { include = it }, line = false,
+            detail = (found ?: "Recent crashes and errors") +
+                ", app version, device and a few settings. Never your account, cookies, email addresses or stream addresses.",
         )
-        GlassPane {
-            GlassRow("Include diagnostics", Glyphs.LineBug, onChange = { include = it }, checked = include)
-            GlassRow("Preview report", Glyphs.LineDoc, chevron = true, onClick = { previewing = true })
-            if (held != null && !held.isEmpty) {
+        Row(Modifier.fillMaxWidth().rowLine()) {
+            val clear: () -> Unit = {
                 // What's cleared can't be sent afterwards: asked first, as every other clear is.
-                GlassRow("Clear diagnostics", Glyphs.LineTrash, destructive = true, onClick = {
-                    app.alert = AlertSpec("Clear diagnostics?", "The crashes and errors kept on this phone are deleted, and can't go in a report.", listOf(
-                        AlertAction("Cancel"),
-                        AlertAction("Clear", destructive = true) {
-                            stored = Stored(emptyList(), emptyList())
-                            cleared = true
-                            // The app's scope: closing the sheet mustn't cut the clear short.
-                            app.scope.launch(Dispatchers.IO) { CrashLog.clear(context) }
-                        },
-                    ))
-                })
+                app.alert = AlertSpec("Clear diagnostics?", "The crashes and errors kept on this phone are deleted, and can't go in a report.", listOf(
+                    AlertAction("Cancel"),
+                    AlertAction("Clear", destructive = true) {
+                        stored = Stored(emptyList(), emptyList())
+                        cleared = true
+                        // The app's scope: closing the sheet mustn't cut the clear short.
+                        app.scope.launch(Dispatchers.IO) { CrashLog.clear(context) }
+                    },
+                ))
             }
+            val preview = "Preview report" to { previewing = true }
+            SheetActions(listOfNotNull(preview, if (held?.isEmpty == false) (if (cleared) "Cleared" else "Clear diagnostics") to clear else null))
         }
-        PaneHeader(
-            if (ready) "Send" else "Describe what happened to send",
-            "GitHub: opens in your browser with the form filled in. You need a GitHub account, and nothing is posted until you submit it there.\nShare: sends the same report by email or another app.",
-        )
-        Column(Modifier.padding(horizontal = PAGE_GUTTER).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(horizontal = SHEET_GUTTER).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ActionPill("Open a GitHub issue", OrielIcons.OpenExternal, enabled = ready, filled = true, modifier = Modifier.fillMaxWidth(), onClick = {
                 val issue = IssueLink.build(
                     kind = kind,
@@ -183,6 +174,11 @@ fun ReportSheet(app: AppState, request: ReportRequest, onDismiss: () -> Unit) {
                     app.openExternally(issue.url)
                 }
             })
+            Text(
+                if (ready) "Nothing is posted until you submit it there" else "Say what happened to send it",
+                style = MaterialTheme.typography.bodySmall, color = quietInk(), textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
             ActionPill("Share…", OrielIcons.Share, enabled = ready, modifier = Modifier.fillMaxWidth(), onClick = {
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("text/plain")
@@ -200,10 +196,10 @@ private fun count(n: Int, one: String, many: String) = when (n) {
     else -> "$n $many"
 }
 
-/** A text field drawn in a pane: its prompt in the secondary colour, named for TalkBack by [label]. */
+/** A text field on the sheet: its prompt in the secondary colour, named for TalkBack by [label]. */
 @Composable
 private fun ReportField(value: String, onChange: (String) -> Unit, placeholder: String, label: String, singleLine: Boolean = false, minLines: Int = 1) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 14.dp)) {
+    Box(Modifier.padding(horizontal = SHEET_GUTTER).fillMaxWidth().heightIn(min = 50.dp).background(veil(), RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp)) {
         if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f), maxLines = if (singleLine) 1 else 4)
         BasicTextField(
             value = value,

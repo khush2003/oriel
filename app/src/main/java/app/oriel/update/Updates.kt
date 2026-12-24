@@ -277,7 +277,7 @@ class Updates private constructor(context: Context, private val inspector: Packa
 
     companion object {
         /** Debug builds (app.oriel.debug) are signed with a key no release has. */
-        val SUPPORTED = !BuildConfig.DEBUG
+        val SUPPORTED = BuildConfig.BUILD_TYPE == "release"
         const val UNVERIFIED = "This update couldn't be verified"
         private const val DAY_MS = 24L * 60 * 60 * 1000
         private const val START_DELAY_MS = 5_000L

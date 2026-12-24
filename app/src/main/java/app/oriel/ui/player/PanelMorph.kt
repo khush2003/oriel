@@ -1,22 +1,28 @@
 package app.oriel.ui.player
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import app.oriel.ui.theme.Sp
-import app.oriel.ui.theme.blobRectPath
-import app.oriel.ui.theme.rubber
-import app.oriel.ui.theme.smoothstep
-import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.util.lerp
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import app.oriel.ui.components.toPx
+import app.oriel.ui.theme.Sp
+import app.oriel.ui.theme.blobRectPath
+import app.oriel.ui.theme.clipRim
+import app.oriel.ui.theme.rubber
+import app.oriel.ui.theme.smoothstep
+import kotlin.math.sin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * The liquid panel's flight, as the mock's sheet: from the tapped card's rect and radius, the
@@ -36,7 +42,6 @@ internal class PanelMorph {
     var shown by mutableStateOf(false)
     var from: androidx.compose.ui.geometry.Rect? = null
     var fromCorner = 0f
-    var cardCorner = 0f
     var box: androidx.compose.ui.layout.LayoutCoordinates? = null
     val cards = HashMap<String, androidx.compose.ui.layout.LayoutCoordinates>()
     val path = androidx.compose.ui.graphics.Path()
@@ -48,8 +53,10 @@ internal class PanelMorph {
         return b.localBoundingBoxOf(c, clipBounds = false)
     }
 
-    /** How far it's dragged down, which the content follows. */
     fun pull() = drag.value.coerceAtLeast(0f)
+
+    /** Where the drag has it, px from its rest: with the finger down, less and less up. */
+    fun shift() = if (drag.value < 0f) -rubber(-drag.value, liftMax, 0.5f) else drag.value
 
     /** How grown it is, 0 to 1, after the shrink a drag down gives it. */
     fun progress(): Float = (minOf(pw.value, ph.value) * shrink()).coerceIn(0f, 1f)
@@ -80,16 +87,15 @@ internal class PanelMorph {
     }
 }
 
-/** Clips to the morphing panel ([PanelMorph]) and fills it with [page], the card's [tint] fading as it grows. */
-internal fun Modifier.liquidPanel(m: PanelMorph, page: Color, tint: Color): Modifier = this
+/** Clips to the morphing panel ([PanelMorph]), a card [inset] from the edges, the tapped card's [tint] fading as it grows. */
+internal fun Modifier.liquidPanel(m: PanelMorph, inset: Dp, corner: Dp, tint: Color): Modifier = this
     .onPlaced { m.height = it.size.height.toFloat() }
     .drawWithContent {
         val w = size.width
         val h = size.height
         m.liftMax = 140.dp.toPx()
-        val raw = m.drag.value
-        val pull = raw.coerceAtLeast(0f)
-        val lift = if (raw < 0f) rubber(-raw, m.liftMax, 0.5f) else 0f
+        val shift = m.shift()
+        val edge = inset.toPx()
         val k = m.shrink()
         val pw = m.pw.value * k
         val ph = m.ph.value * k
@@ -97,10 +103,10 @@ internal fun Modifier.liquidPanel(m: PanelMorph, page: Color, tint: Color): Modi
         val pc = p.coerceIn(0f, 1f)
         // Without a card to grow from it rises out of the bottom edge, swelling the same.
         val src = m.from ?: androidx.compose.ui.geometry.Rect(0f, h, w, h)
-        var l = lerp(src.left, 0f, pw)
-        var r = lerp(src.right, w, pw)
-        var t = lerp(src.top, pull, ph) - lift
-        var b = lerp(src.bottom, h + pull, ph)
+        var l = lerp(src.left, edge, pw)
+        var r = lerp(src.right, w - edge, pw)
+        var t = lerp(src.top, shift, ph)
+        var b = lerp(src.bottom, h - edge + shift, ph)
         if (p < 0f) {
             // Plops back into the card with a squash.
             val q = minOf(0.35f, -p)
@@ -111,17 +117,16 @@ internal fun Modifier.liquidPanel(m: PanelMorph, page: Color, tint: Color): Modi
             l = cx - hw; r = cx + hw; t = cy - hh; b = cy + hh
         }
         val ease = smoothstep(0f, 1f, pc)
-        val radTop = minOf(lerp(m.fromCorner, 22.dp.toPx(), ease), (r - l) / 2f, (b - t) / 2f).coerceAtLeast(0f)
-        val radBottom = minOf(lerp(m.fromCorner, 0f, ease), (r - l) / 2f, (b - t) / 2f).coerceAtLeast(0f)
+        val rad = minOf(lerp(m.fromCorner, corner.toPx(), ease), (r - l) / 2f, (b - t) / 2f).coerceAtLeast(0f)
         val sw = kotlin.math.sin(pc * kotlin.math.PI.toFloat())
         val vel = kotlin.math.abs(m.ph.velocity + m.pw.velocity) * 0.5f
         val bs = sw * (8f + (vel * 2f).coerceIn(0f, 10f)) * density
         val bt = sw * 18f * density
-        blobRectPath(m.path, l, t, r, b, radTop, bs, bt, radBottom)
-        clipPath(m.path) {
-            drawRect(page, topLeft = Offset(-bs * 2f, t - bt * 2f), size = Size(w + bs * 4f, h - t + bt * 3f + pull))
+        blobRectPath(m.path, l, t, r, b, rad, bs, bt, rad)
+        clipRim(m.path, androidx.compose.ui.geometry.Rect(l, t + rad, r, b - rad)) {
             this@drawWithContent.drawContent()
             val a = 1f - smoothstep(0.02f, 0.45f, pc)
             if (a > 0f) drawRect(tint, topLeft = Offset(l - bs * 2f, t - bt * 2f), size = Size(r - l + bs * 4f, b - t + bt * 3f), alpha = a)
         }
     }
+    .graphicsLayer { }

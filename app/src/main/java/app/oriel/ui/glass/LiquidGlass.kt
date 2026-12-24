@@ -9,23 +9,30 @@ package app.oriel.ui.glass
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import app.oriel.ui.glass.backdrop.Backdrop
 import app.oriel.ui.glass.backdrop.backdrops.emptyBackdrop
 import app.oriel.ui.glass.backdrop.drawBackdrop
+import app.oriel.ui.glass.backdrop.effects.InnerLens
 import app.oriel.ui.glass.backdrop.effects.blur
 import app.oriel.ui.glass.backdrop.effects.colorControls
 import app.oriel.ui.glass.backdrop.effects.lens
 import app.oriel.ui.glass.backdrop.highlight.Highlight
+import app.oriel.ui.glass.backdrop.highlight.HighlightStyle
 import app.oriel.ui.glass.backdrop.shadow.Shadow
 import app.oriel.ui.theme.LocalIsDark
 import app.oriel.ui.theme.LocalLiquidGlassEnabled
@@ -37,14 +44,24 @@ val LocalAppBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 /** RenderEffect on a RenderNode: Android 12 and up. Lens refraction needs 13 (RuntimeShader). */
 fun isGlassSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = sdkInt >= Build.VERSION_CODES.S
 
-private const val BLUR_RADIUS_DP = 8f
-private const val LENS_DP = 24f
-private const val SURFACE_OPACITY = 0.4f
-/** The tint under a panel of text: the page still colours it without competing with the words. */
-private const val PANEL_SURFACE_OPACITY = 0.72f
+/**
+ * A thickness of glass: how far its edge bends the page and over what width, how deep the page is
+ * blurred behind it, and how much of the page's own tone lies on top (light needs more to read on).
+ */
+private class Glass(val bend: Dp, val bezel: Dp, val frost: Dp, private val tint: Float, private val lightTint: Float) {
+    fun color(dark: Boolean) = if (dark) Color(0xFF0E0E10).copy(alpha = tint) else Color(0xFFF9F9F9).copy(alpha = lightTint)
+}
+
+private val BAR_GLASS = Glass(bend = 26.dp, bezel = 19.dp, frost = 4.dp, tint = 0.42f, lightTint = 0.64f)
+private val CIRCLE_GLASS = Glass(bend = 18.dp, bezel = 14.dp, frost = 3.dp, tint = 0.34f, lightTint = 0.56f)
+/** Read from rather than tapped: what's behind still colours it without competing with the words. */
+private val PANEL_GLASS = Glass(bend = 34.dp, bezel = 26.dp, frost = 18.dp, tint = 0.68f, lightTint = 0.8f)
 
 /** The backdrop is recorded and processed at a third of the resolution; the blur hides the upscale. */
 private const val GLASS_RESOLUTION_SCALE = 0.33f
+
+/** Glass gathers the colour behind it. */
+private const val GLASS_SATURATION = 1.45f
 
 /** The hairline along every floating surface, and what stands in for the rim where glass isn't drawn. */
 val GLASS_EDGE_WIDTH = 0.5.dp
@@ -79,36 +96,55 @@ fun backdropWanted(): Boolean = LocalLiquidGlassEnabled.current || (!LocalReduce
  * lens, no rim light); under "reduce transparency", a solid surface. [shape] must be
  * corner-based: the lens throws for anything else. [panel] is glass that's read from rather
  * than tapped: blurred deeper and tinted heavier than the bars, so its text holds over anything.
+ * [lens] places a second, smaller glass inside it, over whatever is chosen; the state it reads moves it without recomposing.
  */
 @Composable
-fun Modifier.glassSurface(shape: CornerBasedShape, panel: Boolean = false): Modifier {
+fun Modifier.glassSurface(shape: CornerBasedShape, panel: Boolean = false, lens: (InnerLens.() -> Unit)? = null): Modifier {
     val backdrop = LocalAppBackdrop.current
     if (backdrop == null || (!LocalLiquidGlassEnabled.current && LocalReduceBlur.current)) {
         return clip(shape).background(glassFallbackColor(), shape).border(GLASS_EDGE_WIDTH, glassEdgeColor(), shape)
     }
     if (!LocalLiquidGlassEnabled.current) return frostedSurface(backdrop, shape)
-    val density = LocalDensity.current
-    val blurPx = with(density) { (if (panel) FROST_BLUR_DP else BLUR_RADIUS_DP).dp.toPx() } * GLASS_RESOLUTION_SCALE
-    val lensPx = with(density) { LENS_DP.dp.toPx() } * GLASS_RESOLUTION_SCALE
-    val tint = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFFFAFAFA) else Color(0xFF121212)
-    val opacity = if (panel) PANEL_SURFACE_OPACITY else SURFACE_OPACITY
+    val dark = LocalIsDark.current
+    val glass = when {
+        panel -> PANEL_GLASS
+        shape === CircleShape -> CIRCLE_GLASS
+        else -> BAR_GLASS
+    }
+    val tint = glass.color(dark)
+    val inner = remember { InnerLens() }
+    val sheen = Color.White.copy(alpha = if (dark) 0.045f else 0f)
     return drawBackdrop(
         backdrop = backdrop,
         shape = { shape },
         effects = {
-            colorControls(saturation = 1.5f)
-            blur(blurPx)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) lens(refractionHeight = lensPx, refractionAmount = lensPx, depthEffect = true, chromaticAberration = true)
+            val bends = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            if (!bends) colorControls(saturation = GLASS_SATURATION)
+            blur(glass.frost.toPx() * contentScale)
+            if (bends) {
+                val within = lens?.let { place -> inner.apply { place() } }
+                lens(glass.bezel.toPx() * contentScale, glass.bend.toPx() * contentScale, chromaticAberration = true, inner = within, saturation = GLASS_SATURATION)
+            }
         },
-        highlight = { Highlight.Default },
-        shadow = { Shadow.Default },
-        onDrawSurface = { drawRect(color = tint.copy(alpha = opacity), size = size) },
+        highlight = { if (dark) DARK_RIM else LIGHT_RIM },
+        shadow = { if (dark) DARK_SHADOW else LIGHT_SHADOW },
+        onDrawSurface = {
+            drawRect(tint)
+            if (dark) drawRect(Brush.verticalGradient(0f to sheen, 0.3f to Color.Transparent, 1f to Color.Transparent))
+        },
         backdropScale = GLASS_RESOLUTION_SCALE,
-    ).border(GLASS_EDGE_WIDTH, glassEdgeColor(), shape)
+    )
 }
 
+private val DARK_RIM = Highlight(width = 1.2.dp, blurRadius = 0.35.dp, style = HighlightStyle.Rim())
+private val LIGHT_RIM = Highlight(width = 1.2.dp, blurRadius = 0.35.dp, style = HighlightStyle.Rim(Color.White.copy(alpha = 0.95f)))
+private val DARK_SHADOW = Shadow(radius = 22.dp, offset = DpOffset(0.dp, 10.dp), color = Color.Black.copy(alpha = 0.32f))
+private val LIGHT_SHADOW = Shadow(radius = 22.dp, offset = DpOffset(0.dp, 8.dp), color = Color.Black.copy(alpha = 0.16f))
+
+private val PANE_RIM = Highlight(width = 1.dp, blurRadius = 0.35.dp, style = HighlightStyle.Rim(Color.White.copy(alpha = 0.3f)))
+
 /**
- * A pane on a page: the bars' own rim light and shadow over a light veil ([veil]), with the
+ * A pane on a page: the bars' own rim light over a light veil ([veil]), with the
  * page's wash showing through it. Nothing is sampled or blurred: what's behind a pane is a
  * smooth wash that bending barely changes, and a page holds a dozen of them, redrawn as it
  * scrolls. Null with liquid glass off; the caller then draws the pane plainly.
@@ -120,8 +156,8 @@ fun Modifier.paneGlass(shape: CornerBasedShape, veil: Color): Modifier? {
         backdrop = emptyBackdrop(),
         shape = { shape },
         effects = {},
-        highlight = { Highlight.Default },
-        shadow = { Shadow.Default },
+        highlight = { PANE_RIM },
+        shadow = null,
         onDrawSurface = { drawRect(color = veil, size = size) },
     ).border(GLASS_EDGE_WIDTH, glassEdgeColor(), shape)
 }

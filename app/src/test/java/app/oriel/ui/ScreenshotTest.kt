@@ -1,6 +1,5 @@
 package app.oriel.ui
 
-import app.oriel.ui.navigation.NotificationsRoute
 import app.oriel.core.model.InboxPage
 import app.oriel.core.model.InboxNotification
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -20,6 +19,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
@@ -158,7 +158,7 @@ class ScreenshotTest {
     @Test fun watch() = shoot("03_watch", setup = { it.sheet.progress.snapTo(1f) })
 
     @Test fun comments() = shoot("04_comments", setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onAllNodes(hasText("Comments")).onFirst().performClick()
+        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
     })
 
     @Test fun search() {
@@ -226,7 +226,7 @@ class ScreenshotTest {
             )
         }
         graph.pages.write("inbox-0", InboxPage.serializer(), InboxPage(items))
-        shoot("26_notifications", playing = false, setup = { it.navigate(NotificationsRoute) })
+        shoot("26_notifications", playing = false, screen = true, setup = { it.inbox = true })
     }
 
     @Test fun settings() = shoot("08_settings", playing = false, setup = { it.navigate(SettingsRoute) })
@@ -246,6 +246,21 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
     fun fullscreenLandscape() = shoot("10_fullscreen", setup = { it.sheet.progress.snapTo(1f); it.sheet.fullscreen = true })
 
+    /** Locked, a tap plays or pauses nothing: it only brings the way back. */
+    @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
+    fun fullscreenLocked() {
+        shoot("10b_fullscreen_locked", setup = { it.sheet.progress.snapTo(1f); it.sheet.fullscreen = true }, after = {
+            rule.onNodeWithContentDescription("Lock the screen").performClick()
+            settle()
+        })
+        rule.onRoot().performTouchInput { down(center); moveBy(Offset(0f, 300f)); up() }
+        assertTrue("a swipe doesn't leave fullscreen", appState!!.sheet.fullscreen)
+        settle(4)
+        rule.onNodeWithText("Unlock").performClick()
+        settle(4)
+        rule.onNodeWithContentDescription("Lock the screen").assertExists()
+    }
+
     /** The watch page on a landscape screen (tablets and foldables rotate freely). */
     @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
     fun watchLandscape() = shoot("11_watch_landscape", setup = { it.sheet.progress.snapTo(1f) })
@@ -259,7 +274,7 @@ class ScreenshotTest {
 
     /** Light page from the artwork: the accent (replies, links) must still read on it. */
     @Test fun commentsLight() = shoot("15_comments_light", theme = ThemeMode.LIGHT, setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onAllNodes(hasText("Comments")).onFirst().performClick()
+        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
     })
 
     /** Comments that failed to load say so, with Try again. */
@@ -267,7 +282,7 @@ class ScreenshotTest {
         it.sheet.progress.snapTo(1f)
         it.watch.preview(Fixtures.watch, Fixtures.comments.copy(comments = emptyList(), error = "Couldn't load comments", failed = true), Fixtures.storyboard)
     }, after = {
-        rule.onAllNodes(hasText("Comments")).onFirst().performClick()
+        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
         settle(8)
         rule.onAllNodes(hasText("Try again")).onFirst().assertExists()
     })
@@ -374,7 +389,7 @@ class ScreenshotTest {
     @Test fun backClosesPanelFirst() {
         fun panelOpen() = rule.onAllNodes(hasContentDescription("Close")).fetchSemanticsNodes().isNotEmpty()
         shoot("19_back_closes_panel", setup = { it.sheet.progress.snapTo(1f) }, after = {
-            rule.onAllNodes(hasText("Comments")).onFirst().performClick()
+            rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
             settle(8)
             assertTrue("comments open", panelOpen())
             androidx.test.espresso.Espresso.pressBack()
@@ -387,7 +402,7 @@ class ScreenshotTest {
     @Test fun pullDownOnListClosesPanel() {
         fun panelOpen() = rule.onAllNodes(hasContentDescription("Close")).fetchSemanticsNodes().isNotEmpty()
         shoot("19b_pull_closes_panel", setup = { it.sheet.progress.snapTo(1f) }, after = {
-            rule.onAllNodes(hasText("Comments")).onFirst().performClick()
+            rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
             settle(8)
             assertTrue("comments open", panelOpen())
             // A frame between moves, as on a phone, so the panel moves under the finger as it pulls.
@@ -639,12 +654,18 @@ class ScreenshotTest {
     }
 
     @Test fun description() = shoot("28_description", setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onAllNodes(hasText("views", substring = true)).onFirst().performClick()
+        rule.onNode(hasText("About", substring = true)).performClick()
     })
 
-    /** A reply thread pushes over the comments. */
+    @Test fun timedComments() = shoot("28b_timed", setup = { it.sheet.progress.snapTo(1f) }, after = {
+        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
+        settle(8)
+        rule.onNode(hasText("Timed")).performClick()
+    })
+
+    /** Replies open under their comment. */
     @Test fun repliesPush() = shoot("29_replies", setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onAllNodes(hasText("Comments")).onFirst().performClick()
+        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
         settle(8)
         rule.onAllNodes(hasText("replies", substring = true)).onFirst().performClick()
     })
@@ -658,7 +679,7 @@ class ScreenshotTest {
     /** The sheet scrolled by a finger, with the clock run by hand so the fling settles. */
     private fun scrollSheet() {
         repeat(2) {
-            rule.onAllNodes(hasText("What kind of problem", ignoreCase = true)).onFirst().performTouchInput { swipeUp(startY = bottom + 600f, endY = top - 400f, durationMillis = 300) }
+            rule.onAllNodes(hasText("Something's broken")).onFirst().performTouchInput { swipeUp(startY = bottom + 600f, endY = top - 400f, durationMillis = 300) }
             settle(10)
         }
     }

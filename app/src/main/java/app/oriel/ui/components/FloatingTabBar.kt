@@ -6,9 +6,11 @@
 package app.oriel.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,100 +19,89 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.layout.Layout
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.ime
-import androidx.compose.ui.util.lerp
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import app.oriel.ui.glass.glassContentColor
 import app.oriel.ui.glass.glassSurface
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.theme.GLASS_PRESS_SCALE
 import app.oriel.ui.theme.GlassSpring
+import app.oriel.ui.theme.LiquidPill
+import app.oriel.ui.theme.LocalIsDark
 import app.oriel.ui.theme.LocalLiquidGlassEnabled
+import app.oriel.ui.theme.LocalLiquidMotion
+import app.oriel.ui.theme.LocalReduceAnimation
+import app.oriel.ui.theme.Sp
 import app.oriel.ui.theme.fade
 import app.oriel.ui.theme.motion
 import app.oriel.ui.theme.pressEffect
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import kotlin.math.abs
-import androidx.compose.animation.core.Animatable
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TransformOrigin
-import app.oriel.ui.glass.glassFallbackColor
-import app.oriel.ui.theme.LiquidPill
-import app.oriel.ui.theme.LocalIsDark
-import app.oriel.ui.theme.LocalReduceAnimation
-import app.oriel.ui.theme.Sp
-import app.oriel.ui.theme.metaballNeck
 import app.oriel.ui.theme.smoothstep
+import kotlin.math.abs
 import kotlin.math.roundToInt
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.runtime.mutableIntStateOf
-import app.oriel.ui.theme.GLASS_PRESS_SCALE
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import app.oriel.ui.theme.LocalLiquidMotion
-import app.oriel.ui.theme.PressHighlight
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private val TAB_VERTICAL_PADDING = 13.dp
-private val TAB_ICON = 26.dp
 /** The bar at rest: icons alone, so it stops short of spanning a wide screen. */
-private val BAR_REST_WIDTH = 388.dp
+internal val BAR_REST_WIDTH = 388.dp
 /** How far the bar draws in while the reader scrolls on down the page; it comes back on the way up. */
 private const val BAR_COMPACT_SCALE = 0.9f
 
 // ---- floating tab bar ----------------------------------------------------------------------
 
-data class BottomTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector = icon)
+/** A tab; [avatar] is a picture of whoever is signed in, in place of the [icon]. */
+data class BottomTab(val label: String, val icon: ImageVector, val avatar: String? = null)
 
-/** How far the pill and the search circle swell under a press (the mock's +5 px and 4 px). */
+/** How far the pill swells under a press (the mock's +5 px). */
 private val PILL_PRESS_GROW = 5.dp
-private val SEARCH_PRESS_GIVE = 4.dp
-
-/** Within this gap the search circle and the bar fuse with a metaball neck (the mock's goo, about its 6 px blur). */
-private val FUSE_GAP = 5.dp
 
 /**
  * Floating glass tab bar with a two-edge selection blob and a separate Search circle. Glass off:
@@ -128,7 +119,17 @@ fun FloatingTabBar(
     compact: Boolean = false,
 ) {
     // Scaled in its layer, toward the bottom edge: nothing is measured or recomposed as it changes size.
-    val scale = animateFloatAsState(if (compact && !searchSelected) BAR_COMPACT_SCALE else 1f, motion(GlassSpring), label = "barScale")
+    val dock = LocalDock.current
+    val folds = LocalLiquidMotion.current && LocalLiquidGlassEnabled.current
+    val reduce = LocalReduceAnimation.current
+    val folded = folds && compact && !searchSelected
+    LaunchedEffect(folded, searchSelected, reduce) {
+        // Opened from the folded bar, Search finds it drawn in already: it's let out unseen, behind the field.
+        if (folds && searchSelected && dock.fold.value > 0f) { delay(600); dock.fold.snapTo(0f); return@LaunchedEffect }
+        val to = if (folded) 1f else 0f
+        if (reduce) dock.fold.snapTo(to) else dock.fold.animateTo(to, (if (folded) Sp.Page else Sp.Snappy).unit)
+    }
+    val scale = animateFloatAsState(if (compact && !searchSelected && !folds) BAR_COMPACT_SCALE else 1f, motion(GlassSpring), label = "barScale")
     val sized = modifier.graphicsLayer {
         transformOrigin = TransformOrigin(0.5f, 1f)
         scaleX = scale.value
@@ -140,6 +141,7 @@ fun FloatingTabBar(
 
 /** How far the indicator draws out along its travel at full stride, and how much of that its height gives back. */
 private const val STRETCH = 0.16f
+
 private const val SQUASH = 0.5f
 
 /**
@@ -297,9 +299,6 @@ private fun ClassicFloatingTabBar(
     }
 }
 
-/** A tab's icon and label give under the finger, the stretch of the indicator aside (liquid motion off). */
-private val TabPress = PressHighlight(Color.Transparent, strength = 0f, scale = 0.92f)
-
 @Composable
 private fun LiquidFloatingTabBar(
     tabs: List<BottomTab>,
@@ -352,38 +351,30 @@ private fun LiquidFloatingTabBar(
     val currentReduce by rememberUpdatedState(reduce)
     val tint = if (glass) glassContentColor() else null
     val dark = LocalIsDark.current
-    val pillColor = tint?.copy(alpha = if (dark) 0.17f else 0.08f) ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+    val pillColor = tint?.copy(alpha = if (dark) 0.15f else 0.07f) ?: MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val sign = if (rtl) -1f else 1f
     val pillPath = remember { Path() }
-    // The search circle's reach toward the bar (its near edge), its far edge, and the bar's near edge, in px.
-    val reachIn = remember { Animatable(0f) }
-    val reachOut = remember { Animatable(0f) }
-    val barReach = remember { Animatable(0f) }
-    val neck = remember { Path() }
-    val bridge = glassFallbackColor()
+    val ink = MaterialTheme.colorScheme.primary
+    val rim = LENS_RIM
     val pressGrow = with(density) { PILL_PRESS_GROW.toPx() }
-    val give = with(density) { SEARCH_PRESS_GIVE.toPx() }
-    val backOut = remember { Animatable(0f) }
-    val currentTabSelected by rememberUpdatedState(onTabSelected)
-    val currentIndex by rememberUpdatedState(selectedIndex)
 
-    // Liquid with glass, Search opens at the bottom, as the mock's does: the bar draws in to a
-    // circle round the current tab (its edge on the slow spring) while the droplet's near edge
-    // rushes after it (on the fast one), the two fuse mid-way, and the droplet is the field.
-    // [searchField] is the Search page's, handed over while it's open.
+    // Liquid with glass, Search opens at the bottom: the bar draws in to a circle round the current
+    // tab as the search circle opens into the field across the rest, both on the page's own spring
+    // or under the finger. [searchField] is the Search page's, handed over while it's open.
     val expanded = glass && searchSelected && searchField != null
-    val barM = remember { Animatable(if (expanded) 1f else 0f) }
-    val fieldM = remember { Animatable(if (expanded) 1f else 0f) }
+    val open = remember { Animatable(if (expanded) 1f else 0f) }
+    val dock = LocalDock.current
+    // How far it has drawn in to the current tab, for the search field or as the reader scrolls down.
+    fun drawnIn() = maxOf(open.value, dock.fold.value.coerceIn(0f, 1f))
+    val drawingIn by remember { derivedStateOf { drawnIn() > 0.01f } }
+    val comeBack by rememberUpdatedState { if (expanded) onTabSelected(selectedIndex) else dock.folded = false }
     LaunchedEffect(expanded) {
         val to = if (expanded) 1f else 0f
-        if (reduce) { barM.snapTo(to); fieldM.snapTo(to); return@LaunchedEffect }
-        launch { reachIn.animateTo(0f, Sp.Jelly.px) }
-        launch { barReach.animateTo(0f, Sp.Jelly.px) }
-        launch { barM.animateTo(to, (if (expanded) Sp.SlowEdge else Sp.FastEdge).unit) }
-        fieldM.animateTo(to, (if (expanded) Sp.FastEdge else Sp.SlowEdge).unit)
+        if (reduce) open.snapTo(to) else open.animateTo(to, Sp.Push.unit)
     }
-    // The bar's near edge, the droplet's near edge and width, and the bar's resting width, in px.
+    val backDrag = rememberBackDrag(open, expanded)
+    // Where the search circle rests, the way from there to the open field, the bar's resting width, and the field's width, in px.
     val geo = remember { FloatArray(4) }
     val insets = if (expanded) floatingBarInsets.union(WindowInsets.ime) else floatingBarInsets
 
@@ -394,37 +385,21 @@ private fun LiquidFloatingTabBar(
             .padding(bottom = 2.dp)
             // With glass it's given the width the search field opens to; the bar itself rests compact inside it.
             .widthIn(max = if (glass) FLOATING_BAR_MAX_WIDTH else BAR_REST_WIDTH)
-            .fillMaxWidth()
-            .then(
-                if (!glass || reduce) Modifier else Modifier.drawBehind {
-                    // The metaball neck between the bar's end and the search circle, under both glasses.
-                    val h = size.height
-                    val r = h / 2f
-                    val barEnd = geo[0] + barReach.value
-                    val searchStart = geo[1] - reachIn.value
-                    var x1 = barEnd - r
-                    var x2 = searchStart + r
-                    if (rtl) { x1 = size.width - x1; x2 = size.width - x2 }
-                    val maxD = 2f * r + FUSE_GAP.toPx()
-                    val d = abs(x2 - x1)
-                    val closeness = smoothstep(maxD, 2f * r, d)
-                    if (closeness > 0f && metaballNeck(neck, x1, r, r, x2, r, r, maxD, spread = 0.15f + 0.45f * closeness)) drawPath(neck, bridge)
-                },
-            ),
+            .fillMaxWidth(),
         content = {
         Box(
             Modifier
-                .then(
-                    if (!glass) Modifier else Modifier.graphicsLayer {
-                        // The bar's near end reaching for the search circle.
-                        val w = size.width
-                        if (w > 0f && barReach.value != 0f) {
-                            transformOrigin = TransformOrigin(if (rtl) 1f else 0f, 0.5f)
-                            scaleX = (w + barReach.value) / w
-                        }
-                    },
-                )
-                .glassSurface(pillShape)
+                .glassSurface(pillShape, lens = {
+                    // The chosen tab lies under a lens of its own; drawn in, the bar has nothing left to choose.
+                    val pad = PILL_INSET.toPx(density)
+                    val settled = !reduce && rowH > 0f
+                    if (!settled || pillAlpha.value < 0.5f || drawnIn() > 0.2f) clear()
+                    else {
+                        val w = tabStepPx * n - gapPx
+                        val a = if (rtl) w - pill.r.value else pill.l.value
+                        set(pad + a, pad, pad + a + abs(pill.r.value - pill.l.value), pad + rowH)
+                    }
+                })
                 .padding(PILL_INSET),
         ) {
             Row(
@@ -437,7 +412,7 @@ private fun LiquidFloatingTabBar(
                     }
                     // Opaque again the moment it's back (not 0.99 for the spring's tail): a part-transparent
                     // layer here is drawn offscreen, and over the glass that dropped the tabs for a frame.
-                    .graphicsLayer { alpha = if (barM.value < 0.02f) 1f else (1f - barM.value * 2.2f).coerceIn(0f, 1f) }
+                    .graphicsLayer { alpha = if (drawnIn() < 0.02f) 1f else (1f - drawnIn() * 2.2f).coerceIn(0f, 1f) }
                     .selectableGroup()
                     .onSizeChanged { rowSize = it }
                     .drawBehind {
@@ -445,6 +420,7 @@ private fun LiquidFloatingTabBar(
                         if (a <= 0f || pill.h.value <= 0f) return@drawBehind
                         pill.path(pillPath, size.height / 2f, reduce, if (rtl) size.width else Float.NaN)
                         drawPath(pillPath, pillColor.copy(alpha = pillColor.alpha * a))
+                        if (glass) drawPath(pillPath, rim, alpha = a, style = Stroke(1.2.dp.toPx()))
                     }
                     .pointerInput(n) { slotDrag(pill, scope, sign, pressGrow, { currentStep }, { currentWidth }, { currentRest }, { currentShown }, { currentReduce }, n, haptics, throwV) { currentSelect(it) } },
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -465,49 +441,41 @@ private fun LiquidFloatingTabBar(
                     )
                 }
             }
-            if (expanded) {
+            if (expanded || drawingIn) {
                 // Drawn in, the bar is the way back: the current tab, in its blob.
                 val back = tabs.getOrNull(selectedIndex)
                 Box(
                     Modifier
                         .matchParentSize()
-                        .graphicsLayer { alpha = smoothstep(0.15f, 0.6f, barM.value) }
+                        .graphicsLayer { alpha = smoothstep(0.15f, 0.6f, drawnIn()) }
                         .clip(CircleShape)
                         .background(pillColor)
-                        .clickable(onClickLabel = back?.label?.let { "Back to $it" }) {
+                        .clickable(onClickLabel = if (expanded) back?.label?.let { "Back to $it" } else "Show the tabs") {
                             haptics.play(Haptic.Select)
-                            onTabSelected(selectedIndex)
+                            comeBack()
                         }
-                        // The search droplet's drag, mirrored: pulled toward the field, the tab reaches for it and takes the bar back.
+                        .onPlaced { backDrag.at = it }
                         .pointerInput(Unit) {
-                            searchDrag(barReach, backOut, scope, give, -sign, { currentReduce }, stretch = 90.dp) {
-                                haptics.play(Haptic.Select)
-                                currentTabSelected(currentIndex)
-                            }
+                            slideDrag(sign, { !currentReduce }, backDrag.slide({ geo[1] }, scope, dock, haptics))
                         },
                     contentAlignment = Alignment.Center,
-                ) { back?.let { Icon(it.selectedIcon, it.label, tint = tint ?: MaterialTheme.colorScheme.primary, modifier = Modifier.size(TAB_ICON)) } }
+                ) { back?.let { TabGlyph(it, Modifier.size(TAB_ICON)) { tint ?: ink } } }
             }
         }
         if (glass) {
-            // Search stands apart, as a circle the bar's height: a droplet that reaches into the bar.
+            // Search stands apart, as a circle the bar's height, that opens into the field.
             val searchTint by animateColorAsState(
                 if (searchSelected) tint ?: MaterialTheme.colorScheme.primary else (tint?.copy(alpha = 0.8f) ?: MaterialTheme.colorScheme.onSurface),
                 fade(200), label = "searchTint",
             )
+            val press = remember { Animatable(0f) }
             val currentOnSearch by rememberUpdatedState(onSearch)
             Box(
                 Modifier
                     .graphicsLayer {
-                        val w = size.width
-                        if (w <= 0f) return@graphicsLayer
-                        val inner = reachIn.value
-                        val outer = reachOut.value
-                        if (inner == 0f && outer == 0f) return@graphicsLayer
-                        // Away from the bar is +x left to right.
-                        val away = if (rtl) -1f else 1f
-                        scaleX = (w + inner + outer) / w
-                        translationX = away * (outer - inner) / 2f
+                        val k = 1f - 0.06f * press.value * (1f - open.value.coerceIn(0f, 1f))
+                        scaleX = k
+                        scaleY = k
                     }
                     .glassSurface(pillShape)
                     .selectable(searchSelected, remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
@@ -516,29 +484,26 @@ private fun LiquidFloatingTabBar(
                     }
                     .then(
                         if (expanded) Modifier else Modifier.pointerInput(Unit) {
-                            searchDrag(reachIn, reachOut, scope, give, sign, { currentReduce }) {
-                                haptics.play(Haptic.Select)
-                                currentOnSearch()
-                            }
+                            slideDrag(-sign, { !currentReduce }, SearchPull(open, press, dock.takeUnless { rtl }, scope).slide({ geo[1] }, haptics) { currentOnSearch() })
                         },
                     ),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (searchSelected && !expanded) Box(Modifier.align(Alignment.Center).padding(PILL_INSET).fillMaxHeight().aspectRatio(1f).clip(CircleShape).background(pillColor))
-                // The magnifier slides from the droplet's middle to the field's start.
+                // The magnifier slides from the circle's middle to the field's start.
                 Icon(
                     OrielIcons.Search, "Search", tint = searchTint,
                     modifier = Modifier.size(TAB_ICON).offset {
                         val icon = TAB_ICON.toPx()
                         val w = geo[3]
-                        IntOffset(lerp((w - icon) / 2f, 14.dp.toPx(), fieldM.value.coerceIn(0f, 1f)).roundToInt(), 0)
+                        IntOffset(lerp((w - icon) / 2f, 14.dp.toPx(), open.value.coerceIn(0f, 1f)).roundToInt(), 0)
                     },
                 )
                 if (expanded) Box(
                     Modifier
                         .fillMaxSize()
                         .padding(start = 48.dp, end = 4.dp)
-                        .graphicsLayer { alpha = smoothstep(0.7f, 1f, fieldM.value) },
+                        .graphicsLayer { alpha = smoothstep(0.7f, 1f, open.value) },
                     contentAlignment = Alignment.CenterStart,
                 ) { searchField?.invoke(Modifier.fillMaxSize()) }
             }
@@ -557,12 +522,16 @@ private fun LiquidFloatingTabBar(
         val restBar = minOf(w.toFloat(), BAR_REST_WIDTH.toPx()) - h - gap
         val x0 = (w - (restBar + gap + h)) / 2f
         geo[2] = restBar
-        val barLeft = lerp(x0, 0f, barM.value).coerceIn(0f, x0)
-        val barRight = lerp(x0 + restBar, h.toFloat(), barM.value).coerceIn(barLeft + h * 0.6f, x0 + restBar)
-        val searchLeft = lerp(x0 + restBar + gap, h + gap, fieldM.value).coerceIn(0f, w - h * 0.6f)
-        val searchRight = lerp(x0 + restBar + gap + h, w.toFloat(), fieldM.value).coerceIn(searchLeft + h * 0.6f, w.toFloat())
-        geo[0] = barRight
-        geo[1] = searchLeft
+        val m = drawnIn()
+        val out = dock.fold.value.coerceIn(0f, 1f)
+        val barLeft = lerp(x0, 0f, m).coerceIn(0f, x0)
+        val barRight = lerp(x0 + restBar, h.toFloat(), m).coerceIn(barLeft + h * 0.6f, x0 + restBar)
+        // Folded, the search circle stands at the far edge, leaving the middle to the mini player.
+        val circle = lerp(x0 + restBar + gap, (w - h).toFloat(), out)
+        val searchLeft = lerp(circle, h + gap, open.value).coerceIn(0f, w - h * 0.6f)
+        val searchRight = lerp(circle + h, w.toFloat(), open.value).coerceIn(searchLeft + h * 0.6f, w.toFloat())
+        geo[0] = circle
+        geo[1] = circle - h - gap
         geo[3] = searchRight - searchLeft
         val bar = ms[0].measure(Constraints.fixed((barRight - barLeft).roundToInt(), h))
         val search = ms[1].measure(Constraints.fixed((searchRight - searchLeft).roundToInt(), h))
@@ -573,46 +542,4 @@ private fun LiquidFloatingTabBar(
     }
 }
 
-private val BAR_SEARCH_GAP = 8.dp
-
-@Composable
-private fun TabItem(
-    tab: BottomTab,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    selectedTint: Color? = null,
-    unselectedTint: Color? = null,
-) {
-    val scale = animateFloatAsState(if (selected) 1.08f else 1f, motion(GlassSpring), label = "tabScale")
-    val haptics = rememberHaptics()
-    // Read only where it's drawn, so a tab change's fade doesn't recompose the bar every frame.
-    val tint = animateColorAsState(
-        if (selected) selectedTint ?: MaterialTheme.colorScheme.primary else unselectedTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
-        fade(200), label = "tabTint",
-    )
-    // Icons alone, as iOS 26's compact bar: the tab's name is its description for TalkBack.
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            // Liquid, the blob under it answers the finger instead.
-            .then(
-                if (LocalLiquidMotion.current) Modifier.selectable(selected, remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
-                    if (!selected) haptics.play(Haptic.Select)
-                    onClick()
-                } else Modifier.selectable(selected, null, TabPress, role = Role.Tab) {
-                    if (!selected) haptics.play(Haptic.Select)
-                    onClick()
-                },
-            )
-            .semantics { contentDescription = tab.label }
-            .padding(vertical = TAB_VERTICAL_PADDING, horizontal = 2.dp),
-    ) {
-        val glyph = rememberVectorPainter(if (selected) tab.selectedIcon else tab.icon)
-        Box(
-            Modifier.size(TAB_ICON)
-                .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-                .drawBehind { with(glyph) { draw(size, colorFilter = ColorFilter.tint(tint.value)) } },
-        )
-    }
-}
+internal val BAR_SEARCH_GAP = 8.dp

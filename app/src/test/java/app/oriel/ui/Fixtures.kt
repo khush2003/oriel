@@ -113,8 +113,8 @@ object Fixtures {
         comments = listOf(
             Comment("c0", "@harborworkshop", "https://yt3.ggpht.com/fixture-avatar0=s88", "UCfixture0", "Thanks for watching! The full material list is pinned in the description.", "2 weeks ago", "2.1K", 48, "r", pinned = true, isCreator = true, verified = true),
             Comment("c1", "@morningkayak", "https://yt3.ggpht.com/fixture-commenter0=s88", null, "The moment the stove first lit up at night made the whole month worth it.", "2 weeks ago", "5.4K", 112, "r", hearted = true),
-            Comment("c2", "@quietbuilder", "https://yt3.ggpht.com/fixture-commenter1=s88", null, "I love that you kept the mistakes in. The roof redo at 12 minutes taught me more than any tutorial.", "1 week ago", "880", 9, "r"),
-            Comment("c3", "@lumberlane", "https://yt3.ggpht.com/fixture-commenter2=s88", null, "Rain sounds on the tin roof at the end, perfect.", "5 days ago", "301"),
+            Comment("c2", "@quietbuilder", "https://yt3.ggpht.com/fixture-commenter1=s88", null, "I love that you kept the mistakes in. The roof redo at 12:05 taught me more than any tutorial.", "1 week ago", "880", 9, "r"),
+            Comment("c3", "@lumberlane", "https://yt3.ggpht.com/fixture-commenter2=s88", null, "4:20 rain sounds on the tin roof, perfect.", "5 days ago", "301"),
             Comment("c4", "@nordicmaps", "https://yt3.ggpht.com/fixture-commenter3=s88", null, "Which wood treatment did you end up using for the deck?", "3 days ago", "77", 3, "r"),
         ),
     )

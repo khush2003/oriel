@@ -23,6 +23,7 @@ import app.oriel.ui.glass.backdrop.RuntimeShader
 import app.oriel.ui.glass.backdrop.RuntimeShaderCache
 import app.oriel.ui.glass.backdrop.internal.AmbientHighlightShaderString
 import app.oriel.ui.glass.backdrop.internal.DefaultHighlightShaderString
+import app.oriel.ui.glass.backdrop.internal.RimHighlightShaderString
 import app.oriel.ui.glass.backdrop.isRuntimeShaderSupported
 import kotlin.math.PI
 
@@ -75,6 +76,26 @@ interface HighlightStyle {
                 }
             } else {
                 null
+            }
+        }
+    }
+
+    /** Vendored addition: light on the edge, bright toward its source and less so opposite it. */
+    @Immutable
+    data class Rim(
+        override val color: Color = Color.White.copy(alpha = 0.62f),
+        override val blendMode: BlendMode = BlendMode.Plus
+    ) : HighlightStyle {
+
+        override fun DrawScope.createShader(
+            shape: Shape,
+            runtimeShaderCache: RuntimeShaderCache
+        ): RuntimeShader? {
+            if (!isRuntimeShaderSupported()) return null
+            return runtimeShaderCache.obtainRuntimeShader("Rim", RimHighlightShaderString).apply {
+                setFloatUniform("size", size.width, size.height)
+                setFloatUniform("cornerRadii", getCornerRadii(shape))
+                setColorUniform("color", color.copy(alpha = 1f))
             }
         }
     }

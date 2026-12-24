@@ -6,81 +6,96 @@
  */
 package app.oriel.ui.components
 
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.LiveRegionMode
-import app.oriel.ui.glass.glassEdgeColor
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import app.oriel.ui.theme.LocalIsDark
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import app.oriel.ui.AppState
+import app.oriel.ui.glass.glassContentColor
+import app.oriel.ui.glass.glassSurface
+import app.oriel.ui.theme.Sp
+import app.oriel.ui.theme.TilePress
+import app.oriel.ui.theme.accent
 import app.oriel.ui.theme.fade
 import app.oriel.ui.theme.motion
-import androidx.compose.ui.platform.LocalAccessibilityManager
+import app.oriel.ui.theme.project
+import app.oriel.ui.theme.rubber
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ---- notice ----------------------------------------------------------------------------------
 
-/**
- * BitChord's QueueActionNotice: a short-lived banner. Announced politely as
- * it arrives. On light, where the card is the page's own white, a soft shadow sets it off.
- */
+/** BitChord's QueueActionNotice as a glass pill: what just happened and, where it can be undone, the way back. Announced politely. */
 @Composable
 fun NoticeBanner(text: String, modifier: Modifier = Modifier, action: String? = null, onAction: (() -> Unit)? = null) {
-    val shape = RoundedCornerShape(16.dp)
-    val dark = LocalIsDark.current
+    val ink = glassContentColor()
     Row(
-        modifier
-            .padding(horizontal = BAR_GUTTER)
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .shadow(if (dark) 0.dp else 12.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.18f))
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .border(0.5.dp, glassEdgeColor(), shape)
-            .padding(horizontal = 16.dp),
+        modifier.padding(horizontal = BAR_GUTTER).semantics { liveRegion = LiveRegionMode.Polite }
+            .glassSurface(RoundedCornerShape(24.dp), panel = true).padding(start = 18.dp, end = if (action == null) 18.dp else 6.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f, fill = false).padding(vertical = 12.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = ink, modifier = Modifier.weight(1f, fill = false).padding(vertical = 10.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (action != null && onAction != null) {
-            Spacer(Modifier.width(14.dp))
-            TextButton(action, onAction, MaterialTheme.typography.titleSmall, MaterialTheme.colorScheme.primary, PaddingValues(4.dp))
+            Box(Modifier.heightIn(min = 44.dp).clickable(null, TilePress, role = Role.Button, onClick = onAction).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                Text(action, style = MaterialTheme.typography.labelLarge, color = accent())
+            }
         }
     }
 }
 
-/** Brief notices: a banner that drops in under the status bar and leaves on its own. */
+/** Pushed down it goes; pulled up it gives a little and springs back. */
+@Composable
+private fun Modifier.flickAway(onGone: () -> Unit): Modifier {
+    val scope = rememberCoroutineScope()
+    val y = remember { Animatable(0f) }
+    val gone by rememberUpdatedState(onGone)
+    val far = with(LocalDensity.current) { 40.dp.toPx() }
+    return graphicsLayer { translationY = if (y.value < 0f) -rubber(-y.value, size.height) else y.value }
+        .draggable(
+            rememberDraggableState { d -> scope.launch(start = CoroutineStart.UNDISPATCHED) { y.snapTo(y.value + d) } }, Orientation.Vertical,
+            onDragStopped = { v -> if (y.value + project(v) > far) gone() else y.animateTo(0f, Sp.Bouncy.px, v) },
+        )
+}
+
+/** Brief notices, risen from behind the dock and gone on their own. */
 @Composable
 fun NoticeHost(app: AppState, modifier: Modifier = Modifier) {
     val notice by app.notice.collectAsState()
@@ -97,12 +112,12 @@ fun NoticeHost(app: AppState, modifier: Modifier = Modifier) {
     val shownNotice = notice ?: last
     AnimatedVisibility(
         notice != null,
-        enter = slideInVertically(motion(spring(dampingRatio = 0.8f, stiffness = 420f, visibilityThreshold = IntOffset.VisibilityThreshold))) { -it } + fadeIn(fade(180)),
-        exit = slideOutVertically(motion(spring(dampingRatio = 1f, stiffness = 520f, visibilityThreshold = IntOffset.VisibilityThreshold))) { -it } + fadeOut(fade(200)),
+        enter = slideInVertically(motion(spring(dampingRatio = 0.8f, stiffness = 420f, visibilityThreshold = IntOffset.VisibilityThreshold))) { it } + fadeIn(fade(180)),
+        exit = slideOutVertically(motion(spring(dampingRatio = 1f, stiffness = 520f, visibilityThreshold = IntOffset.VisibilityThreshold))) { it } + fadeOut(fade(200)),
         modifier = modifier,
     ) {
         shownNotice?.let { n ->
-            NoticeBanner(n.text, Modifier, n.action, n.onAction?.let { act -> { app.clearNotice(n); act() } })
+            NoticeBanner(n.text, Modifier.flickAway { app.clearNotice(n) }, n.action, n.onAction?.let { act -> { app.clearNotice(n); act() } })
         }
     }
 }

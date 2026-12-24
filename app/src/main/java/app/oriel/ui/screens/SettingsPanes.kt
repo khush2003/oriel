@@ -1,16 +1,32 @@
 package app.oriel.ui.screens
 
+import android.text.format.DateUtils
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.background
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,55 +34,54 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import app.oriel.data.AudioQuality
-import app.oriel.data.Transport
-import app.oriel.data.ThemeMode
-import app.oriel.data.VideoQuality
-import app.oriel.ui.AlertAction
-import app.oriel.ui.AlertSpec
-import app.oriel.ui.components.OrielIcons
-import app.oriel.ui.haptics.Haptic
-import app.oriel.ui.haptics.rememberHaptics
-import app.oriel.ui.theme.accent
-import app.oriel.ui.theme.accentColor
-import app.oriel.ui.theme.LocalAccent
-import app.oriel.ui.theme.LocalIsDark
-import app.oriel.ui.theme.LocalWash
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import app.oriel.data.Accent
-import app.oriel.data.Wash
-import app.oriel.ui.components.GlassPane
-import app.oriel.ui.components.Glyphs
-import app.oriel.ui.components.GlassRow
-import app.oriel.ui.components.PaneHeader
-import app.oriel.ui.components.PickerRow
-import app.oriel.ui.components.SegmentTile
-import app.oriel.ui.components.TileRow
-import app.oriel.ui.components.ToggleTile
-import app.oriel.ui.components.ValuePill
-import app.oriel.ui.components.drawWash
-import app.oriel.ui.components.paneType
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import app.oriel.core.extras.SponsorBlock
+import app.oriel.data.Accent
+import app.oriel.data.AudioQuality
+import app.oriel.data.MiniPlayer
+import app.oriel.data.ThemeMode
+import app.oriel.data.Transport
+import app.oriel.data.VideoQuality
+import app.oriel.data.Wash
+import app.oriel.ui.AlertAction
+import app.oriel.ui.AlertSpec
+import app.oriel.ui.components.ChipFlow
+import app.oriel.ui.components.ChoiceChip
+import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.SHEET_GUTTER
+import app.oriel.ui.components.SheetActions
+import app.oriel.ui.components.SheetChoice
+import app.oriel.ui.components.SheetNote
+import app.oriel.ui.components.SheetRow
+import app.oriel.ui.components.SheetSwitch
+import app.oriel.ui.components.drawWash
+import app.oriel.ui.components.quietInk
+import app.oriel.ui.components.rowLine
+import app.oriel.ui.haptics.Haptic
+import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.theme.LocalAccent
+import app.oriel.ui.theme.LocalIsDark
+import app.oriel.ui.theme.LocalReduceAnimation
+import app.oriel.ui.theme.LocalWash
+import app.oriel.ui.theme.Sp
+import app.oriel.ui.theme.accent
+import app.oriel.ui.theme.accentColor
 import app.oriel.update.Updates
 import app.oriel.util.Format
 import coil3.SingletonImageLoader
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
@@ -75,100 +90,75 @@ internal fun QualitySettings(p: SettingsPage) {
     val s = p.s
     val signedIn by p.graph.account.signedIn.collectAsState()
     val profile by p.graph.account.active.collectAsState()
-    PaneHeader("Video quality", info = "Auto: follows your connection, up to what this screen and device can show.\nData saver: holds video to 480p and stops prefetching.\nEvery quality a video has, up to 4K, is always on the player.")
-    GlassPane {
-        PickerRow("On Wi-Fi", Glyphs.LineVideo, VideoQuality.entries, s.videoWifi, { it.label }) { v -> p.set { it.copy(videoWifi = v) } }
-        PickerRow("On mobile data", Glyphs.LineVideo, VideoQuality.entries, s.videoCellular, { it.label }) { v -> p.set { it.copy(videoCellular = v) } }
-    }
-    TileRow { ToggleTile("Data saver", s.dataSaver, { v -> p.set { it.copy(dataSaver = v) } }, Glyphs.LineDataSaver, Modifier.weight(1f), wide = true) }
-    PaneHeader("Sound", info = "Premium formats: 256 kbps audio, which YouTube serves only to Premium accounts. Sign in to ask for it.")
-    GlassPane {
-        PickerRow("Sound quality", Glyphs.LineHeadphones, AudioQuality.entries, s.audioQuality, { it.label }, { it.detail }) { v -> p.set { it.copy(audioQuality = v) } }
-    }
-    if (signedIn) TileRow {
-        ToggleTile("Premium formats", profile.premiumFormats, { v -> p.graph.account.setPremium(profile.id, v) }, Glyphs.LineBadge, Modifier.weight(1f), wide = true)
-    }
-    PaneHeader("Streaming", info = "SABR: how YouTube's own players stream. Seeking and the cache work the same either way.")
-    GlassPane {
-        PickerRow("Protocol", Glyphs.LineLayers, Transport.entries, s.transport, { it.label }, { it.detail }) { v -> p.set { it.copy(transport = v) } }
-    }
+    SheetChoice("On Wi-Fi", VideoQuality.entries, s.videoWifi, { it.label }, line = false) { v -> p.set { it.copy(videoWifi = v) } }
+    SheetChoice("On mobile data", VideoQuality.entries, s.videoCellular, { it.label }) { v -> p.set { it.copy(videoCellular = v) } }
+    SheetSwitch("Data saver", s.dataSaver, { v -> p.set { it.copy(dataSaver = v) } }, detail = "Uses less, looks softer")
+    SheetChoice("Sound", AudioQuality.entries, s.audioQuality, { it.label }, detail = s.audioQuality.detail) { v -> p.set { it.copy(audioQuality = v) } }
+    if (signedIn) SheetSwitch("Premium sound", profile.premiumFormats, { v -> p.graph.account.setPremium(profile.id, v) }, detail = "256 kbps, on Premium accounts")
 }
-
-/** A speed as a segment has room for: "1×" where the player says "Normal". */
-private fun speedShort(speed: Float): String = if (speed == 1f) "1×" else speed.toString().removeSuffix(".0")
 
 @Composable
 internal fun PlaybackSettings(p: SettingsPage) {
     val s = p.s
-    PaneHeader("While you watch", info = "Background play: sound carries on with the screen off or in another app.\nAutoplay: plays a related video when the queue ends.\nResume: picks a video up where you left it.\nPrefetch next: readies the next video so it starts at once.\nPrefer original audio: the language a video was made in, not an auto-dub.")
-    TileRow {
-        ToggleTile("Background play", s.backgroundPlay, { v -> p.set { it.copy(backgroundPlay = v) } }, Glyphs.LineHeadphones, Modifier.weight(1f))
-        ToggleTile("Picture-in-picture", s.autoPip, { v -> p.set { it.copy(autoPip = v) } }, Glyphs.LinePip, Modifier.weight(1f))
-    }
-    TileRow {
-        ToggleTile("Autoplay", s.autoplay, { v -> p.set { it.copy(autoplay = v) } }, Glyphs.LinePlay, Modifier.weight(1f))
-        ToggleTile("Resume", s.resumePlayback, { v -> p.set { it.copy(resumePlayback = v) } }, Glyphs.LineClock, Modifier.weight(1f))
-    }
-    TileRow {
-        ToggleTile("Prefetch next", s.prefetchNext, { v -> p.set { it.copy(prefetchNext = v) } }, Glyphs.LineQueue, Modifier.weight(1f))
-        ToggleTile("Captions", s.captions, { v -> p.set { it.copy(captions = v) } }, Glyphs.LineCaptions, Modifier.weight(1f))
-    }
+    SheetSwitch("Autoplay next", s.autoplay, { v -> p.set { it.copy(autoplay = v) } }, line = false)
+    SheetSwitch("Resume where I left off", s.resumePlayback, { v -> p.set { it.copy(resumePlayback = v) } })
+    SheetChoice("Normal speed is", SPEEDS, s.defaultSpeed, { if (it == 1f) "1×" else it.toString().removeSuffix(".0") + "×" }) { v -> p.set { it.copy(defaultSpeed = v) } }
+    SheetChoice("Double tap skips", listOf(5, 10, 15, 20, 30), s.doubleTapSeekSec, { "$it s" }) { v -> p.set { it.copy(doubleTapSeekSec = v) } }
     // Changing it outranks a track picked in the player earlier this session.
-    TileRow {
-        ToggleTile("Prefer original audio", s.preferOriginalAudio, { v -> p.graph.sessionAudio = null; p.set { it.copy(preferOriginalAudio = v) } }, Glyphs.LineGlobe, Modifier.weight(1f), wide = true)
-    }
-    SegmentTile("Default speed", SPEEDS, s.defaultSpeed, ::speedShort) { v -> p.set { it.copy(defaultSpeed = v) } }
-    SegmentTile("Double-tap to seek", listOf(5, 10, 15, 20, 30), s.doubleTapSeekSec, { "$it s" }) { v -> p.set { it.copy(doubleTapSeekSec = v) } }
+    SheetSwitch("Original sound over dubs", s.preferOriginalAudio, { v -> p.graph.sessionAudio = null; p.set { it.copy(preferOriginalAudio = v) } })
+    SheetSwitch("Captions", s.captions, { v -> p.set { it.copy(captions = v) } })
+    SheetSwitch("Keep playing in background", s.backgroundPlay, { v -> p.set { it.copy(backgroundPlay = v) } })
+    SheetSwitch("Float when I leave Oriel", s.autoPip, { v -> p.set { it.copy(autoPip = v) } })
+    SheetSwitch(
+        "Float inside Oriel", s.miniPlayer == MiniPlayer.WINDOW, { v -> p.set { it.copy(miniPlayer = if (v) MiniPlayer.WINDOW else MiniPlayer.BAR) } },
+        detail = "A small window instead of a bar on the dock",
+    )
+    SheetSwitch("Ready the next video", s.prefetchNext, { v -> p.set { it.copy(prefetchNext = v) } }, detail = "It starts at once, for a little more data")
 }
 
 @Composable
 internal fun CommunitySettings(p: SettingsPage) {
     val s = p.s
-    PaneHeader("Community services", info = "SponsorBlock: skips sponsor segments. sponsor.ajay.app is asked by the first 4 characters of a hash of the video id.\nReturn YouTube Dislike: estimated dislike counts. returnyoutubedislikeapi.com receives the video id.")
-    TileRow {
-        ToggleTile("SponsorBlock", s.sponsorBlock, { v -> p.set { it.copy(sponsorBlock = v) } }, Glyphs.LineNext, Modifier.weight(1f))
-        ToggleTile("Return YouTube Dislike", s.returnDislike, { v -> p.set { it.copy(returnDislike = v) } }, OrielIcons.Dislike, Modifier.weight(1f))
+    SheetSwitch("Skip parts of videos", s.sponsorBlock, { v -> p.set { it.copy(sponsorBlock = v) } }, detail = "Marked by the SponsorBlock community", line = false)
+    val reduce = LocalReduceAnimation.current
+    AnimatedVisibility(
+        s.sponsorBlock,
+        enter = if (reduce) fadeIn() else expandVertically(Sp.Page.spec()) + fadeIn(),
+        exit = if (reduce) fadeOut() else shrinkVertically(Sp.Page.spec()) + fadeOut(),
+    ) {
+        ChipFlow(Modifier.padding(horizontal = SHEET_GUTTER).padding(top = 2.dp, bottom = 14.dp)) {
+            SponsorBlock.DEFAULT_CATEGORIES.plus(listOf("preview", "filler")).forEach { c ->
+                val on = c in s.sponsorCategories
+                ChoiceChip(SponsorBlock.label(c), on, multi = true) { p.set { st -> st.copy(sponsorCategories = if (on) st.sponsorCategories - c else st.sponsorCategories + c) } }
+            }
+        }
     }
-    if (s.sponsorBlock) GlassPane {
-        GlassRow("Skip", Glyphs.LineSliders, onClick = { p.pick(CATEGORY_PICKER) }) { ValuePill("${s.sponsorCategories.size} kinds") }
-    }
+    SheetSwitch("Show dislike counts", s.returnDislike, { v -> p.set { it.copy(returnDislike = v) } }, detail = "Estimated by Return YouTube Dislike")
+    SheetNote("SponsorBlock is asked by the first 4 characters of a hash of the video's id. Return YouTube Dislike receives the id.")
 }
 
 @Composable
 internal fun AppearanceSettings(p: SettingsPage) {
     val s = p.s
-    GlassPane(Modifier.padding(top = 12.dp), dividers = false) {
-        Text("Theme", style = paneType(15f, 600), modifier = Modifier.padding(start = 16.dp, top = 13.dp))
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ThemeMode.entries.forEach { mode -> ThemeCard(mode, selected = s.theme == mode, modifier = Modifier.weight(1f)) { p.set { it.copy(theme = mode) } } }
-        }
+    Row(Modifier.fillMaxWidth().padding(horizontal = SHEET_GUTTER).padding(top = 4.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        listOf(ThemeMode.DARK, ThemeMode.LIGHT, ThemeMode.SYSTEM).forEach { mode -> ThemeCard(mode, selected = s.theme == mode, modifier = Modifier.weight(1f)) { p.set { it.copy(theme = mode) } } }
     }
-    GlassPane(dividers = false) {
-        Text("Accent", style = paneType(15f, 600), modifier = Modifier.padding(start = 16.dp, top = 13.dp))
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Accent.entries.forEach { a -> AccentSwatch(a, selected = s.accent == a) { p.set { it.copy(accent = a) } } }
-        }
+    Row(Modifier.fillMaxWidth().padding(horizontal = SHEET_GUTTER - 6.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Accent.entries.forEach { a -> AccentSwatch(a, selected = s.accent == a) { p.set { it.copy(accent = a) } } }
     }
-    SegmentTile("Backdrop colour", Wash.entries, s.wash, { it.label }) { v -> p.set { it.copy(wash = v) } }
-    PaneHeader("Glass and motion", LIQUID_FOOTER)
-    TileRow {
-        ToggleTile(
-            "Liquid glass", s.liquidGlass && !s.reduceBlur, { v -> p.set { it.copy(liquidGlass = v) } }, Glyphs.LineDrop, Modifier.weight(1f),
-            detail = if (s.reduceBlur) "Off with Reduce transparency" else null, enabled = !s.reduceBlur,
-        )
-        ToggleTile(
-            "Liquid motion", s.liquidMotion && !s.reduceAnimation, { v -> p.set { it.copy(liquidMotion = v, liquidMotionAsked = true) } }, Glyphs.LineMotion, Modifier.weight(1f),
-            detail = if (s.reduceAnimation) "Off with Reduce motion" else null, enabled = !s.reduceAnimation,
-        )
-    }
-    TileRow {
-        ToggleTile("Reduce motion", s.reduceAnimation, { v -> p.set { it.copy(reduceAnimation = v) } }, Glyphs.LineGauge, Modifier.weight(1f))
-        ToggleTile("Reduce transparency", s.reduceBlur, { v -> p.set { it.copy(reduceBlur = v) } }, Glyphs.LineLayers, Modifier.weight(1f))
-    }
-    TileRow {
-        ToggleTile("True black", s.trueBlack, { v -> p.set { it.copy(trueBlack = v) } }, Glyphs.LineMoon, Modifier.weight(1f))
-        ToggleTile("High refresh rate", s.highRefreshRate, { v -> p.set { it.copy(highRefreshRate = v) } }, Glyphs.LineRefresh, Modifier.weight(1f))
-    }
+    SheetSwitch("True black", s.trueBlack, { v -> p.set { it.copy(trueBlack = v) } })
+    SheetChoice("Light behind pages", Wash.entries, s.wash, { it.label }) { v -> p.set { it.copy(wash = v) } }
+    SheetSwitch("Solid surfaces", s.reduceBlur, { v -> p.set { it.copy(reduceBlur = v) } }, detail = "Turns the glass off")
+    SheetSwitch(
+        "Liquid glass", s.liquidGlass && !s.reduceBlur, { v -> p.set { it.copy(liquidGlass = v) } },
+        detail = if (s.reduceBlur) "Off with solid surfaces" else "Bends what's behind it; off, it only blurs", enabled = !s.reduceBlur,
+    )
+    SheetSwitch("Reduce motion", s.reduceAnimation, { v -> p.set { it.copy(reduceAnimation = v) } })
+    SheetSwitch(
+        "Liquid motion", s.liquidMotion && !s.reduceAnimation, { v -> p.set { it.copy(liquidMotion = v) } },
+        detail = if (s.reduceAnimation) "Off with reduced motion" else "Controls stretch and settle like drops", enabled = !s.reduceAnimation,
+    )
+    SheetSwitch("Highest refresh rate", s.highRefreshRate, { v -> p.set { it.copy(highRefreshRate = v) } })
 }
 
 /** A theme as a small picture of the app in it: a page, a card and a bar; System is Modifier.weight(1f) of each. */
@@ -195,7 +185,7 @@ private fun ThemeCard(mode: ThemeMode, selected: Boolean, modifier: Modifier = M
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(mode.label, style = paneType(13.5f, 600), color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (selected) 1f else 0.58f))
+        Text(mode.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (selected) 1f else 0.58f))
         Spacer(Modifier.height(2.dp))
     }
 }
@@ -237,93 +227,98 @@ private fun AccentSwatch(option: Accent, selected: Boolean, onClick: () -> Unit)
     }
 }
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun PrivacySettings(p: SettingsPage) {
     val s = p.s
     val app = p.app
     val graph = p.graph
-    val context = androidx.compose.ui.platform.LocalContext.current
-    var cacheBytes by remember { mutableStateOf<Long?>(null) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { cacheBytes = withContext(Dispatchers.IO) { runCatching { graph.caches.stream.cacheSpace }.getOrNull() } }
-    PaneHeader("History", info = if (graph.telemetry.available) "Anonymous usage: counts like app opens, features used and crashes, with app and Android version. Never what you watch or search." else null)
-    TileRow {
-        ToggleTile("Pause watch history", s.pauseHistory, { v -> p.set { it.copy(pauseHistory = v) } }, Glyphs.LineClock, Modifier.weight(1f))
-        ToggleTile("Pause search history", s.pauseSearchHistory, { v -> p.set { it.copy(pauseSearchHistory = v) } }, Glyphs.LineSearch, Modifier.weight(1f))
-    }
-    TileRow {
-        ToggleTile("Remember the queue", s.persistQueue, { v -> p.set { it.copy(persistQueue = v) } }, Glyphs.LineQueue, Modifier.weight(1f), wide = !graph.telemetry.available)
-        if (graph.telemetry.available) ToggleTile("Share anonymous usage", s.telemetry == true, { v -> p.set { it.copy(telemetry = v) } }, Glyphs.LineShield, Modifier.weight(1f))
-    }
-    SegmentTile("Video cache size", listOf(256, 512, 1024, 2048, 4096), s.streamCacheMb, { if (it >= 1024) "${it / 1024} GB" else "$it MB" }, info = (cacheBytes?.let { "In use: ${Format.bytes(it)} of ${s.streamCacheMb} MB.\n" } ?: "") + "Played videos are kept so replays and seeking back cost nothing. A new size takes effect the next time Oriel starts.") { v -> p.set { it.copy(streamCacheMb = v) } }
-    GlassPane {
-        GlassRow("Clear search history", Glyphs.LineTrash, onClick = {
+    val signedIn by graph.account.signedIn.collectAsState()
+    val syncing by graph.account.syncing.collectAsState()
+    SheetSwitch("Pause watch history", s.pauseHistory, { v -> p.set { it.copy(pauseHistory = v) } }, line = false)
+    SheetSwitch("Pause search history", s.pauseSearchHistory, { v -> p.set { it.copy(pauseSearchHistory = v) } })
+    if (graph.telemetry.available) SheetSwitch(
+        "Share anonymous usage", s.telemetry == true, { v -> p.set { it.copy(telemetry = v) } },
+        detail = "Counts like app opens and crashes. Never what you watch or search",
+    )
+    if (signedIn) SheetRow("Sync library now", { syncLibrary(app) }, value = if (syncing) "Syncing…" else null, enabled = !syncing)
+    val clear = listOf<Pair<String, () -> Unit>>(
+        "Clear history" to {
+            app.alert = AlertSpec("Clear watch history?", "This clears history and resume positions on this device.", listOf(
+                AlertAction("Cancel"),
+                AlertAction("Clear", destructive = true) { graph.library.clearHistory(); app.notice("History cleared") },
+            ))
+        },
+        "Clear searches" to {
             app.alert = AlertSpec("Clear search history?", "This clears the searches Oriel remembers on this device.", listOf(
                 AlertAction("Cancel"),
                 AlertAction("Clear", destructive = true) { graph.library.clearSearches(); app.notice("Search history cleared") },
             ))
-        })
-        GlassRow("Clear caches", Glyphs.LineTrash, destructive = true, onClick = {
-            app.alert = AlertSpec("Clear caches?", "Played videos, pages and images are fetched again as they're needed. Your library and history stay.", listOf(
+        },
+    )
+    var sure by remember { mutableStateOf(false) }
+    LaunchedEffect(sure) { if (sure) { delay(3000); sure = false } }
+    val out = if (sure) "Tap again to sign out" else "Sign out"
+    Row(Modifier.fillMaxWidth().rowLine()) {
+        val leave = { if (sure) app.scope.launch { graph.account.signOut(keepLibrary = true) } else sure = true }
+        SheetActions(if (signedIn) clear + (out to { leave() }) else clear)
+    }
+}
+
+/** What's kept on the phone, and where and in what language it says it is. [country] opens the list of countries. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+internal fun PhoneSettings(p: SettingsPage, country: () -> Unit) {
+    val s = p.s
+    val graph = p.graph
+    val context = LocalContext.current
+    var held by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) { held = withContext(Dispatchers.IO) { runCatching { graph.caches.stream.cacheSpace }.getOrNull() } }
+    val langs = listOf<String?>(null, "en", "es", "pt", "fr", "de", "it", "nl", "pl", "tr", "ru", "uk", "ar", "hi", "bn", "id", "vi", "th", "ja", "ko", "zh-Hans", "zh-Hant")
+    SheetChoice(
+        "Video cache", listOf(256, 512, 1024, 2048, 4096), s.streamCacheMb, ::cacheLabel, detail = held?.let { "${Format.bytes(it)} in use. A new size starts with the next launch" },
+        line = false,
+    ) { v -> p.set { it.copy(streamCacheMb = v) } }
+    SheetSwitch("Keep queue between visits", s.persistQueue, { v -> p.set { it.copy(persistQueue = v) } })
+    SheetRow("Popular in", country, value = s.country?.let(::countryName) ?: "Automatic", trailing = { Icon(OrielIcons.Chevron, null, tint = quietInk(), modifier = Modifier.size(13.dp)) })
+    SheetChoice("Language", langs, s.language, { it?.let { l -> Locale.forLanguageTag(l).displayName } ?: "Automatic" }) { v -> p.set { it.copy(language = v) }; graph.applyLocale() }
+    SheetChoice("Video delivery", Transport.entries, s.transport, { it.label }, detail = s.transport.detail) { v -> p.set { it.copy(transport = v) } }
+    UpdateRows()
+    Row(Modifier.fillMaxWidth().rowLine()) {
+        SheetActions(listOf("Clear caches" to {
+            p.app.alert = AlertSpec("Clear caches?", "Played videos, pages and images are fetched again as they're needed. Your library and history stay.", listOf(
                 AlertAction("Cancel"),
                 AlertAction("Clear", destructive = true) {
-                    app.scope.launch {
+                    p.app.scope.launch {
                         withContext(Dispatchers.IO) {
                             graph.caches.clearStreamCache()
                             graph.pages.clear()
                             SingletonImageLoader.get(context).let { it.memoryCache?.clear(); it.diskCache?.clear() }
                         }
                         graph.yt.clearCache()
-                        cacheBytes = 0
-                        app.notice("Caches cleared")
+                        held = 0
+                        p.app.notice("Caches cleared")
                     }
                 },
             ))
-        })
+        }))
     }
 }
 
-@Composable
-internal fun RegionSettings(p: SettingsPage) {
-    val s = p.s
-    val langs = listOf<String?>(null, "en", "es", "pt", "fr", "de", "it", "nl", "pl", "tr", "ru", "uk", "ar", "hi", "bn", "id", "vi", "th", "ja", "ko", "zh-Hans", "zh-Hant")
-    PaneHeader("What YouTube shows you", info = "What YouTube treats as your country and language, for trending, topics and search.")
-    GlassPane {
-        PickerRow("Content country", Glyphs.LineGlobe, listOf(s.country), s.country, { it?.let(::countryName) ?: "Automatic" }, onLong = {
-            // Each name worked out once: sorting by a fresh Locale per comparison stalls the tap.
-            val names = Locale.getISOCountries().associateWith(::countryName)
-            val countries = listOf<String?>(null) + names.keys.sortedBy { names[it] }
-            p.pick(Picker("Content country", countries, s.country, { it?.let { c -> names[c] } ?: "Automatic" }) { v -> p.set { it.copy(country = v) }; p.graph.applyLocale() })
-        }) {}
-        PickerRow("Language", OrielIcons.Comments, langs, s.language, { it?.let { l -> Locale.forLanguageTag(l).displayName } ?: "Automatic" }) { v -> p.set { it.copy(language = v) }; p.graph.applyLocale() }
-    }
-}
+internal fun cacheLabel(mb: Int): String = if (mb >= 1024) "${mb / 1024} GB" else "$mb MB"
 
+/** Updates, where this build has them: a check goes to Oriel's GitHub page with the app's version alone. */
 @Composable
-internal fun UpdateSettings() {
-    val context = androidx.compose.ui.platform.LocalContext.current
+private fun UpdateRows() {
+    val context = LocalContext.current
     val updates = remember(context) { Updates.get(context) }
     val update by updates.state.collectAsState()
-    if (!update.supported) {
-        GlassPane(Modifier.padding(top = 12.dp)) { GlassRow("Updates are off in debug builds", OrielIcons.Download) }
-        return
-    }
-    PaneHeader("Releases", info = "Checking: once a day, on Oriel's GitHub page (api.github.com). Only the app's version is sent.\nInstalling: only an update that matches the release's checksums and is signed with this copy's key.\nBeta updates: test versions before they're released.")
-    GlassPane {
-        update.available?.let { r -> GlassRow("Update available", OrielIcons.Download, value = r.version, chevron = true, onClick = updates::open) }
-        GlassRow(
-            "Check for updates", Glyphs.LineSync,
-            subtitle = if (update.lastChecked > 0) "Last checked ${android.text.format.DateUtils.getRelativeTimeSpanString(update.lastChecked, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS)}" else null,
-            value = if (update.checking) "Checking…" else null,
-            enabled = !update.checking,
-            onClick = updates::checkNow,
-        )
-    }
-    TileRow {
-        ToggleTile("Check automatically", update.autoCheck, updates::setAutoCheck, Glyphs.LineClock, Modifier.weight(1f))
-        ToggleTile("Beta updates", update.betaUpdates, updates::setBetaUpdates, OrielIcons.Shorts, Modifier.weight(1f))
-    }
+    if (!update.supported) return
+    update.available?.let { r -> SheetRow("Update to ${r.version}", updates::open) }
+    SheetRow(
+        "Check for updates", updates::checkNow,
+        detail = if (update.lastChecked > 0) "Checked ${DateUtils.getRelativeTimeSpanString(update.lastChecked, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}" else null,
+        value = if (update.checking) "Checking…" else null, enabled = !update.checking,
+    )
+    SheetSwitch("Check once a day", update.autoCheck, updates::setAutoCheck)
+    SheetSwitch("Beta updates", update.betaUpdates, updates::setBetaUpdates)
 }
-
-/** What the two liquid switches do, under the Appearance group. */
-private const val LIQUID_FOOTER = "Liquid glass: bars, sheets and panes bend and light up what's behind them. Off, they're a plain frosted blur.\nLiquid motion: controls stretch and settle like drops as you use them.\nReduce transparency: no blur at all; every surface is solid."

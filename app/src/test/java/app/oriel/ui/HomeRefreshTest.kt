@@ -101,11 +101,11 @@ class HomeRefreshTest {
 
     @Test fun backgroundRefreshKeepsTheReadersPosition() {
         val model = start(ThemeMode.DARK)
-        val visible = rule.onNodeWithText("Fixture video 3").fetchSemanticsNode().boundsInRoot
+        val visible = rule.onNodeWithText("Fixture video 8").fetchSemanticsNode().boundsInRoot
         page = feed(listOf(Video("new-first", "Fresh first recommendation")) + videos)
         rule.runOnIdle { model.reload(fresh = true, quiet = true) }
         settle()
-        val after = rule.onNodeWithText("Fixture video 3").fetchSemanticsNode().boundsInRoot
+        val after = rule.onNodeWithText("Fixture video 8").fetchSemanticsNode().boundsInRoot
         assertTrue("the retained row stays anchored during a quiet refresh", kotlin.math.abs(visible.top - after.top) < 2f)
         owner.viewModelStore.clear()
     }

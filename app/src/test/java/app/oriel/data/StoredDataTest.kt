@@ -69,12 +69,23 @@ class StoredDataTest {
         assertEquals(false, s.telemetry)
         // Not in the old document: today's defaults.
         assertTrue(s.backgroundPlay)
-        assertFalse(s.liquidMotion)
-        assertFalse(s.liquidMotionAsked)
+        assertTrue(s.liquidMotion)
         assertTrue(s.preferOriginalAudio)
         assertEquals(Accent.ORIEL, s.accent)
         assertEquals(Wash.SOFT, s.wash)
         assertTrue(s.trueBlack)
+    }
+
+    @Test
+    fun settingsVersion1StartsLiquidOnceMore() {
+        val (s, partial) = Settings.decode(Schema.SETTINGS.read(fixture("settings.v1.json")))
+        assertFalse(partial)
+        assertTrue(s.liquidGlass)
+        assertTrue(s.liquidMotion)
+        assertEquals(ThemeMode.LIGHT, s.theme)
+        // Turned off since, it stays off.
+        val off = AppJson.parseToJsonElement(Settings.encode(s.copy(liquidMotion = false))).jsonObject
+        assertFalse(Settings.decode(Schema.SETTINGS.read(off)).first.liquidMotion)
     }
 
     @Test

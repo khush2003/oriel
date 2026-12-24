@@ -45,6 +45,8 @@ class PageDiskCache(
                 // Other versions' pages, and the unversioned ones from before, aren't readable as these.
                 root.listFiles { f -> f.name != versioned.name }?.forEach { it.deleteRecursively() }
                 versioned.mkdirs()
+                val old = System.currentTimeMillis() - KEEP_MS
+                versioned.walkTopDown().filter { it.isFile && it.lastModified() < old }.forEach { it.delete() }
             }
         }
     }
@@ -93,6 +95,9 @@ class PageDiskCache(
     companion object {
         /** Bump when [app.oriel.core.model.Feed] or another cached page changes in a way old pages can't decode into. */
         const val VERSION = 2
+
+        /** A page nobody has opened for this long isn't kept. */
+        private const val KEEP_MS = 30L * 24 * 60 * 60_000
 
         private val PLAIN = Regex("[A-Za-z0-9_-]{1,100}")
 

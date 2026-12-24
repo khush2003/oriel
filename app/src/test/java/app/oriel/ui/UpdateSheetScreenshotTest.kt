@@ -52,7 +52,7 @@ class UpdateSheetScreenshotTest {
         rule.setContent {
             OrielTheme(theme, reduceAnimation = true) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-                    UpdateSheet(release, apk, step, actions)
+                    WithSheets { UpdateSheet(release, apk, step, actions) }
                 }
             }
         }

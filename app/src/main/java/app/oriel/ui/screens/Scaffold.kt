@@ -1,63 +1,78 @@
 package app.oriel.ui.screens
 
-import app.oriel.ui.theme.LocalLiquidMotion
-import app.oriel.ui.glass.iosPullY
-import androidx.compose.foundation.rememberOverscrollEffect
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
-import app.oriel.ui.theme.animatedBackground
-import androidx.compose.ui.draw.drawBehind
-import app.oriel.ui.components.drawWash
-import app.oriel.ui.theme.accent
-import app.oriel.ui.theme.LocalWash
-import app.oriel.ui.theme.LocalIsDark
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.State
-import androidx.compose.ui.graphics.graphicsLayer
-import app.oriel.ui.components.TopScrollEdge
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
+import app.oriel.ui.LocalAppState
 import app.oriel.ui.LocalPageInset
 import app.oriel.ui.LocalWindowLayout
 import app.oriel.ui.PageWidth
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import app.oriel.ui.LocalAppState
-import app.oriel.ui.glass.LocalAppBackdrop
-import app.oriel.ui.glass.backdropWanted
-import app.oriel.ui.glass.backdrop.backdrops.layerBackdrop
-import app.oriel.ui.glass.backdrop.backdrops.rememberLayerBackdrop
+import app.oriel.ui.components.AmbientLight
+import app.oriel.ui.components.Arrival
 import app.oriel.ui.components.FloatingTopBar
 import app.oriel.ui.components.LargeTitle
+import app.oriel.ui.components.LocalAmbient
+import app.oriel.ui.components.LocalArrival
+import app.oriel.ui.components.ScrollMeter
 import app.oriel.ui.components.TopFadeScrim
+import app.oriel.ui.components.TopScrollEdge
 import app.oriel.ui.components.bareTopPadding
+import app.oriel.ui.components.drawWash
 import app.oriel.ui.components.pagePadding
 import app.oriel.ui.components.topBarContentPadding
+import app.oriel.ui.glass.LocalAppBackdrop
+import app.oriel.ui.glass.backdrop.backdrops.layerBackdrop
+import app.oriel.ui.glass.backdrop.backdrops.rememberLayerBackdrop
+import app.oriel.ui.glass.backdropWanted
+import app.oriel.ui.glass.iosPullY
 import app.oriel.ui.navigation.Tab
-import kotlinx.coroutines.flow.distinctUntilChanged
+import app.oriel.ui.theme.LocalIsDark
+import app.oriel.ui.theme.LocalLiquidMotion
+import app.oriel.ui.theme.LocalWash
+import app.oriel.ui.theme.accent
+import app.oriel.ui.theme.animatedBackground
+import app.oriel.ui.theme.rubber
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 
@@ -69,6 +84,11 @@ val LocalPagePull = androidx.compose.runtime.staticCompositionLocalOf<() -> Floa
 
 /** Whether the floating tab bar is showing (every page but sign-in). */
 val LocalTabBarVisible = compositionLocalOf { true }
+
+/** Glass that floats over a page in place of its bar (the page starts a bar's height under it), and what goes on the list alone, under the pull to refresh. */
+data class PinnedBar(val content: (@Composable BoxScope.() -> Unit)? = null, val list: Modifier = Modifier)
+
+val LocalPinnedBar = androidx.compose.runtime.compositionLocalOf { PinnedBar() }
 
 /**
  * An iOS page: a large title that scrolls with the content and hands over to
@@ -107,7 +127,9 @@ fun PageScaffold(
 ) {
     val app = LocalAppState.current
     val density = LocalDensity.current
-    val hasLargeTitle = largeTitle && title != null && !edgeToEdge
+    val (pinned, listModifier) = LocalPinnedBar.current
+    // A page with a way back has its title beside it, in the bar.
+    val hasLargeTitle = largeTitle && title != null && !edgeToEdge && onBack == null
     // How far the large title (or an edge-to-edge page's header) has handed over to the bar,
     // 0 to 1. Called from layers and draw blocks only.
     val collapse: () -> Float = remember(state, hasLargeTitle, edgeToEdge, density) {
@@ -174,7 +196,8 @@ fun PageScaffold(
     LaunchedEffect(state) {
         snapshotFlow { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset < 8 }.distinctUntilChanged().collect { atTopAction?.invoke(it) }
     }
-    LaunchedEffect(state) {
+    // A tab's page stays while another is shown; it asks for nothing then.
+    LaunchedEffect(state, pageLifecycle) { pageLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
         snapshotFlow {
             val info = state.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -185,13 +208,13 @@ fun PageScaffold(
             // (The models ignore a call while loading, after a failure, or at the real end.)
             while (near) { nearEndAction?.invoke(); delay(1_000) }
         }
-    }
+    } }
     // A bar with nothing in it (the tab roots) reserves no row: the large title sits right under
     // the status bar, as iOS's do; the bar still floats over it to show the title once scrolled.
     val barContent = onBack != null || leading != null || actions != null
     val top: Dp = when {
         edgeToEdge -> 0.dp
-        largeTitle && title != null && !barContent -> bareTopPadding()
+        hasLargeTitle && !barContent -> bareTopPadding()
         else -> topBarContentPadding()
     }
     val inset = LocalWindowLayout.current.inset(width)
@@ -220,9 +243,14 @@ fun PageScaffold(
         val washColor = accent()
         val washStrength = if (wash) LocalWash.current else 0f
         val washDark = LocalIsDark.current
-        Box(Modifier.fillMaxSize().then(if (glass) Modifier.layerBackdrop(pageBackdrop) else Modifier).animatedBackground(background).drawBehind { drawWash(washColor, washDark, washStrength) }) {
-            val list = @Composable { listModifier: Modifier ->
-                LazyColumn(state = state, modifier = listModifier.fillMaxSize(), contentPadding = padding, overscrollEffect = overscroll) {
+        val ambient = LocalAmbient.current
+        val meter = remember(state) { ScrollMeter(state) }
+        Box(Modifier.fillMaxSize().then(if (glass) Modifier.layerBackdrop(pageBackdrop) else Modifier).animatedBackground(background)
+            .drawBehind { if (ambient == null) drawWash(washColor, washDark, washStrength) }) {
+            AmbientLight(ambient, background, meter::px)
+            val built = rememberBuild()
+            val list = @Composable { moved: Modifier ->
+                LazyColumn(state = state, modifier = moved.fillMaxSize().builtFromTop(built), contentPadding = padding, overscrollEffect = overscroll) {
                     if (hasLargeTitle) item(key = "large-title", contentType = "title") {
                         LargeTitle(
                             title!!,
@@ -236,25 +264,54 @@ fun PageScaffold(
                     content()
                 }
             }
-            CompositionLocalProvider(LocalPagePull provides if (liquid) pull else NO_PULL, LocalPageInset provides inset) {
+            CompositionLocalProvider(LocalPagePull provides if (liquid) pull else NO_PULL, LocalPageInset provides inset, LocalArrival provides remember { Arrival() }) {
                 if (onRefresh != null) {
-                    IosPullToRefresh(refreshing, onRefresh, spinnerTop = top) { offset -> list(Modifier.graphicsLayer { translationY = offset() }) }
-                } else list(Modifier)
+                    IosPullToRefresh(refreshing, onRefresh, spinnerTop = top) { offset -> list(listModifier.graphicsLayer { translationY = offset() }) }
+                } else list(listModifier)
             }
             overlay()
         }
-        TopFadeScrim(Modifier.align(Alignment.TopCenter), pageColor = background)
-        TopScrollEdge(edge, Modifier.align(Alignment.TopCenter), pageColor = background)
+        // Over a lit page they wait for the scroll, and stay thinner: the light reaches the top.
+        TopFadeScrim(if (ambient == null) Modifier.align(Alignment.TopCenter) else Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = edge() }, pageColor = background)
+        TopScrollEdge(if (ambient == null) edge else ({ edge() * 0.75f }), Modifier.align(Alignment.TopCenter), pageColor = background)
         // Back only from a page that's settled in: a second tap while it slides away pops the
         // page under it too, or sends the app to the background from Home.
         val back = onBack?.let { androidx.lifecycle.compose.dropUnlessResumed(block = it) }
         CompositionLocalProvider(LocalAppBackdrop provides if (glass) pageBackdrop else null) {
-            ScaffoldBar(back, Modifier.align(Alignment.TopCenter), title, showTitle, collapse, leading, actions)
+            if (pinned != null) pinned() else ScaffoldBar(back, Modifier.align(Alignment.TopCenter), title, showTitle, collapse, leading, actions)
         }
     }
 }
 
 private val NO_PULL = { 0f }
+
+private const val BUILD_FRAMES = 3
+
+/** Which of its first [BUILD_FRAMES] frames a page is in. */
+@Composable
+private fun rememberBuild(): IntState {
+    val frame = remember { mutableIntStateOf(1) }
+    LaunchedEffect(Unit) { while (frame.intValue < BUILD_FRAMES) { withFrameNanos { }; frame.intValue++ } }
+    return frame
+}
+
+/**
+ * A page arriving fills from the top over its first frames, under the transition: a screenful of
+ * cards composed in one would hold the transition up.
+ */
+private fun Modifier.builtFromTop(frame: IntState): Modifier = layout { measurable, constraints ->
+    val height = constraints.maxHeight * frame.intValue / BUILD_FRAMES
+    val list = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(list.width, constraints.maxHeight) { list.place(0, 0) }
+}
+
+/** Rows made ready ahead of the scroll in the time left over from frames, and kept a while behind it. */
+@OptIn(ExperimentalFoundationApi::class)
+private val PageCache = LazyLayoutCacheWindow(aheadFraction = 0.4f, behindFraction = 0.4f)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun rememberPageState(): LazyListState = rememberLazyListState(cacheWindow = PageCache)
 
 /**
  * The large title pulled down past the top, as liquid: it swells from its leading edge, giving

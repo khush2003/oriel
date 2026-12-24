@@ -1,42 +1,49 @@
 package app.oriel.ui.player
 
-import androidx.compose.runtime.getValue
-import app.oriel.ui.components.ActivityIndicator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import app.oriel.ui.theme.motion
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.oriel.ui.AppState
+import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.SwapIcon
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.theme.motion
 
 /**
  * The floating window's controls, as YouTube's: play/pause and close always there in the top
@@ -110,7 +117,17 @@ private fun PipButton(icon: androidx.compose.ui.graphics.vector.ImageVector, des
                 .drawWithContent { drawRect(Color.Black.copy(alpha = 0.45f + 0.2f * press)); drawContent() },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, description, tint = Color.White, modifier = Modifier.size(iconSize))
+            SwapIcon(icon, description, Modifier.size(iconSize), Color.White)
         }
+    }
+}
+
+/** Over the picture when only the sound is playing. */
+@Composable
+internal fun AudioOnlyBadge(modifier: Modifier) {
+    Row(modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(OrielIcons.AudioOnly, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Audio only", style = MaterialTheme.typography.labelMedium, color = Color.White)
     }
 }

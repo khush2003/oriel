@@ -10,10 +10,10 @@ import app.oriel.core.json.string
 import app.oriel.core.json.text
 import app.oriel.core.model.AccountInfo
 import app.oriel.core.model.ChannelAbout
-import app.oriel.core.model.InboxPage
 import app.oriel.core.model.ChannelPage
 import app.oriel.core.model.CommentsPage
 import app.oriel.core.model.Feed
+import app.oriel.core.model.InboxPage
 import app.oriel.core.model.Item
 import app.oriel.core.model.LikeStatus
 import app.oriel.core.model.Playlist
@@ -21,10 +21,14 @@ import app.oriel.core.model.PlaylistPage
 import app.oriel.core.model.SearchPage
 import app.oriel.core.model.ShortInfo
 import app.oriel.core.model.ShortSound
-import app.oriel.core.model.SoundPage
 import app.oriel.core.model.ShortsBatch
+import app.oriel.core.model.SoundPage
 import app.oriel.core.model.Video
 import app.oriel.core.model.WatchPage
+import app.oriel.core.net.Answer
+import app.oriel.core.net.Link
+import app.oriel.core.net.pageClient
+import app.oriel.core.net.streamingClient
 import app.oriel.core.parse.Pages
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.InnerTubeLogger
@@ -32,16 +36,12 @@ import com.metrolist.innertubex.models.YouTubeClient
 import com.metrolist.innertubex.models.YouTubeLocale
 import com.metrolist.innertubex.utils.sanitizeCookieString
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.timeout
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
-import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
@@ -49,6 +49,11 @@ import io.ktor.content.TextContent
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.serialization.kotlinx.json.json
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -64,11 +69,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
-import java.io.IOException
-import java.io.InterruptedIOException
-import java.security.MessageDigest
-import kotlin.random.Random
 
 /**
  * YouTube, as the app sees it: typed pages in, typed actions out.
@@ -83,40 +85,34 @@ import kotlin.random.Random
  * de-duplication, so going back never waits on the network twice.
  */
 class YouTube(
-    okHttp: OkHttpClient = OkHttpClient(),
-    logger: InnerTubeLogger = InnerTubeLogger.NONE,
+    private val okHttp: OkHttpClient = OkHttpClient(),
+    private val logger: InnerTubeLogger = InnerTubeLogger.NONE,
 ) {
-    val http: HttpClient = HttpClient(OkHttp) {
-        engine { preconfigured = okHttp }
-        install(ContentNegotiation) {
-            json(Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true })
-        }
-        install(HttpTimeout) {
-            requestTimeoutMillis = 30_000
-            connectTimeoutMillis = 15_000
-            socketTimeoutMillis = 20_000
-        }
-        expectSuccess = false
-    }
+    val http: HttpClient = pageClient(okHttp)
 
-    /**
-     * For SABR media, which streams segments while its response is still open
-     * and stops reading for as long as the player's buffer is full: a total
-     * request timeout would cut every long read off mid-video. Only a silent
-     * socket (no byte for 15 s while reading) counts as a dead connection.
-     */
-    val streamingHttp: HttpClient = HttpClient(OkHttp) {
-        engine { preconfigured = okHttp }
-        install(HttpTimeout) {
-            requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-            connectTimeoutMillis = 15_000
-            socketTimeoutMillis = 15_000
-        }
-        expectSuccess = false
-    }
+    /** Connections of its own, for asking again when [http]'s have gone quiet. */
+    private val spareHttp by lazy { pageClient(okHttp.newBuilder().connectionPool(ConnectionPool(2, 1, TimeUnit.MINUTES)).build()) }
+    val streamingHttp: HttpClient = streamingClient(okHttp)
+
+    /** How the way to YouTube is doing. */
+    val link = Link(onStall = ::dropConnections)
+
+    /** Lets go of the connections not in use, which may be dead. */
+    fun dropConnections() = okHttp.connectionPool.evictAll()
 
     /** InnerTubeX's session, shared with the stream resolver so both use one identity. */
     val innerTube = InnerTube(http, logger = logger)
+
+    /** [innerTube]'s session over the spare connections. */
+    private fun spareTube() = InnerTube(spareHttp, logger = logger).also { t ->
+        synchronized(sessionLock) {
+            t.locale = innerTube.locale
+            t.cookie = innerTube.cookie
+            t.dataSyncId = innerTube.dataSyncId
+            t.visitorData = innerTube.visitorData
+            t.useLoginForBrowse = innerTube.useLoginForBrowse
+        }
+    }
 
     private val cache = PageCache(capacity = 128)
     private val visitorMutex = Mutex()
@@ -224,11 +220,12 @@ class YouTube(
 
     // ---- transport -----------------------------------------------------------------------
 
-    private suspend fun HttpResponse.json(): JsonElement {
-        val text = bodyAsText()
-        if (status.value !in 200..299) {
+    private suspend fun HttpResponse.json(): JsonElement = parsed(status.value, bodyAsText())
+
+    private fun parsed(status: Int, text: String): JsonElement {
+        if (status !in 200..299) {
             val message = runCatching { Json.parseToJsonElement(text).at("error", "message").string }.getOrNull()
-            throw YTException(status.value, message ?: "HTTP ${status.value}")
+            throw YTException(status, message ?: "HTTP $status")
         }
         return Json.parseToJsonElement(text)
     }
@@ -260,8 +257,8 @@ class YouTube(
         val session = sessionParts()
         while (true) {
             if (session.generation != sessionGeneration) throw IOException("The session changed during the request")
-            val response = try {
-                send(endpoint, session, body)
+            val answer = try {
+                link.ask(again = retries > 0) { spare, begun -> send(if (spare) spareHttp else http, endpoint, session, begun, body) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
@@ -269,14 +266,14 @@ class YouTube(
                 delay(backoff(attempt++))
                 continue
             }
-            val status = response.status.value
-            val retryAfter = response.headers[HttpHeaders.RetryAfter]?.toLongOrNull()
+            val status = answer.status
+            val retryAfter = answer.retryAfter
             val busy = status == 408 || status in 500..599 || (status == 429 && retryAfter != null && retryAfter <= 5)
             if (busy && canRetry(attempt)) {
                 delay(maxOf(backoff(attempt++), (retryAfter ?: 0L) * 1_000))
                 continue
             }
-            val json = response.json()
+            val json = parsed(status, answer.text)
             if (session.visitorData == null) json.at("responseContext", "visitorData").string?.let { adoptVisitor(it, session.generation) }
             return json
         }
@@ -291,7 +288,7 @@ class YouTube(
         return base + Random.nextLong(base / 2)
     }
 
-    private suspend fun send(endpoint: String, session: SessionParts, body: JsonObjectBuilder.() -> Unit): HttpResponse {
+    private suspend fun send(on: HttpClient, endpoint: String, session: SessionParts, begun: () -> Unit, body: JsonObjectBuilder.() -> Unit): Answer {
         // Without visitor data yet, the call goes without; its answer carries one, which [post] keeps.
         val visitor = session.visitorData
         val locale = innerTube.locale
@@ -314,8 +311,8 @@ class YouTube(
             }
             body()
         }
-        return http.post("$API/$endpoint") {
-            // A JSON page that hasn't come in 15 s isn't coming; the client's 30 s is for InnerTubeX's player calls.
+        return on.preparePost("$API/$endpoint") {
+            // [link] gives up on one that isn't answered; one that is may take its time over a slow line.
             timeout { requestTimeoutMillis = REQUEST_TIMEOUT_MS }
             parameter("prettyPrint", false)
             header("X-Youtube-Client-Name", "1")
@@ -334,7 +331,7 @@ class YouTube(
                 header("X-Goog-AuthUser", "0")
             }
             setBody(TextContent(payload.toString(), ContentType.Application.Json))
-        }
+        }.execute { begun(); Answer(it.status.value, it.headers[HttpHeaders.RetryAfter]?.toLongOrNull(), it.bodyAsText()) }
     }
 
     private suspend fun browseJson(browseId: String? = null, params: String? = null, continuation: String? = null) = post("browse") {
@@ -360,7 +357,7 @@ class YouTube(
     }
 
     /** The next page of any feed, or the reloaded feed for a chip. */
-    suspend fun more(token: String): Feed = Pages.continuation(browseJson(continuation = token))
+    suspend fun more(token: String): Feed = cache.get("more:$token", ttlMs = 5 * MINUTE) { Pages.continuation(browseJson(continuation = token)) }
 
     /** A refresh needs the current page's chip token, not the one issued with yesterday's recommendations. */
     suspend fun homeFilter(title: String, token: String, fresh: Boolean): Feed {
@@ -374,7 +371,7 @@ class YouTube(
     suspend fun topic(topic: Topic, fresh: Boolean = false): Feed {
         val key = "topic:${topic.name}"
         if (fresh) cache.remove(key)
-        return cache.get(key, ttlMs = 30 * MINUTE) { Pages.feed(browseJson(topic.browseId)) }
+        return cache.get(key, ttlMs = 30 * MINUTE) { Pages.feed(browseJson(topic.browseId, topic.params)) }
     }
 
     // ---- search --------------------------------------------------------------------------
@@ -384,7 +381,7 @@ class YouTube(
             Pages.search(post("search") { put("query", query); params?.let { put("params", it) } })
         }
 
-    suspend fun searchMore(token: String): Feed = Pages.continuation(post("search") { put("continuation", token) })
+    suspend fun searchMore(token: String): Feed = cache.get("more:$token", ttlMs = 5 * MINUTE) { Pages.continuation(post("search") { put("continuation", token) }) }
 
     suspend fun suggestions(input: String): List<String> {
         if (input.isBlank()) return emptyList()
@@ -463,9 +460,9 @@ class YouTube(
 
     // ---- shorts --------------------------------------------------------------------------
 
-    /** The next batch of the endless Shorts sequence; pass back [ShortsBatch.continuation] to continue. */
-    suspend fun shorts(continuation: String? = null): ShortsBatch =
-        Pages.shortsSequence(post("reel/reel_watch_sequence") { put("sequenceParams", continuation ?: SHORTS_SEED) })
+    /** The next batch of the endless Shorts sequence, kept briefly; pass back [ShortsBatch.continuation] to continue. */
+    suspend fun shorts(continuation: String? = null, fresh: Boolean = false): ShortsBatch =
+        cache.apply { if (fresh) remove("shorts:$continuation") }.get("shorts:$continuation", ttlMs = 5 * MINUTE) { Pages.shortsSequence(shortsRaw(continuation)) }
 
     /** The raw Shorts sequence, for research probes. */
     internal suspend fun shortsRaw(continuation: String? = null): JsonElement =
@@ -558,8 +555,8 @@ class YouTube(
         cache.get("hls:$videoId", ttlMs = 60 * MINUTE) {
             ensureVisitorData()
             var offline: java.io.IOException? = null
-            fun CoroutineScope.ask(client: YouTubeClient) = async {
-                val answer = runCatching { innerTube.player(client, videoId).json() }
+            fun CoroutineScope.ask(client: YouTubeClient, tube: InnerTube) = async {
+                val answer = runCatching { tube.player(client, videoId).json() }
                 (answer.exceptionOrNull() as? java.io.IOException)?.let { offline = it }
                 val root = answer.getOrNull() ?: return@async null
                 if (root.at("playabilityStatus", "status").string != "OK") return@async null
@@ -575,7 +572,8 @@ class YouTube(
                     val pending = ArrayList<kotlinx.coroutines.Deferred<AdaptiveManifest?>>()
                     var result: AdaptiveManifest? = null
                     for ((i, client) in HLS_CLIENTS.withIndex()) {
-                        pending += ask(client)
+                        // The second on a connection of its own: the first's may be what's gone quiet.
+                        pending += ask(client, if (i == 0) innerTube else spareTube())
                         val last = i == HLS_CLIENTS.lastIndex
                         // Wait for an answer from those asked so far: briefly, unless no one else is left to ask.
                         val deadline = if (last) Long.MAX_VALUE else HLS_HEDGE_MS
@@ -796,7 +794,7 @@ class YouTube(
         private const val RETRIES = 2
         /** Past this, a failing read isn't asked again; it's been long enough to show the error. */
         private const val RETRY_BUDGET_MS = 20_000L
-        private const val REQUEST_TIMEOUT_MS = 15_000L
+        private const val REQUEST_TIMEOUT_MS = 45_000L
         private const val PLAYER_CLIENT_TIMEOUT_MS = 5_000L
         private const val VISITOR_BACKOFF_MS = 30_000L
 

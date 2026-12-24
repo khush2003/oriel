@@ -20,7 +20,7 @@ class WindowLayoutTest {
                 assertEquals(1, l.columns(kind))
                 assertEquals(0.dp, l.inset(kind))
             }
-            assertEquals(2, l.shortColumns(PageWidth.Feed))
+            assertEquals(3, l.shortColumns(PageWidth.Feed))
         }
     }
 

@@ -22,10 +22,11 @@ import coil3.request.allowHardware
 import coil3.imageDecoderEnabled
 import coil3.request.SuccessResult
 import java.util.concurrent.atomic.AtomicInteger
+import app.oriel.data.MiniPlayer
 import kotlin.math.absoluteValue
 import org.robolectric.Shadows
 
-/** Offline app for screenshot tests: no session warm-up, and artwork drawn locally. */
+/** Offline app for screenshot tests: no session warm-up, and artwork drawn locally. The player floats as a window; [app.oriel.ui.MiniPlayerTest] has the bar. */
 class TestApp : OrielApp() {
     override fun onCreate() {
         // Offline: every request fails at once, or with [hang] never answers (for loading states).
@@ -40,7 +41,7 @@ class TestApp : OrielApp() {
 
     override fun startGraph(graph: AppGraph) {
         // The first-run liquid motion question would otherwise pop up over any frame left running a few seconds.
-        graph.settings.update { it.copy(liquidMotionAsked = true) }
+        graph.settings.update { it.copy(miniPlayer = MiniPlayer.WINDOW) }
     }
 
     companion object {

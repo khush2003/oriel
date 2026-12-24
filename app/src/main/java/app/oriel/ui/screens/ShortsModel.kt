@@ -4,12 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.oriel.AppGraph
 import app.oriel.core.model.ShortInfo
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -22,12 +22,15 @@ class ShortsModel(private val graph: AppGraph, startId: String?, queue: List<Str
     val info: StateFlow<Map<String, ShortInfo>> = _info.asStateFlow()
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
     private var continuation: String? = null
     private var loading = false
     private var exhausted = false
 
     init {
         _info.value = previewInfo
+        if (startId == null && queue.isEmpty()) _ids.value = previewInfo.keys.toList()
         // Opened from a list, its shorts play first: the general sequence waits until the pager nears the end of them.
         if (queue.isEmpty()) loadMore()
     }
@@ -56,7 +59,9 @@ class ShortsModel(private val graph: AppGraph, startId: String?, queue: List<Str
                     val allowSeen = passed >= SEEN_BATCHES || exhausted
                     _ids.update { old -> old + unseen(old, b.ids, seen, allowSeen) }
                     _error.value = null
-                    if (_ids.value.size > before || exhausted) break
+                    if (_ids.value.size - before >= ENOUGH || exhausted) break
+                    // The first batch is a single short: on to the next, so the pager has somewhere to go.
+                    if (_ids.value.size > before) { if (tries++ < 2) continue else break }
                     // Watched, every one: the next batch, at once, and not counted as a failure.
                     if (b.ids.any { it !in _ids.value } && passed++ < SEEN_BATCHES) continue
                 } else if (_ids.value.isEmpty()) {
@@ -67,6 +72,22 @@ class ShortsModel(private val graph: AppGraph, startId: String?, queue: List<Str
                 if (b == null) { graph.network.online.first { it }; delay(1_500L * tries) }
             }
             loading = false
+        }
+    }
+
+    /** The sequence from its start again, in place of the one shown once it has arrived. */
+    fun refresh() {
+        if (_refreshing.value) return
+        _refreshing.value = true
+        viewModelScope.launch {
+            val b = withContext(Dispatchers.IO) { runCatching { graph.yt.shorts(null, fresh = true) }.getOrNull() }
+            if (b != null) {
+                continuation = b.continuation
+                exhausted = b.continuation == null
+                _ids.value = unseen(emptyList(), b.ids, graph.library.watchedIds(), allowSeen = true)
+            }
+            _refreshing.value = false
+            loadMore()
         }
     }
 
@@ -94,6 +115,9 @@ class ShortsModel(private val graph: AppGraph, startId: String?, queue: List<Str
 
         /** How many batches of nothing but watched shorts are passed over before one is shown anyway. */
         private const val SEEN_BATCHES = 6
+
+        /** A batch worth stopping at. */
+        private const val ENOUGH = 4
 
         /** Screenshot tests: overlay info to start with, in place of the network. */
         @androidx.annotation.VisibleForTesting

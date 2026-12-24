@@ -6,22 +6,16 @@
  */
 package app.oriel.ui.components
 
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.layout.layout
-import androidx.compose.foundation.layout.heightIn
-import app.oriel.ui.theme.fade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,51 +43,57 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.launch
-import androidx.compose.ui.draw.drawBehind
-import app.oriel.ui.theme.motion
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
-import app.oriel.ui.theme.LocalIsDark
-import app.oriel.ui.theme.LocalReduceAnimation
 import app.oriel.ui.theme.GlyphPress
-import app.oriel.ui.theme.TilePress
 import app.oriel.ui.theme.LiquidPill
+import app.oriel.ui.theme.LocalIsDark
 import app.oriel.ui.theme.LocalLiquidMotion
+import app.oriel.ui.theme.LocalReduceAnimation
 import app.oriel.ui.theme.Sp
-import androidx.compose.animation.core.Animatable
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
+import app.oriel.ui.theme.TilePress
+import app.oriel.ui.theme.fade
+import app.oriel.ui.theme.motion
+import kotlinx.coroutines.launch
 
 // ---- headers & text -------------------------------------------------------------------------
 
@@ -212,9 +213,6 @@ fun ActionPill(
     }
 }
 
-@Composable
-fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit) = SubscribePill(subscribed, onClick)
-
 /**
  * Subscribe or Subscribed as an [ActionPill]. With liquid motion the inverse fill is a drop
  * ([LiquidSubscribePill]): subscribing drains it into the middle, its two edges on their own
@@ -225,7 +223,7 @@ fun SubscribeButton(subscribed: Boolean, onClick: () -> Unit) = SubscribePill(su
 fun SubscribePill(subscribed: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, size: PillSize = PillSize.Compact) {
     val haptic = if (subscribed) Haptic.ToggleOff else Haptic.ToggleOn
     if (!LocalLiquidMotion.current) {
-        ActionPill(if (subscribed) "Subscribed" else "Subscribe", if (subscribed) OrielIcons.Bell else null, onClick, modifier, filled = !subscribed, size = size, haptic = haptic)
+        ActionPill(if (subscribed) "Following" else "Follow", if (subscribed) OrielIcons.Bell else null, onClick, modifier, filled = !subscribed, size = size, haptic = haptic)
         return
     }
     LiquidSubscribePill(subscribed, onClick, modifier, size, haptic)
@@ -245,6 +243,13 @@ private fun LiquidSubscribePill(subscribed: Boolean, onClick: () -> Unit, modifi
     var box by remember { mutableStateOf(IntSize.Zero) }
     val path = remember { Path() }
     val placed = remember { booleanArrayOf(false) }
+    // Subscribing rings the bell: it swings from its top and settles.
+    val ring = remember { Animatable(0f) }
+    val was = remember { booleanArrayOf(subscribed) }
+    LaunchedEffect(subscribed) {
+        if (subscribed && !was[0]) ring.animateTo(0f, spring(dampingRatio = 0.18f, stiffness = 380f, visibilityThreshold = 0.1f), initialVelocity = 520f)
+        was[0] = subscribed
+    }
     LaunchedEffect(subscribed, box) {
         val w = box.width.toFloat()
         val h = box.height.toFloat()
@@ -295,10 +300,10 @@ private fun LiquidSubscribePill(subscribed: Boolean, onClick: () -> Unit, modifi
         horizontalArrangement = Arrangement.Center,
     ) {
         if (subscribed) {
-            Icon(OrielIcons.Bell, null, tint = content, modifier = Modifier.size(if (large) 18.dp else 19.dp))
+            Icon(OrielIcons.Bell, null, tint = content, modifier = Modifier.size(if (large) 18.dp else 19.dp).graphicsLayer { transformOrigin = TransformOrigin(0.5f, 0.1f); rotationZ = ring.value })
             Spacer(Modifier.width(if (large) 8.dp else 6.dp))
         }
-        Text(if (subscribed) "Subscribed" else "Subscribe", style = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
+        Text(if (subscribed) "Following" else "Follow", style = if (large) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
     }
 }
 
@@ -317,7 +322,7 @@ fun SearchField(
     onValueChange: (String) -> Unit,
     onSearch: (String) -> Unit,
     modifier: Modifier = Modifier,
-    placeholder: String = "Search YouTube",
+    placeholder: String = "Search",
     focusRequester: FocusRequester? = null,
     onFocus: ((Boolean) -> Unit)? = null,
     /** Shown at the end while the field is empty, where Clear goes once there's text: a microphone. */
@@ -349,7 +354,7 @@ fun SearchField(
         }
         if (value.isNotEmpty()) {
             Box(Modifier.size(MIN_TOUCH).clickable(null, GlyphPress, onClickLabel = "Clear") { haptics.play(Haptic.Tap); onValueChange("") }, contentAlignment = Alignment.Center) {
-                Icon(OrielIcons.Close, "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Icon(OrielIcons.Close, "Clear", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.popIn().size(18.dp))
             }
         } else idleTrailing?.invoke()
     }
@@ -360,9 +365,10 @@ fun SearchField(
 /** Empty and error states: centred bodyLarge under its icon in a soft disc, with an optional button. */
 @Composable
 fun MessageState(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, action: String? = null, onAction: (() -> Unit)? = null, secondary: String? = null, onSecondary: (() -> Unit)? = null) {
+    ResumeWhenReached(action, onAction)
     Column(modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (icon != null) {
-            Box(Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Box(Modifier.popIn().size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
                 Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(32.dp))
             }
             Spacer(Modifier.height(18.dp))

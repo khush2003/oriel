@@ -1,62 +1,70 @@
 package app.oriel.ui.screens
 
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import app.oriel.core.model.Chip
-import app.oriel.ui.components.ChipsRow
-import androidx.compose.material3.Icon
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.oriel.AppGraph
 import app.oriel.core.YouTube
+import app.oriel.core.model.Chip
 import app.oriel.core.model.Feed
 import app.oriel.core.model.Shelf
 import app.oriel.core.model.ShelfKind
 import app.oriel.core.model.Video
 import app.oriel.data.HomeComposer
 import app.oriel.ui.LocalAppState
+import app.oriel.ui.LocalPageInset
+import app.oriel.ui.LocalWindowLayout
+import app.oriel.ui.PageWidth
+import app.oriel.ui.components.Avatar
+import app.oriel.ui.components.ChipsRow
+import app.oriel.ui.components.FeedLayoutAction
+import app.oriel.ui.components.MessageState
+import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.PAGE_GUTTER
+import app.oriel.ui.components.cardSkeletons
+import app.oriel.ui.components.feedShelves
+import app.oriel.ui.components.lead
+import app.oriel.ui.components.longPressMenuClickable
+import app.oriel.ui.components.rememberMosaic
+import app.oriel.ui.components.veil
+import app.oriel.ui.fullBleed
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
-import app.oriel.ui.components.Avatar
-import app.oriel.ui.components.OrielIcons
-import app.oriel.ui.components.MessageState
-import app.oriel.ui.components.PAGE_GUTTER
-import app.oriel.ui.components.feedShelves
-import app.oriel.ui.components.cardSkeletons
-import app.oriel.ui.LocalWindowLayout
-import app.oriel.ui.LocalPageInset
-import app.oriel.ui.fullBleed
-import app.oriel.ui.PageWidth
-import app.oriel.ui.components.longPressMenuClickable
 import app.oriel.ui.navigation.ChannelsRoute
 import app.oriel.ui.navigation.Tab
+import app.oriel.ui.theme.TilePress
+import app.oriel.ui.theme.accent
 import app.oriel.util.Format
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -92,6 +100,7 @@ fun SubscriptionsScreen() {
     val haptics = rememberHaptics()
     val layout = LocalWindowLayout.current
     val columns = layout.columns(PageWidth.Feed)
+    val mosaic = rememberMosaic(model)
     // The channel strip leads with whoever uploaded last, as YouTube's does.
     val strip = remember(channels, fullFeed) {
         val order = HashMap<String, Int>()
@@ -107,9 +116,16 @@ fun SubscriptionsScreen() {
         if (!signedIn && before != null && before != followedIds) model.reload(fresh = false, quiet = true)
     }
 
-    PageScaffold(
-        title = "Subscriptions",
+    val fresh = remember(fullFeed) { 
+        fullFeed?.items.orEmpty().filterIsInstance<Video>()
+            .filter { it.isLive || (Format.ageSeconds(it.publishedText) ?: Long.MAX_VALUE) < 86_400L }.mapNotNull { it.channel?.id }.toSet()
+    }
+
+    ListPage(feed?.lead(), null) { PageScaffold(
+        title = "Following", state = rememberPageState(),
         tab = Tab.SUBSCRIPTIONS,
+        largeTitle = false,
+        actions = { FeedLayoutAction() },
         refreshing = state.refreshing,
         onRefresh = { model.reload(true) },
         onNearEnd = model::loadMore,
@@ -119,20 +135,13 @@ fun SubscriptionsScreen() {
         if (channels.isNotEmpty()) item(key = "channels", contentType = "channels") {
             LazyRow(Modifier.fullBleed(), contentPadding = PaddingValues(horizontal = PAGE_GUTTER + LocalPageInset.current, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(strip, key = { it.id }, contentType = { "channel" }) { ch ->
-                    // Held, the channel's own menu (Unsubscribe, Share), as every other item has.
-                    Column(Modifier.width(64.dp).clip(RoundedCornerShape(12.dp)).longPressMenuClickable(onClick = { haptics.play(Haptic.Tap); app.openChannel(ch.id) }, onLongClick = { app.showMenu(ch) }), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Avatar(ch.avatar, 58.dp, name = ch.title)
-                        Spacer(Modifier.height(4.dp))
-                        Text(ch.title, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                    }
+                    // Held, the channel's own menu (Unfollow, Share), as every other item has.
+                    val onTap = Modifier.longPressMenuClickable(onClick = { haptics.play(Haptic.Tap); app.openChannel(ch.id) }, onLongClick = { app.showMenu(ch) })
+                    StripCircle(ch.title, fresh = ch.id in fresh, onTap) { Avatar(ch.avatar, 58.dp, name = ch.title) }
                 }
                 item(key = "all", contentType = "all") {
-                    Column(Modifier.width(64.dp).clip(RoundedCornerShape(12.dp)).clickable { haptics.play(Haptic.Tap); app.navigate(ChannelsRoute) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(58.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                            Icon(OrielIcons.Chevron, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(26.dp))
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        Text("All", style = MaterialTheme.typography.labelSmall, maxLines = 1, textAlign = TextAlign.Center)
+                    StripCircle("All", fresh = false, Modifier.clickable(role = Role.Button) { haptics.play(Haptic.Tap); app.navigate(ChannelsRoute) }) {
+                        Box(Modifier.size(58.dp).background(veil(), CircleShape), contentAlignment = Alignment.Center) { Icon(OrielIcons.Chevron, null, modifier = Modifier.size(20.dp)) }
                     }
                 }
             }
@@ -151,9 +160,28 @@ fun SubscriptionsScreen() {
             feed == null && state.loading -> cardSkeletons(4, columns)
             feed == null && state.error != null -> item(key = "error", contentType = "message") { MessageState(state.error!!, action = "Try again", onAction = { model.reload() }) }
             feed != null && feed.isEmpty -> item(key = "empty", contentType = "message") { MessageState(feed.message ?: if (filter == SubsFilter.All) "No new videos from your channels." else "Nothing ${filter.empty} from your channels.") }
-            feed != null -> feedShelves(feed, keyPrefix = "subs", columns = columns, shortColumns = layout.shortColumns(PageWidth.Feed))
+            feed != null -> feedShelves(feed, keyPrefix = "subs", columns = columns, shortColumns = layout.shortColumns(PageWidth.Feed), mosaic = mosaic)
         }
         feedFooter(state, onRetry = model::retryMore)
+    } }
+}
+
+/** A channel in the strip; [fresh] marks one with something new today. */
+@Composable
+private fun StripCircle(name: String, fresh: Boolean, modifier: Modifier, picture: @Composable () -> Unit) {
+    val dot = accent()
+    val page = MaterialTheme.colorScheme.background
+    CompositionLocalProvider(LocalIndication provides TilePress) {
+        Column(Modifier.width(64.dp).then(modifier), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box {
+                picture()
+                if (fresh) Box(
+                    Modifier.align(Alignment.BottomEnd).size(15.dp).background(page, CircleShape).padding(2.5.dp).background(dot, CircleShape)
+                        .semantics { contentDescription = "New today" },
+                )
+            }
+            Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 5.dp))
+        }
     }
 }
 

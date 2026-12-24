@@ -8,7 +8,6 @@ import app.oriel.ui.glass.LocalAppBackdrop
 import app.oriel.ui.glass.backdrop.backdrops.rememberLayerBackdrop
 import app.oriel.ui.glass.backdrop.backdrops.layerBackdrop
 import app.oriel.ui.components.RemoteImage
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -84,28 +83,28 @@ class AudioTrackScreenshotTest {
                         repeat(4) { RemoteImage(Fixtures.videos[it].thumbnail, androidx.compose.ui.Modifier.fillMaxWidth().aspectRatio(16f / 9f)) }
                     }
                     androidx.compose.runtime.CompositionLocalProvider(LocalAppBackdrop provides backdrop) {
-                        PlayerSettingsSheet(app, onDismiss = {}, onPip = {})
+                        WithSheets { PlayerSettingsSheet(app, onDismiss = {}, onPip = {}) }
                     }
                 }
             }
         }
         settle()
-        rule.onNodeWithText("Audio track").assertIsDisplayed()
+        rule.onNodeWithText("Sound").assertIsDisplayed()
         captureScreenRoboImage("build/screenshots/${name}_settings.png")
-        rule.onNodeWithText("Audio track").performClick()
+        rule.onNodeWithText("Sound").performClick()
         settle()
         rule.onNodeWithText("English (original)").assertIsDisplayed()
         rule.onNodeWithText("Spanish (auto-dubbed)").assertIsDisplayed()
         captureScreenRoboImage("build/screenshots/${name}_choices.png")
-        rule.onNodeWithContentDescription("Back").performClick()
+        rule.onNodeWithText("Sound").performClick()
         settle()
-        rule.onNodeWithText("Playback speed").assertIsDisplayed()
-        rule.onNodeWithText("Audio track").performClick()
+        rule.onNodeWithText("Sleep timer").assertIsDisplayed()
+        rule.onNodeWithText("Sound").performClick()
         settle()
         rule.onNodeWithText("Spanish (auto-dubbed)").performClick()
         settle()
         assertEquals("es", graph.audioPreference().language)
-        rule.onNodeWithText("Playback speed").assertIsDisplayed()
+        rule.onNodeWithText("Sleep timer").assertIsDisplayed()
     }
 
     @Test fun audioTracksDark() = shoot(ThemeMode.DARK, "85_audio_dark")

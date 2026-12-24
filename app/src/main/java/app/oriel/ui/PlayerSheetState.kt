@@ -1,15 +1,16 @@
 package app.oriel.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationEndReason
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import app.oriel.ui.theme.Sp
 import app.oriel.ui.theme.PlayerSpring
-import androidx.compose.animation.core.AnimationEndReason
+import app.oriel.ui.theme.Sp
 import app.oriel.ui.theme.VideoOrigin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -20,7 +21,8 @@ class PlayerSheetState(private val scope: CoroutineScope) {
     // Bounded: a hard flick lands on the dock or the top instead of carrying past it.
     val progress = Animatable(0f).apply { updateBounds(0f, 1f) }
     var fullscreen by mutableStateOf(false)
-    val expanded: Boolean get() = progress.targetValue > 0.5f
+    // Derived: a drag moves the target every frame, and whoever asks only wants to know when it crosses over.
+    val expanded: Boolean by derivedStateOf { progress.targetValue > 0.5f }
     /** Which corner the collapsed picture-in-picture window rests in: 0 top-start, 1 top-end, 2 bottom-start, 3 bottom-end. */
     var pipCorner by mutableIntStateOf(3)
     /** The window's size, pinched bigger or smaller, relative to its default. */

@@ -5,13 +5,12 @@
  */
 package app.oriel.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.EaseInCubic
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.clickable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,12 +28,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -44,8 +43,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -54,11 +57,11 @@ import app.oriel.ui.glass.glassSurface
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
 import app.oriel.ui.theme.EaseOutCubic
+import app.oriel.ui.theme.GLASS_PRESS_SCALE
+import app.oriel.ui.theme.GlyphPress
 import app.oriel.ui.theme.LocalLiquidGlassEnabled
 import app.oriel.ui.theme.fade
-import app.oriel.ui.theme.GlyphPress
 import app.oriel.ui.theme.pressEffect
-import app.oriel.ui.theme.GLASS_PRESS_SCALE
 
 // ---- geometry ------------------------------------------------------------------------------
 
@@ -89,11 +92,15 @@ fun topBarContentPadding(): Dp = topBarHeight() + TopBarContentGap
 @Composable
 fun bareTopPadding(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 6.dp
 
+/** Whether the mini player's bar stands on the tab bar: pages leave room to scroll clear of it. */
+val LocalMiniBarShown = compositionLocalOf { false }
+private val MINI_BAR_ROOM = 68.dp
+
 /** Bottom content padding that clears the floating tab bar. */
 @Composable
 fun bottomBarsPadding(withTabBar: Boolean = true): Dp {
     val inset = floatingBarInsets.asPaddingValues().calculateBottomPadding()
-    return inset + 2.dp + (if (withTabBar) TAB_BAR_HEIGHT else 0.dp) + 24.dp
+    return inset + 2.dp + (if (withTabBar) TAB_BAR_HEIGHT else 0.dp) + (if (withTabBar && LocalMiniBarShown.current) MINI_BAR_ROOM else 0.dp) + 24.dp
 }
 
 @Composable
@@ -164,7 +171,7 @@ fun GlassCircleButton(icon: ImageVector, contentDescription: String?, onClick: (
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(iconSize))
+        SwapIcon(icon, contentDescription, Modifier.size(iconSize), tint)
     }
 }
 
@@ -200,16 +207,14 @@ fun PillAction(icon: ImageVector, contentDescription: String, onClick: () -> Uni
             onClick()
         },
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription, modifier = Modifier.size(22.dp)) }
+    ) { SwapIcon(icon, contentDescription, Modifier.size(22.dp)) }
 }
 
 /**
- * The transparent top bar every page floats: a back circle on the left, an
- * actions pill on the right, and (optionally) a centred title that fades in
- * once the page's own large title has scrolled under the bar. With
- * [titleProgress] the title follows the scroll, as UINavigationBar's does,
- * read in the layer only; [showTitle] then just says whether it's there for
- * accessibility. Without it, the title fades in and out on [showTitle].
+ * The transparent top bar every page floats: a back circle, the title beside it, and an actions
+ * pill at the end. With [titleProgress] the title follows the scroll, coming in once the page's
+ * own large title has gone under the bar, read in the layer only; [showTitle] then just says
+ * whether it's there for accessibility. Without it, the title fades in and out on [showTitle].
  */
 @Composable
 fun FloatingTopBar(
@@ -221,24 +226,20 @@ fun FloatingTopBar(
     actions: (@Composable RowScope.() -> Unit)? = null,
     titleProgress: (() -> Float)? = null,
 ) {
-    CenteredTitleRow(
+    Row(
         modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars)
             .height(TopBarContentHeight)
-            .padding(horizontal = BAR_GUTTER),
-        start = if (onBack == null && leading == null) null else {
-            {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (onBack != null) GlassCircleButton(OrielIcons.Back, "Back", onBack, iconSize = 19.dp)
-                    leading?.invoke()
-                }
-            }
-        },
-        title = {
+            .padding(horizontal = BAR_GUTTER / 2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onBack != null) GlassCircleButton(OrielIcons.Back, "Back", onBack, iconSize = 17.dp)
+        leading?.invoke()
+        Box(Modifier.weight(1f).padding(start = if (onBack != null || leading != null) 11.dp else BAR_GUTTER / 2, end = 8.dp)) {
             if (title != null && titleProgress != null) {
                 Text(
-                    title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .graphicsLayer {
                             val p = titleProgress().coerceIn(0f, 1f)
@@ -247,44 +248,14 @@ fun FloatingTopBar(
                             translationY = (1f - p) * 6.dp.toPx()
                         }
                         // The large title says it until then; this would only say it twice.
-                        .then(if (showTitle) Modifier else Modifier.clearAndSetSemantics {}),
+                        .then(if (showTitle) Modifier.semantics { heading() } else Modifier.clearAndSetSemantics {}),
                 )
             } else if (title != null) {
-                AnimatedVisibility(showTitle, enter = fadeIn(fade(220)), exit = fadeOut(fade(220))) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                androidx.compose.animation.AnimatedVisibility(showTitle, enter = fadeIn(fade(220)), exit = fadeOut(fade(220))) {
+                    Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-        },
-        end = actions?.let { { GlassActionsPill(content = it) } },
-    )
-}
-
-/**
- * A bar's three slots: [start] and [end] are measured first at their own widths, then [title]
- * is centred between equal margins in what's left, so a wide side never runs under it.
- */
-@Composable
-internal fun CenteredTitleRow(
-    modifier: Modifier,
-    start: (@Composable () -> Unit)?,
-    title: @Composable () -> Unit,
-    end: (@Composable () -> Unit)?,
-    gap: Dp = 8.dp,
-) {
-    Layout(contents = listOf(start ?: {}, title, end ?: {}), modifier = modifier) { (starts, titles, ends), constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val s = starts.map { it.measure(loose) }
-        val startWidth = s.maxOfOrNull { it.width } ?: 0
-        val e = ends.map { it.measure(loose.copy(maxWidth = (loose.maxWidth - startWidth).coerceAtLeast(0))) }
-        val side = maxOf(startWidth, e.maxOfOrNull { it.width } ?: 0)
-        val margin = if (side > 0) side + gap.roundToPx() else 0
-        val t = titles.map { it.measure(loose.copy(maxWidth = (constraints.maxWidth - margin * 2).coerceAtLeast(0))) }
-        val width = constraints.maxWidth
-        val height = (listOf(s, e, t).flatten().maxOfOrNull { it.height } ?: 0).coerceIn(constraints.minHeight, constraints.maxHeight)
-        layout(width, height) {
-            s.forEach { it.placeRelative(0, (height - it.height) / 2) }
-            e.forEach { it.placeRelative(width - it.width, (height - it.height) / 2) }
-            t.forEach { it.placeRelative((width - it.width) / 2, (height - it.height) / 2) }
         }
+        actions?.let { GlassActionsPill(content = it) }
     }
 }

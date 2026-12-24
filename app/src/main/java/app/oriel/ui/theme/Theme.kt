@@ -114,17 +114,20 @@ val LocalLiquidGlassEnabled = staticCompositionLocalOf { false }
 val LocalIsDark = staticCompositionLocalOf { true }
 
 @OptIn(ExperimentalTextApi::class)
-private fun inter(weight: Int, display: Boolean = false) = Font(
+private fun inter(weight: Int) = Font(
     R.font.inter,
     weight = FontWeight(weight),
-    variationSettings = FontVariation.Settings(FontVariation.weight(weight), FontVariation.Setting("opsz", if (display) 32f else 14f)),
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight), FontVariation.Setting("opsz", 14f)),
 )
+
+@OptIn(ExperimentalTextApi::class)
+private fun hanken(weight: Int) = Font(R.font.hanken_grotesk, weight = FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight)))
 
 /** Inter, whose text cut is tuned for sizes under 20sp. */
 val Inter = FontFamily(inter(400), inter(500), inter(600), inter(700), inter(800))
 
-/** Inter Display (the same file at its largest optical size) for the big iOS titles. */
-val InterDisplay = FontFamily(inter(700, display = true), inter(800, display = true))
+/** Hanken Grotesk, for titles: warmer and tighter than Inter, which keeps the running text. */
+val Hanken = FontFamily(hanken(600), hanken(650), hanken(700), hanken(800))
 
 private val Trim = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
 
@@ -139,22 +142,21 @@ private fun style(family: FontFamily, weight: Int, size: Int, tracking: Float, l
 )
 
 /*
- * BitChord's scale with Inter's corrections: about −0.2sp more tracking on the
- * display, headline and title styles (Inter is wider than SF at a size), and
+ * BitChord's scale, titles in Hanken Grotesk and running text in Inter, with
  * explicit line heights, since Inter's native leading is looser than SF's.
  */
 private val OrielTypography: Typography = Typography().let { base ->
     fun TextStyle.inter() = copy(fontFamily = Inter, lineHeightStyle = Trim, platformStyle = PlatformTextStyle(includeFontPadding = false))
     Typography(
-        displayLarge = style(InterDisplay, 800, 34, -1.0f, 1.2f),
+        displayLarge = style(Hanken, 800, 34, -0.8f, 1.2f),
         displayMedium = base.displayMedium.inter(),
         displaySmall = base.displaySmall.inter(),
-        headlineLarge = style(InterDisplay, 800, 30, -0.9f, 1.2f),
-        headlineMedium = style(Inter, 700, 22, -0.6f, 1.22f),
-        headlineSmall = style(Inter, 700, 20, -0.5f, 1.25f),
-        titleLarge = style(Inter, 700, 20, -0.5f, 1.25f),
-        titleMedium = style(Inter, 600, 16, -0.3f, 1.3f),
-        titleSmall = style(Inter, 600, 14, -0.15f, 1.3f),
+        headlineLarge = style(Hanken, 800, 30, -0.7f, 1.2f),
+        headlineMedium = style(Hanken, 700, 23, -0.45f, 1.2f),
+        headlineSmall = style(Hanken, 700, 21, -0.4f, 1.24f),
+        titleLarge = style(Hanken, 700, 21, -0.35f, 1.24f),
+        titleMedium = style(Hanken, 650, 17, -0.15f, 1.25f),
+        titleSmall = style(Hanken, 650, 15, -0.08f, 1.27f),
         bodyLarge = style(Inter, 400, 16, -0.2f, 1.32f),
         bodyMedium = style(Inter, 400, 14, -0.1f, 1.32f),
         bodySmall = style(Inter, 400, 12, 0f, 1.33f),

@@ -251,12 +251,45 @@ class LiquidMotionStripTest {
 
     @Test fun tabSwitch() {
         start(playing = false)
-        strip("tab_switch", tabBand, 2f, tap(bounds(hasContentDescription("Subscriptions").or(hasText("Subscriptions")))))
+        strip("tab_switch", tabBand, 2f, tap(bounds(hasContentDescription("Following").or(hasText("Following")))))
     }
 
     @Test fun searchTap() {
         start(playing = false)
         strip("search_tap", tabBand, 2f, tap(bounds(hasContentDescription("Search"))))
+    }
+
+    /** The page whole: tabs and Search side by side, Shorts as a stack. */
+    @Test fun tabPages() {
+        start(playing = false)
+        strip("tab_pages", full, 0.4f, tap(bounds(hasContentDescription("Following").or(hasText("Following")))), PAGE_CAPS)
+    }
+
+    @Test fun searchPage() {
+        start(playing = false)
+        strip("search_open", full, 0.4f, tap(bounds(hasContentDescription("Search"))), PAGE_CAPS)
+        settle(12)
+        strip("search_close", full, 0.4f, listOf(at(0) { state.nav.popBackStack() }), PAGE_CAPS)
+    }
+
+    /** Search drawn in by its circle and pushed out by the back circle, and each let go too soon. */
+    @Test fun searchDrag() {
+        start(playing = false)
+        val circle = bounds(hasContentDescription("Search")).center
+        strip("search_drag_short", full, 0.4f, drag(circle.x, circle.y, -70f, 0f, 240, 300), DRAG_CAPS)
+        settle(12)
+        strip("search_drag", full, 0.4f, drag(circle.x, circle.y, -200f, 0f, 240), DRAG_CAPS)
+        settle(12)
+        val back = Offset(38f, bounds(hasContentDescription("Search").or(hasText("Search"))).center.y)
+        strip("search_back_short", full, 0.4f, drag(back.x, back.y, 70f, 0f, 240, 300), DRAG_CAPS)
+        settle(12)
+        strip("search_back", full, 0.4f, drag(back.x, back.y, 220f, 0f, 240), DRAG_CAPS)
+    }
+
+    @Test fun shortsTurn() {
+        start(playing = false, setup = { it.openShort(Fixtures.shorts[0], feed = Fixtures.shorts.map { s -> s.id }) })
+        settle(12)
+        strip("shorts_turn", full, 0.4f, drag(206f, 700f, 0f, -260f, 160), PAGE_CAPS + listOf(120L))
     }
 
     /** Scrolls a feed card up to where the mock's first card sits (its top at 161 dp). */
@@ -486,31 +519,31 @@ class LiquidMotionStripTest {
         strip("fullscreen_button", full, 0.5f, listOf(at(0) { state.sheet.fullscreen = true }, at(700) { state.sheet.fullscreen = false }), listOf(0L, 50L, 100L, 200L, 300L, 600L, 750L, 800L, 900L, 1000L, 1300L))
     }
 
-    /** The Comments card on the watch page opens its panel out of itself, and Close shrinks it back in. */
+    /** The comments' button on the watch page opens their panel out of itself, and Close shrinks it back in. */
     @Test fun commentsPanel() {
         start(setup = { it.sheet.progress.snapTo(1f) })
-        val card = bounds(hasText("Comments"))
+        val card = bounds(hasContentDescription("Comments"))
         strip("comments_panel", full, 0.5f, tap(card.center.x, card.center.y) + listOf(at(700) {
             rule.onAllNodes(hasContentDescription("Close")).onLast().performClickSafely()
         }), listOf(0L, 50L, 100L, 150L, 200L, 300L, 600L, 750L, 800L, 900L, 1100L))
     }
 
-    /** In the comments, a comment's replies grow out of its row, and Back shrinks them back in. */
+    /** In the comments, a comment's replies open under it, and Back folds them away. */
     @Test fun repliesPanel() {
         start(setup = { it.sheet.progress.snapTo(1f) })
-        top().performTouchInput { click(px(bounds(hasText("Comments")).center)) }
+        top().performTouchInput { click(px(bounds(hasContentDescription("Comments")).center)) }
         settle(14)
         val chip = bounds(hasText("replies", substring = true))
-        strip("replies_panel", full, 0.5f, tap(chip) + listOf(at(700) { state.watch.closeReplies() }), listOf(0L, 50L, 100L, 150L, 200L, 300L, 600L, 750L, 800L, 900L, 1100L))
+        strip("replies_panel", full, 0.5f, tap(chip) + listOf(at(700) { state.watch.talk.closeReplies() }), listOf(0L, 50L, 100L, 150L, 200L, 300L, 600L, 750L, 800L, 900L, 1100L))
     }
 
-    /** The description card's panel, dragged down from its header to close it. */
-    @Test fun descriptionPanelDrag() {
+    /** The comments' panel, dragged down from its header to close it. */
+    @Test fun commentsPanelDrag() {
         start(setup = { it.sheet.progress.snapTo(1f) })
-        top().performTouchInput { click(px(bounds(hasText("views", substring = true)).center)) }
+        top().performTouchInput { click(px(bounds(hasContentDescription("Comments")).center)) }
         settle(14)
-        val header = bounds(hasText("Description"))
-        strip("description_drag", full, 0.5f, drag(206f, header.center.y, 0f, 260f, 200))
+        val header = bounds(hasText("Comments"))
+        strip("comments_drag", full, 0.5f, drag(206f, header.center.y, 0f, 260f, 200))
     }
 
     /** The window dragged until more than half of it is past the right edge: it shrinks and dims there. */
@@ -523,10 +556,8 @@ class LiquidMotionStripTest {
     /** A Short on Home's shelf: the Shorts page grows out of its poster. */
     @Test fun shortOpen() {
         start(playing = false)
-        repeat(3) {
-            rule.onRoot().performTouchInput { swipe(px(Offset(206f, 700f)), px(Offset(206f, 250f)), 1500) }
-            settle(12)
-        }
+        rule.onRoot().performTouchInput { swipe(px(Offset(206f, 700f)), px(Offset(206f, 250f)), 1500) }
+        settle(12)
         // The card (its poster over its title), tapped on the poster.
         val card = bounds(hasText(Fixtures.shorts[0].title))
         strip("short_open", full, 0.5f, tap(card.center.x, card.top + 120f))
@@ -538,5 +569,7 @@ class LiquidMotionStripTest {
 
     private companion object {
         val CAPS = listOf(0L, 50L, 100L, 150L, 200L, 300L, 400L, 600L)
+        val PAGE_CAPS = listOf(48L, 96L, 160L, 240L, 340L, 480L, 700L)
+        val DRAG_CAPS = listOf(0L, 80L, 160L, 240L, 304L, 360L, 440L, 560L, 800L, 1200L)
     }
 }

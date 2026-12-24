@@ -5,13 +5,11 @@
 package app.oriel.ui.components
 
 import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -167,25 +165,15 @@ fun SettingsRow(
     }
 }
 
-/** A switch row; the track fills with the accent when it's on. */
-@Composable
-fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, icon: ImageVector? = null, subtitle: String? = null, enabled: Boolean = true) {
-    val haptics = rememberHaptics()
-    val change = { on: Boolean -> haptics.play(if (on) Haptic.ToggleOn else Haptic.ToggleOff); onChange(on) }
-    SettingsRow(title, icon, subtitle, enabled = enabled, toggled = checked, onClick = { change(!checked) }) {
-        IosSwitch(checked, enabled, onChange = if (enabled) change else null)
-    }
-}
-
 /**
  * iOS's switch: a 51 x 31 capsule whose white knob springs across, the track filling with
- * the accent as it goes. With liquid motion it's [LiquidSwitch]. The row takes the tap.
+ * the page's ink as it goes. With liquid motion it's [LiquidSwitch]. The row takes the tap.
  */
 @Composable
 fun IosSwitch(checked: Boolean, enabled: Boolean = true, onChange: ((Boolean) -> Unit)? = null) {
     if (LocalLiquidMotion.current) return LiquidSwitch(checked, enabled, onChange)
     val t by animateFloatAsState(if (checked) 1f else 0f, motion(GlassSpring), label = "switch")
-    val on = app.oriel.ui.theme.accent()
+    val on = MaterialTheme.colorScheme.primary
     val off = MaterialTheme.colorScheme.onSurface.copy(alpha = if (app.oriel.ui.theme.LocalIsDark.current) 0.2f else 0.14f)
     Box(
         Modifier
@@ -229,7 +217,7 @@ private fun LiquidSwitch(checked: Boolean, enabled: Boolean, onChange: ((Boolean
     }
     val currentChecked by rememberUpdatedState(checked)
     val currentOnChange by rememberUpdatedState(onChange)
-    val on = app.oriel.ui.theme.accent()
+    val on = MaterialTheme.colorScheme.primary
     val off = MaterialTheme.colorScheme.onSurface.copy(alpha = if (app.oriel.ui.theme.LocalIsDark.current) 0.2f else 0.14f)
     val path = remember { Path() }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -291,32 +279,4 @@ private fun LiquidSwitch(checked: Boolean, enabled: Boolean, onChange: ((Boolean
                 },
             ),
     )
-}
-
-/**
- * A choice row: label, optional detail, and a check when selected. One of several (a radio
- * button) by default; [multi] makes it one of a set that each toggle (a checkbox). Disabled
- * at α0.45 and not tappable.
- */
-@Composable
-fun ChoiceRow(label: String, selected: Boolean, detail: String? = null, enabled: Boolean = true, multi: Boolean = false, onClick: () -> Unit) {
-    val haptics = rememberHaptics()
-    val tap = { haptics.play(Haptic.Select); onClick() }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
-            .then(
-                if (multi) Modifier.toggleable(selected, enabled = enabled, role = Role.Checkbox) { tap() }
-                else Modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = tap),
-            )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (selected) Icon(OrielIcons.Check, null, tint = app.oriel.ui.theme.accent(), modifier = Modifier.size(19.dp))
-    }
 }

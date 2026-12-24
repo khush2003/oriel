@@ -5,22 +5,19 @@
  */
 package app.oriel.ui.components
 
-import kotlinx.coroutines.launch
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import app.oriel.ui.haptics.Haptic
-import kotlin.math.abs
-import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.unit.dp
+import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.theme.LiquidPill
-import app.oriel.ui.theme.Sp
 import app.oriel.ui.theme.project
 import app.oriel.ui.theme.rubber
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -100,54 +97,73 @@ internal suspend fun PointerInputScope.slotDrag(
     }
 }
 
+/** Let go faster than this a second, a [slideDrag] finishes however short it was. */
+private val FLICK = 320.dp
+
+/** What a [slideDrag] moves. Positions are in the dragged thing's own coordinates. */
+internal class Slide(
+    /** How far the finger goes for the whole way, px. */
+    val travel: () -> Float,
+    val onPress: (down: Boolean) -> Unit,
+    val onStart: (at: Offset) -> Unit = {},
+    /** [out] is how much of the way it has gone, 0 to 1. */
+    val onMove: (out: Float, at: Offset) -> Unit,
+    /** Let go: [done] when far or fast enough to finish, at [velocity] ways per second. */
+    val onEnd: (done: Boolean, velocity: Float) -> Unit,
+)
+
 /**
- * The mock's `searchDrag`: dragged far or fast enough toward the bar it opens Search; otherwise
- * wobbles back. Taps are the clickable's.
+ * A finger that went down, followed by its moves: what it's on is carried along with it, so
+ * positions in the thing's own coordinates shift under it.
  */
-internal suspend fun PointerInputScope.searchDrag(
-    reachIn: Animatable<Float, *>,
-    reachOut: Animatable<Float, *>,
-    scope: kotlinx.coroutines.CoroutineScope,
-    give: Float,
-    sign: Float,
-    reduce: () -> Boolean,
-    stretch: Dp = 200.dp,
-    onOpen: (velocity: Float) -> Unit,
-) = awaitEachGesture {
-    val down = awaitFirstDown(requireUnconsumed = false)
-    if (reduce()) return@awaitEachGesture
-    scope.launch { reachIn.animateTo(-give, Sp.Press.px) }
-    scope.launch { reachOut.animateTo(-give, Sp.Press.px) }
-    val tracker = VelocityTracker()
-    tracker.addPosition(down.uptimeMillis, down.position)
+private class Track(private val sign: Float, private val travel: () -> Float) {
+    private val tracker = VelocityTracker()
+    private var gone = Offset.Zero
+    private var from = 0f
     var dragging = false
-    var dx = 0f
-    while (true) {
-        val event = awaitPointerEvent()
-        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-        if (!change.pressed) break
-        val d = change.positionChange()
-        dx += d.x
-        tracker.addPosition(change.uptimeMillis, change.position)
-        if (!dragging && abs(dx) > viewConfiguration.touchSlop && abs(d.x) >= abs(d.y)) dragging = true
-        if (dragging) {
-            change.consume()
-            // Toward the bar is positive.
-            val toward = -dx * sign
-            val inner = if (toward > 0f) rubber(toward, stretch.toPx(), 0.8f) else -rubber(-toward, 50.dp.toPx()) * 0.4f
-            val outer = if (toward < 0f) rubber(-toward, 40.dp.toPx()) * 0.4f else 0f
-            scope.launch { reachIn.animateTo(inner, Sp.Lead.px) }
-            scope.launch { reachOut.animateTo(outer, Sp.Lead.px) }
+        private set
+
+    /** How much of the way it has gone since the drag began. */
+    val out: Float get() = ((gone.x - from) * sign / travel().coerceAtLeast(1f)).coerceIn(0f, 1f)
+    val speed: Float get() = tracker.calculateVelocity().x * sign
+
+    fun add(change: PointerInputChange) {
+        gone += change.positionChange()
+        tracker.addPosition(change.uptimeMillis, gone)
+    }
+
+    /** Whether it has just gone far enough sideways to be a drag. */
+    fun begins(slop: Float): Boolean {
+        if (dragging || abs(gone.x) <= slop || abs(gone.x) <= abs(gone.y)) return false
+        from = gone.x
+        dragging = true
+        return true
+    }
+}
+
+/** Something slid along by the finger, exactly as far as the finger goes; [sign] is the way it goes. Taps are the clickable's. */
+internal suspend fun PointerInputScope.slideDrag(sign: Float, enabled: () -> Boolean, slide: Slide) = awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false)
+    val track = Track(sign, slide.travel)
+    track.add(down)
+    var ended = false
+    slide.onPress(true)
+    try {
+        while (true) {
+            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+            track.add(change)
+            if (!change.pressed) break
+            if (enabled() && track.begins(viewConfiguration.touchSlop)) slide.onStart(change.position)
+            if (track.dragging) { change.consume(); slide.onMove(track.out, change.position) }
         }
+        ended = true
+    } finally {
+        slide.onPress(false)
+        // Taken away mid-drag, it's let go where it is.
+        if (track.dragging && !ended) slide.onEnd(false, 0f)
     }
-    val v = -tracker.calculateVelocity().x * sign
-    if (dragging && (-dx * sign > 50.dp.toPx() || v > 600f)) onOpen(v.coerceAtLeast(0f))
-    else if (dragging) {
-        scope.launch { reachIn.animateTo(0f, Sp.Jelly.px, v) }
-        scope.launch { reachOut.animateTo(0f, Sp.Jelly.px) }
-    } else {
-        // A tap: the clickable opens Search and reaches; this only lets the press go.
-        scope.launch { reachOut.animateTo(0f, Sp.Jelly.px) }
-        if (reachIn.targetValue < 0f) scope.launch { reachIn.animateTo(0f, Sp.Jelly.px) }
-    }
+    if (!track.dragging) return@awaitEachGesture
+    val flick = FLICK.toPx()
+    val done = track.speed > flick || (track.out > 0.35f && track.speed > -flick / 2f)
+    slide.onEnd(done, track.speed / slide.travel().coerceAtLeast(1f))
 }

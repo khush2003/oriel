@@ -1,11 +1,10 @@
 package app.oriel.ui.player
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,25 +17,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import app.oriel.ui.components.GroupShape
-import app.oriel.ui.components.LocalSheetClose
-import app.oriel.ui.components.ROW_CORNER
-import app.oriel.ui.components.OrielSheet
-import app.oriel.ui.components.SheetTitle
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.oriel.core.model.Chapter
 import app.oriel.ui.AppState
+import app.oriel.ui.components.LocalSheetClose
+import app.oriel.ui.components.OrielSheet
 import app.oriel.ui.components.RemoteImage
+import app.oriel.ui.components.SHEET_GUTTER
+import app.oriel.ui.components.SheetTitle
+import app.oriel.ui.components.quietInk
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.theme.TilePress
 import app.oriel.util.Format
 import app.oriel.util.Thumbnails
 
@@ -56,14 +57,13 @@ fun ChaptersSheet(app: AppState, onDismiss: () -> Unit) {
     val currentIndex by remember(chapters) { derivedStateOf { chapters.indexOfLast { it.startMs <= position.longValue } } }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (currentIndex - 1).coerceAtLeast(0))
     val haptics = rememberHaptics()
-    val accent = MaterialTheme.colorScheme.primary
 
     OrielSheet(onDismiss, scrollable = false, maxHeight = 600.dp) {
         val close = LocalSheetClose.current
         SheetTitle("Chapters")
         LazyColumn(state = list, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
             itemsIndexed(chapters, key = { _, ch -> ch.startMs }) { i, ch ->
-                ChapterRow(ch, videoId, playing = i == currentIndex, accent = accent) {
+                ChapterRow(ch, videoId, playing = i == currentIndex) {
                     haptics.play(Haptic.Select)
                     app.connection.seekTo(ch.startMs)
                     close {}
@@ -74,27 +74,20 @@ fun ChaptersSheet(app: AppState, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ChapterRow(chapter: Chapter, videoId: String, playing: Boolean, accent: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+internal fun ChapterRow(chapter: Chapter, videoId: String, playing: Boolean, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
     Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
-            .clip(GroupShape)
-            .then(if (playing) Modifier.background(accent.copy(alpha = 0.12f)) else Modifier)
-            .clickable(onClick = onClick)
-            .padding(8.dp),
+        Modifier.fillMaxWidth().clickable(null, TilePress, role = Role.Button, onClick = onClick).semantics { selected = playing }.padding(horizontal = SHEET_GUTTER, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RemoteImage(chapter.thumbnail ?: Thumbnails.frame(videoId, 320), Modifier.width(112.dp).aspectRatio(16f / 9f), RoundedCornerShape(ROW_CORNER))
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                chapter.title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (playing) FontWeight.W700 else FontWeight.W600),
-                color = if (playing) accent else MaterialTheme.colorScheme.onBackground,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-            Text(Format.durationMs(chapter.startMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val picture = RoundedCornerShape(12.dp)
+        RemoteImage(
+            chapter.thumbnail ?: Thumbnails.frame(videoId, 320),
+            Modifier.width(118.dp).aspectRatio(16f / 9f).then(if (playing) Modifier.border(2.dp, ink, picture) else Modifier), picture,
+        )
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(chapter.title, style = MaterialTheme.typography.titleSmall, color = if (playing) ink else ink.copy(alpha = 0.82f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(Format.durationMs(chapter.startMs) + if (playing) " · playing" else "", style = MaterialTheme.typography.labelMedium, color = quietInk(), modifier = Modifier.padding(top = 2.dp))
         }
     }
 }

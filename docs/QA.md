@@ -53,6 +53,13 @@ During iteration, choose the relevant offline test class instead of rebuilding e
 ./gradlew --stop
 ```
 
+`FrameCostTest` measures what gestures cost the main thread and lists the composables each one
+runs, in `app/build/frames`. Compare runs on one machine; they aren't a phone's frame times.
+
+```sh
+./gradlew '-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8' :app:testDebugUnitTest -Pframes=true --tests 'app.oriel.ui.FrameCostTest'
+```
+
 These are examples, not complete coverage for each area. For tooling/docs changes, start with
 `python3 -B -m unittest discover -s scripts -p 'test_*.py'`. The docs tests check local Markdown
 link targets, documented script entry points and the targeted test-class paths; they do not
@@ -77,6 +84,7 @@ device tools when available. If no device is available, report that limit; Robol
 substitute. Do not clear an existing installation's data or uninstall it without authorization.
 
 1. Install the matching debug APK from `app/build/outputs/apk/debug/` (or the universal APK).
+   To judge smoothness install `:app:assembleDev`'s (`outputs/apk/dev/`) instead: a debug build runs Compose unoptimised.
    The debug package is `app.oriel.debug`; open Oriel's debug app. Keep release data intact.
 2. Launch signed out. Check Home, search, results, a watch page, comments and Back navigation.
    Scroll and switch tabs; check that loading and failure states let the user recover.

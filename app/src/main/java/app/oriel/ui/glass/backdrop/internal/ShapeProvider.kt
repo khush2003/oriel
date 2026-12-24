@@ -50,4 +50,10 @@ internal class ShapeProvider(val shapeBlock: () -> Shape) {
             return _outline!!
         }
     }
+
+    // Vendored addition: equal for the same block, so recomposing a surface doesn't rebuild its
+    // layout, shadow, rim and effect chain.
+    override fun equals(other: Any?): Boolean = other is ShapeProvider && other.shapeBlock === shapeBlock
+
+    override fun hashCode(): Int = shapeBlock.hashCode()
 }

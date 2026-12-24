@@ -1,6 +1,5 @@
 package app.oriel
 
-import app.oriel.data.Telemetry
 import android.content.Context
 import android.util.Log
 import app.oriel.core.YouTube
@@ -11,13 +10,16 @@ import app.oriel.core.stream.AudioPreference
 import app.oriel.core.stream.KeyValueStore
 import app.oriel.core.stream.StreamResolver
 import app.oriel.data.AccountManager
+import app.oriel.data.ActiveLibrary
+import app.oriel.data.Ahead
+import app.oriel.data.Connection
 import app.oriel.data.HomeComposer
 import app.oriel.data.LibraryActions
-import app.oriel.data.ActiveLibrary
 import app.oriel.data.PageDiskCache
 import app.oriel.data.ProfileStore
 import app.oriel.data.SecretBox
 import app.oriel.data.Settings
+import app.oriel.data.Telemetry
 import app.oriel.playback.AdaptiveSources
 import app.oriel.playback.MediaCaches
 import app.oriel.playback.StreamDataSources
@@ -32,6 +34,9 @@ import com.metrolist.innertubex.InnerTubeLogger
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,9 +51,6 @@ import kotlinx.coroutines.launch
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
-import java.io.File
-import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 /**
  * The app's singletons, built once in [OrielApp] and reachable from any
@@ -89,11 +91,9 @@ class AppGraph(val context: Context) {
 
     val settings = Settings(context)
     val telemetry = Telemetry(settings, scope)
-    val network = NetworkMonitor(context).apply {
-        // Pooled connections belong to the network they were opened on; after a switch they
-        // only fail, one timeout at a time.
-        onSwitch = { if (okHttpLazy.isInitialized()) okHttp.connectionPool.evictAll() }
-    }
+    val network = NetworkMonitor(context)
+    val connection = Connection(network, { yt }, scope).also { network.onSwitch = it::onSwitch }
+    val ahead = Ahead(context, settings, connection, scope)
 
     private val logger = InnerTubeLogger { event ->
         // Release builds keep warnings alone: the rest narrates every request, video ids included.
@@ -203,7 +203,7 @@ class AppGraph(val context: Context) {
             builtYt?.let(::restoreSession)
         }
         applyLocale()
-        scope.launch(Dispatchers.IO) { yt }
+        scope.launch(Dispatchers.IO) { connection.start() }
         // Shown once there's a screen to show them on.
         scope.launch { library.problems.collect { actions.noticeWhenShown(it) } }
         scope.launch(Dispatchers.IO) {
@@ -217,6 +217,8 @@ class AppGraph(val context: Context) {
         // Opt-in usage counts: one "opened" each time the app comes to the foreground.
         scope.launch(Dispatchers.Main) {
             androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, e ->
+                if (e == androidx.lifecycle.Lifecycle.Event.ON_START) connection.onShown(true)
+                if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) connection.onShown(false)
                 if (e == androidx.lifecycle.Lifecycle.Event.ON_START) telemetry.track("app_open", mapOf("signedIn" to account.signedIn.value))
             })
         }

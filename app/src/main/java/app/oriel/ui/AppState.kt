@@ -4,17 +4,16 @@ import android.app.Activity
 import android.app.SearchManager
 import android.content.Intent
 import android.net.Uri
-import androidx.core.net.toUri
 import android.provider.MediaStore
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
-import androidx.lifecycle.Lifecycle
 import app.oriel.AppGraph
 import app.oriel.core.YouTube
 import app.oriel.core.model.Channel
@@ -24,22 +23,26 @@ import app.oriel.core.model.Post
 import app.oriel.core.model.Video
 import app.oriel.playback.PlayerConnection
 import app.oriel.playback.QueueContext
+import app.oriel.ui.components.DockState
 import app.oriel.ui.components.HeldItem
 import app.oriel.ui.components.LongPressOrigin
 import app.oriel.ui.navigation.ChannelRoute
 import app.oriel.ui.navigation.HistoryRoute
 import app.oriel.ui.navigation.HomeRoute
+import app.oriel.ui.navigation.LocalPlaylistRoute
 import app.oriel.ui.navigation.LoginRoute
 import app.oriel.ui.navigation.PlaylistRoute
 import app.oriel.ui.navigation.SearchRoute
 import app.oriel.ui.navigation.ShortsRoute
-import app.oriel.ui.navigation.shortsAfter
 import app.oriel.ui.navigation.SubscriptionsRoute
 import app.oriel.ui.navigation.Tab
 import app.oriel.ui.navigation.YouRoute
+import app.oriel.ui.navigation.isAt
 import app.oriel.ui.navigation.isRoute
+import app.oriel.ui.navigation.shortsAfter
 import app.oriel.ui.navigation.tabRoot
 import app.oriel.ui.player.WatchModel
+import app.oriel.ui.screens.ShortsStandby
 import app.oriel.ui.theme.TapOrigin
 import app.oriel.ui.theme.VideoOrigin
 import app.oriel.util.ReportKind
@@ -75,6 +78,7 @@ class AppState(
     val activity: Activity,
 ) {
     val sheet = PlayerSheetState(scope)
+    val dock = DockState()
     val watch = WatchModel(graph, connection, scope)
 
     var menuItem by mutableStateOf<Item?>(null)
@@ -91,6 +95,10 @@ class AppState(
 
     /** The account card: switch, add and sign out of the accounts kept on this device. */
     var accounts by mutableStateOf(false)
+
+    /** The inbox, and the sheet before a sign-in. */
+    var inbox by mutableStateOf(false)
+    var addAccount by mutableStateOf(false)
 
     /** The avatar the account card grows out of, in window coordinates; null opens it from the top. */
     var accountsAnchor: androidx.compose.ui.geometry.Rect? = null
@@ -171,6 +179,17 @@ class AppState(
     fun takeShortOrigin(): VideoOrigin? = shortOrigin?.takeIf { System.nanoTime() - shortOriginAt < 5_000_000_000L }
 
     /** [feed]: the shorts of the list [video] was tapped in, so the next ones come from it. */
+    /** The page on screen lights its own bottom, so the page colour isn't faded in under the bars. */
+    var litBottom by mutableStateOf(false)
+
+    internal val shorts = ShortsStandby(graph, scope)
+
+    /** A finger is on [video]'s card: what a tap will want starts loading. */
+    fun press(video: Video) {
+        connection.warmAhead(video, pressed = true)
+        if (video.isShort) shorts.press(video.id)
+    }
+
     fun openShort(video: Video, fromLink: Boolean = false, feed: List<String> = emptyList()) {
         shortOrigin = if (fromLink) null else TapOrigin.take()
         shortOriginAt = System.nanoTime()
@@ -182,7 +201,7 @@ class AppState(
         when (item) {
             is Video -> openVideo(item)
             is Channel -> openChannel(item.id)
-            is Playlist -> if (item.isMix && item.firstVideoId != null) {
+            is Playlist -> if (item.id.startsWith("local:")) navigate(LocalPlaylistRoute(item.id.removePrefix("local:"))) else if (item.isMix && item.firstVideoId != null) {
                 openVideo(Video(id = item.firstVideoId!!, title = item.title, thumbnail = item.thumbnail), QueueContext(title = item.title, playlistId = item.id, isMix = true))
             } else openPlaylist(item.id)
             is Post -> item.video?.let { openVideo(it) }
@@ -239,7 +258,7 @@ class AppState(
 
     fun toggleSubscribe(channel: Channel) {
         val now = graph.actions.toggleSubscribed(channel)
-        notice(if (now) "Subscribed to ${channel.title}" else "Unsubscribed from ${channel.title}")
+        notice(if (now) "Following ${channel.title}" else "No longer following ${channel.title}")
     }
 
     /**
@@ -317,7 +336,7 @@ class AppState(
         }
         // Search sits over the tabs without being part of one: leaving it for any tab saves it on
         // its own, under Search's destination, which is what openSearch restores.
-        val search = nav.currentBackStackEntry?.takeIf { it.destination.hasRoute(SearchRoute::class) }
+        val search = nav.currentBackStackEntry?.takeIf { it.destination.isAt(SearchRoute::class) }
         search?.let { nav.popBackStack(it.destination.id, inclusive = true, saveState = true) }
         if (search == null && nav.currentBackStackEntry?.tabRoot() == tab) {
             _reselect.value = tab to System.nanoTime()
@@ -356,6 +375,9 @@ class AppState(
     var tabSwitchEntry: String? = null
         private set
 
+    /** When the screen was last touched, by the wall clock. */
+    var touchedAt = 0L
+
     /** The Search page's field, for the tab bar's droplet to become while Search is open (liquid motion with glass). */
     var searchField by mutableStateOf<(@androidx.compose.runtime.Composable (androidx.compose.ui.Modifier) -> Unit)?>(null)
 
@@ -365,7 +387,7 @@ class AppState(
 
     fun openSearch() {
         if (sheet.expanded) sheet.collapse()
-        if (nav.currentBackStackEntry?.destination?.hasRoute(SearchRoute::class) == true) {
+        if (nav.currentBackStackEntry?.destination?.isAt(SearchRoute::class) == true) {
             _searchAgain.value = System.nanoTime()
             return
         }

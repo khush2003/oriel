@@ -1,5 +1,12 @@
 package app.oriel.ui.screens
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.oriel.AppGraph
@@ -11,19 +18,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 data class FeedState(
     val feed: Feed? = null,
@@ -59,8 +59,8 @@ class FeedModel(
     private val clock: () -> Long = System::currentTimeMillis,
     /**
      * Recommendation feeds: videos already watched here are dropped, whatever the server still lists
-     * and whenever they were watched (the list follows the history, not a copy of it from when the
-     * page loaded), and a video YouTube lists twice shows once.
+     * and whenever they were watched, and a video YouTube lists twice shows once. Only as they
+     * arrive: one opened from the list stays where it is.
      */
     private val hideWatched: Boolean = false,
 ) : ViewModel() {
@@ -81,6 +81,9 @@ class FeedModel(
     var baseChips by mutableStateOf<List<app.oriel.core.model.Chip>>(emptyList())
     var selectedChip by mutableStateOf<String?>(null)
 
+    /** The pages left for another here, with when each was loaded: going back to one shows it at once. */
+    private val left = HashMap<String?, Pair<Feed, Long>>()
+
     /** Whose feed this is (the signed-in account), so another account signing in reloads it. */
     var owner: String? = null
 
@@ -88,6 +91,8 @@ class FeedModel(
     var builtFrom: Any? = null
     /** When the shown feed came from the network; null until it has. */
     private var loadedAt: Long? = null
+
+    private var leftEpoch = graph.account.epoch
 
     /** The profile this feed is for: a model kept for another one doesn't load as the profile in use. */
     private val profileId = graph.account.active.value.id
@@ -100,6 +105,23 @@ class FeedModel(
     private fun tidy(feed: Feed): Feed =
         if (!hideWatched) feed else HomeComposer.dropRepeats(HomeComposer.dropWatched(feed, graph.library.watchedIds()))
 
+    /** [feed] with [page] after it, less what [feed] already lists; what it lists stays, watched since or not. */
+    private fun extended(feed: Feed, page: Feed): Feed {
+        val more = feed + tidy(page)
+        return if (hideWatched) HomeComposer.dropRepeats(more) else more
+    }
+
+    /** Puts the shown page by, to go back to. */
+    private fun keepLeft() {
+        val shown = _state.value
+        val feed = shown.feed?.takeIf { !shown.loading && !it.isEmpty } ?: return
+        loadedAt?.let { left[shownKey] = feed to it }
+    }
+
+    private suspend fun savedCopy(key: String?): Pair<Feed, Long?>? = key?.let {
+        withContext(Dispatchers.IO) { runCatching { graph.pages.read(it, Feed.serializer())?.let { feed -> feed to graph.pages.savedAt(it) } }.getOrNull() }
+    }
+
     /** The history read from disk, before anything is filtered by it: a feed that beats it there keeps everything. */
     private suspend fun awaitHistory() { if (hideWatched) graph.library.awaitLoaded() }
 
@@ -110,23 +132,15 @@ class FeedModel(
             val initialVersion = requestVersion + 1
             val generation = graph.pages.generation
             viewModelScope.launch {
-                val cached = withContext(Dispatchers.IO) { runCatching { graph.pages.read(key, Feed.serializer())?.let { it to graph.pages.savedAt(key) } }.getOrNull() }
+                val cached = savedCopy(key)
                 awaitHistory()
                 if (cached != null && requestVersion == initialVersion && graph.pages.generation == generation) _state.update { if (it.feed == null) it.copy(feed = tidy(cached.first), stale = true, updatedAt = cached.second, loading = false) else it }
             }
         }
         reload(fresh = false, whenAtTop = true)
-        // What's watched while the feed is up leaves it then, not at the next refresh.
-        if (hideWatched) viewModelScope.launch {
-            graph.library.state.map { it.history }.distinctUntilChanged().drop(1).collect {
-                // Another profile's history says nothing about this one's feed.
-                if (graph.account.active.value.id != profileId) return@collect
-                _state.update { s -> s.feed?.let(::tidy)?.takeIf { it !== s.feed }?.let { s.copy(feed = it) } ?: s }
-            }
-        }
         // A new content country or language: what's shown was for the old one.
         viewModelScope.launch {
-            graph.localeVersion.drop(1).collect { if (graph.account.active.value.id == profileId) reload(fresh = true, replace = shownLoader, quiet = true, key = shownKey) }
+            graph.localeVersion.drop(1).collect { left.clear(); if (graph.account.active.value.id == profileId) reload(fresh = true, replace = shownLoader, quiet = true, key = shownKey) }
         }
     }
 
@@ -142,9 +156,18 @@ class FeedModel(
         held = null
         // Another page in place of the shown one (a chip, or back to the feed): skeletons, not
         // the old page under the new chip. The same page again is a refresh.
-        val switching = key != shownKey
+        val turned = key != shownKey
+        if (turned) keepLeft()
+        if (graph.account.epoch != leftEpoch) { left.clear(); leftEpoch = graph.account.epoch }
+        val back = if (turned && !fresh) left[key] else null
+        val switching = turned && back == null
         shownLoader = replace
         shownKey = key
+        if (back != null) {
+            _state.value = FeedState(feed = back.first, updatedAt = back.second, refreshVersion = _state.value.refreshVersion)
+            loadedAt = back.second
+            if (clock() - back.second < maxAgeMs) return
+        }
         _state.update {
             it.copy(
                 loading = it.feed == null || switching,
@@ -153,6 +176,16 @@ class FeedModel(
                 loadingMore = false,
                 moreFailed = false,
             )
+        }
+        // Switched to with nothing to show: its copy from disk stands in until it lands.
+        var blank = switching
+        val waits = whenAtTop || switching
+        val diskKey = if (replace == null) cacheKey else cacheKey?.let { "$it/$key" }
+        if (blank && !fresh && replace != null) viewModelScope.launch {
+            val copy = savedCopy(diskKey) ?: return@launch
+            if (version != requestVersion || !_state.value.loading) return@launch
+            blank = false
+            _state.update { it.copy(feed = tidy(copy.first), stale = true, updatedAt = copy.second, loading = false) }
         }
         // A cache cleared while this loads (signing out, a new country) mustn't get the old page back.
         val generation = graph.pages.generation
@@ -171,14 +204,14 @@ class FeedModel(
             result.onSuccess { loaded ->
                 val feed = tidy(loaded)
                 // An empty answer (offline, everything failed) never replaces something to show.
-                val shown = _state.value.feed
-                if (feed.isEmpty && feed.message == null && shown != null && !shown.isEmpty && !switching) {
+                val kept = _state.value.feed?.takeIf { !it.isEmpty && !blank }
+                if (feed.isEmpty && feed.message == null && kept != null) {
                     _state.update { it.copy(loading = false, refreshing = false, error = "Couldn't refresh.") }
                     return@launch
                 }
                 val now = clock()
                 loadedAt = now
-                if (whenAtTop && !readerAtTop && shown != null && !shown.isEmpty && !switching) {
+                if (waits && !readerAtTop && kept != null) {
                     // Paging goes on through the list they're reading until then.
                     held = loaded to now
                     _state.update { it.copy(loading = false, refreshing = false) }
@@ -189,13 +222,14 @@ class FeedModel(
                 // An empty page with nothing to say (everything failed) isn't worth keeping: the next
                 // launch would paint it over nothing instead of the last good copy.
                 val keep = !feed.isEmpty || feed.message != null
-                if (replace == null && keep) cacheKey?.let { key -> withContext(Dispatchers.IO) { graph.pages.write(key, Feed.serializer(), feed, generation) } }
+                graph.ahead.of(feed, more)
+                if (keep) diskKey?.let { key -> withContext(Dispatchers.IO) { graph.pages.write(key, Feed.serializer(), feed, generation) } }
             }.onFailure { e ->
                 if (e is CancellationException) throw e
                 graph.notePageFailure("Loading ${cacheKey?.substringBefore('-') ?: "a feed"}", e)
                 // A chip that failed to load leaves no feed under it: the old page would read
                 // as the chip's results. The full-page error offers Try again.
-                _state.update { it.copy(feed = if (switching) null else it.feed, stale = it.stale && !switching, loading = false, refreshing = false, error = friendlyError(e)) }
+                _state.update { it.copy(feed = if (blank) null else it.feed, stale = it.stale && !blank, loading = false, refreshing = false, error = friendlyError(e)) }
             }
         }
     }
@@ -251,9 +285,9 @@ class FeedModel(
                 val page = next.getOrNull()
                 // A failed page keeps its token, so "Try again" (or scrolling back down) asks again.
                 if (page == null) st.copy(loadingMore = false, moreFailed = true)
-                // The whole list again, not the page alone: it can repeat what an earlier page listed.
-                else st.copy(loadingMore = false, feed = tidy(feed + page))
+                else st.copy(loadingMore = false, feed = extended(feed, page))
             }
+            next.getOrNull()?.let { graph.ahead.of(it, more) }
         }
     }
 

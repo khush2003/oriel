@@ -1,20 +1,23 @@
 package app.oriel.ui.player
 
-import app.oriel.ui.theme.DropletShape
-import app.oriel.ui.theme.midFlight
-import app.oriel.ui.theme.smoothstep
-import androidx.compose.ui.graphics.TransformOrigin
-import app.oriel.ui.components.RemoteImage
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import app.oriel.ui.components.RemoteImage
+import app.oriel.ui.theme.DropletShape
+import app.oriel.ui.theme.midFlight
+import app.oriel.ui.theme.smoothstep
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -63,6 +66,7 @@ internal fun HandoffDrop(
     val dp1 = density.density
     val swellEnds = with(density) { 18.dp.toPx() }
     val shadow = with(density) { 14.dp.toPx() }
+    val cut = remember { mutableStateOf<DropletShape?>(null) }
     Box(
         Modifier
             .layout { m, c ->
@@ -92,17 +96,23 @@ internal fun HandoffDrop(
                 scaleY = nh / h
                 val swell = midFlight(fc)
                 val corner = (lerp(d.corner, targetCorner(), smoothstep(0.55f, 1f, fc)) + swell * swellCorner).coerceAtMost(minOf(nw, nh) / 2f)
-                shape = DropletShape(
+                val drop = DropletShape(
                     rx = corner / scaleX,
                     ry = corner / scaleY,
                     side = swell * (swellSide + (v * 2f).coerceIn(0f, 10f) * dp1) / scaleX,
                     ends = swell * swellEnds / scaleY,
                 )
-                clip = true
+                cut.value = drop
+                shape = DropletShape(drop.rx, drop.ry)
                 shadowElevation = shadow * swell
                 // Blooming in place it fades in as it grows; from a thumbnail it's there from the start.
                 this.alpha = alpha() * (if (d.from == null) smoothstep(0f, 0.35f, f) else 1f)
-            },
+            }
+            .drawWithContent {
+                val drop = cut.value
+                if (drop == null) drawContent() else with(drop) { clipTo { this@drawWithContent.drawContent() } }
+            }
+            .graphicsLayer { },
     ) {
         RemoteImage(d.art, Modifier.fillMaxSize(), androidx.compose.ui.graphics.RectangleShape, border = false)
     }

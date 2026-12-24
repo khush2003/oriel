@@ -46,7 +46,7 @@ import app.oriel.ui.components.FloatingTopBar
 import app.oriel.ui.glass.LocalAppBackdrop
 import app.oriel.ui.components.topBarContentPadding
 import app.oriel.ui.navigation.LoginRoute
-import androidx.navigation.NavDestination.Companion.hasRoute
+import app.oriel.ui.navigation.isAt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -189,7 +189,7 @@ fun LoginScreen(reauth: String? = null) {
                                             app.notice(done)
                                             // Another profile is in use now: back to the tab's first page, as a switch from Accounts goes.
                                             if (app.graph.account.active.value.id != before) app.backToTabRoot()
-                                            else if (app.nav.currentBackStackEntry?.destination?.hasRoute(LoginRoute::class) == true) app.back()
+                                            else if (app.nav.currentBackStackEntry?.destination?.isAt(LoginRoute::class) == true) app.back()
                                         } else {
                                             finishing = false
                                             app.notice("Sign-in didn't complete. Try again.")

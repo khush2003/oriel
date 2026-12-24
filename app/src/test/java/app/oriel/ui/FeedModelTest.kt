@@ -117,14 +117,23 @@ class FeedModelTest {
         assertEquals(listOf("fresh", "later"), m.state.value.feed!!.items.map { it.id })
     }
 
-    @Test fun whatIsWatchedWhileAFeedIsShownLeavesIt() {
-        val items = listOf(Video("a", "A"), Video("b", "B"))
-        val m = FeedModel(graph, null, hideWatched = true, clock = { now }, load = { Feed(shelves = listOf(Shelf(items = items, kind = ShelfKind.FEED))) })
-        settle { m.state.value.feed != null }
-        assertEquals(listOf("a", "b"), m.state.value.feed!!.items.map { it.id })
-        graph.library.addHistory(Video("a", "A"))
-        settle { m.state.value.feed!!.items.map { it.id } == listOf("b") }
-        assertEquals("nothing was fetched again for it", 0L, m.state.value.refreshVersion)
+    @Test fun aVideoOpenedFromTheFeedStaysInIt() {
+        fun page(vararg ids: String, next: String?) = Feed(shelves = listOf(Shelf(items = ids.map { Video(it, it) }, kind = ShelfKind.FEED)), continuation = next)
+        val m = FeedModel(graph, null, hideWatched = true, clock = { now }, load = { page("a", "b", next = "more") }, more = { page("seen", "c", next = null) })
+        val ids = { m.state.value.feed!!.items.map { it.id } }
+        settle { m.state.value.feed != null && !m.state.value.loading }
+        graph.library.addHistory(Video("a", "a"))
+        graph.library.addHistory(Video("seen", "seen"))
+        // Long enough for anything following the history to have run.
+        repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(5) }
+        assertEquals(listOf("a", "b"), ids())
+        m.loadMore()
+        settle { !m.state.value.loadingMore && m.state.value.feed!!.continuation == null }
+        assertEquals("a later page brings nothing watched, and takes nothing away", listOf("a", "b", "c"), ids())
+        m.reload(false, replace = { page("x", next = null) }, key = "Music")
+        settle { ids() == listOf("x") }
+        m.reload(false, key = null)
+        assertEquals("nor does coming back from a chip", listOf("a", "b", "c"), ids())
     }
 
     @Test fun aVideoListedAgainOnALaterPageShowsOnce() {
@@ -285,6 +294,44 @@ class FeedModelTest {
         m.reload(true, replace = { feed("music").copy(chips = listOf(Chip("Music", "fresh-token"))) }, key = "Music")
         settle { m.state.value.feed?.items?.first()?.id == "music" }
         assertEquals("fresh-token", m.baseChips.single().token)
+    }
+
+    @Test fun aChipLeftIsShownAgainAtOnce() {
+        val m = model()
+        settle { m.state.value.feed != null && !m.state.value.loading }
+        var fetched = 0
+        val music: suspend (Boolean) -> Feed = { fetched++; feed("music$fetched") }
+        m.reload(false, replace = music, key = "Music")
+        settle { m.state.value.feed?.items?.first()?.id == "music1" }
+        m.reload(false, key = null)
+        assertEquals("All is there without a load", "v1", m.state.value.feed?.items?.first()?.id)
+        m.reload(false, replace = music, key = "Music")
+        assertEquals("music1", m.state.value.feed?.items?.first()?.id)
+        settle { true }
+        assertEquals("nor fetched while still fresh", 1, fetched)
+        now += 11 * MINUTE
+        m.reload(false, key = null)
+        m.reload(false, replace = music, key = "Music")
+        settle { m.state.value.feed?.items?.first()?.id == "music2" }
+    }
+
+    @Test fun aChipOpensFromItsSavedCopyWhileItLoads() {
+        fun home() = FeedModel(graph, "fixture-feed", load = { feed("all") })
+        val before = home()
+        settle { before.state.value.feed != null && !before.state.value.loading }
+        before.reload(false, replace = { feed("music-old") }, key = "Music")
+        settle { graph.pages.savedAt("fixture-feed/Music") != null }
+
+        val after = home()
+        settle { after.state.value.feed != null && !after.state.value.loading }
+        val answer = CompletableDeferred<Feed>()
+        after.reload(false, replace = { answer.await() }, key = "Music")
+        settle { after.state.value.feed?.items?.first()?.id == "music-old" }
+        assertTrue(after.state.value.stale)
+        assertFalse(after.state.value.loading)
+        answer.complete(feed("music-new"))
+        settle { after.state.value.feed?.items?.first()?.id == "music-new" }
+        assertFalse(after.state.value.stale)
     }
 
     @Test fun aNewRootFeedDoesNotKeepAChipBarFromThePreviousResponse() {

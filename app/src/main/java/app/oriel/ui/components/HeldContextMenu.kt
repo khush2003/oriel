@@ -10,15 +10,21 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,26 +53,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,38 +81,41 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalGraphicsContext
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import app.oriel.ui.glass.LocalAppBackdrop
-import app.oriel.ui.glass.glassSurface
 import app.oriel.ui.glass.backdrop.drawPlainBackdrop
 import app.oriel.ui.glass.backdrop.effects.blur
+import app.oriel.ui.glass.glassSurface
 import app.oriel.ui.glass.isGlassSupported
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
 import app.oriel.ui.theme.LocalIsDark
+import app.oriel.ui.theme.LocalLiquidMotion
 import app.oriel.ui.theme.LocalReduceAnimation
 import app.oriel.ui.theme.LocalReduceBlur
-import app.oriel.ui.theme.LocalLiquidMotion
 import app.oriel.ui.theme.MenuSpring
 import app.oriel.ui.theme.PressHighlight
 import app.oriel.ui.theme.Sp
+import app.oriel.ui.theme.motion
 import app.oriel.ui.theme.pressHighlight
 import app.oriel.ui.theme.smoothstep
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /** Where a long-pressed item was, and (a frame later) a picture of it. */
 @Stable
@@ -449,26 +459,40 @@ private suspend fun PointerInputScope.swallowAll() {
     awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
 }
 
-/** A menu row: label first, icon trailing, as iOS draws them. */
+/** A menu row: its icon, then its label. The one under the finger lies under a lens. */
 @Composable
 fun MenuRow(label: String, icon: ImageVector, onClick: () -> Unit, destructive: Boolean = false, enabled: Boolean = true) {
     val haptics = rememberHaptics()
     val color = if (destructive) DestructiveRed else MaterialTheme.colorScheme.onSurface
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val lit = animateFloatAsState(if (pressed) 1f else 0f, motion(Sp.Snappy.unit), label = "menuLens")
+    val veil = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
-            .clickable(enabled = enabled) {
+            .heightIn(min = 48.dp)
+            .clickable(touch, indication = null, enabled = enabled) {
                 haptics.play(Haptic.Tap)
                 onClick()
+            }
+            .drawBehind {
+                val on = lit.value.coerceIn(0f, 1f)
+                if (on == 0f) return@drawBehind
+                val inset = 6.dp.toPx() + 8.dp.toPx() * (1f - on)
+                val at = Offset(inset, 3.dp.toPx())
+                val area = Size(size.width - 2 * inset, size.height - 6.dp.toPx())
+                val round = CornerRadius(16.dp.toPx())
+                drawRoundRect(veil, at, area, round, alpha = on)
+                drawRoundRect(LENS_RIM, at, area, round, alpha = on * 0.7f, style = Stroke(1.dp.toPx()))
             }
             .padding(horizontal = 18.dp, vertical = 11.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = color, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = color, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

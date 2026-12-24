@@ -1,28 +1,31 @@
 package app.oriel.ui
 
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
-import app.oriel.ui.theme.Sp
-import androidx.compose.animation.core.Spring
 import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavDestination.Companion.hasRoute
+import app.oriel.ui.navigation.isAt
 import app.oriel.ui.navigation.SearchRoute
+import app.oriel.ui.navigation.Tab
 import app.oriel.ui.navigation.tabRoot
+import app.oriel.ui.theme.Sp
 
-/** A tab's root or Search: moving between these is a tab switch. A short pushed from a feed isn't one. */
-private fun NavBackStackEntry.isRoot(): Boolean = tabRoot() != null || destination.hasRoute(SearchRoute::class)
+/** Where a page stands along the tab bar, Search last; null for a page pushed on one. */
+private fun NavBackStackEntry.place(): Int? = tabRoot()?.ordinal ?: Tab.entries.size.takeIf { isSearch() }
+
+internal fun NavBackStackEntry.isRoot(): Boolean = place() != null
+
+private fun NavBackStackEntry.isSearch(): Boolean = destination.isAt(SearchRoute::class)
 
 /**
  * How pages push: the new page slides in whole from the right over the old one, which drifts
@@ -61,37 +64,43 @@ private const val SWIPE_BACK_MS = 340
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabSwitch(tabSwitchEntry: String?) =
     (initialState.isRoot() && targetState.isRoot()) || targetState.id == tabSwitchEntry
 
+/** Which way the tab bar was moved along: 1 toward its end, -1 toward its start. */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.way(): Int =
+    if ((targetState.place() ?: 0) < (initialState.place() ?: 0)) -1 else 1
+
 /*
- * A tab switch crossfades by fading only the page on top, in for a switch and out for a pop
- * back, with the page beneath kept opaque until it's done: fading both let the black behind
- * show through mid-way.
+ * Tabs lie side by side in the bar's order, Search after the last: the page on top slides whole
+ * from or to its own side over the other, which drifts and dims under it, as a push does.
+ * [pulled] is how much of the way in the finger has already brought Search.
  */
-internal fun AnimatedContentTransitionScope<NavBackStackEntry>.push(style: PushStyle, forward: Boolean, tabSwitchEntry: String?, dim: Float): EnterTransition {
-    if (isTabSwitch(tabSwitchEntry)) {
-        if (!forward) return EnterTransition.None
-        // Liquid, a tab switch crossfades as the mock's do, the incoming page growing from 97%.
-        return if (style.liquid) fadeIn(Sp.TabFade.unit) + scaleIn(Sp.TabFade.unit, initialScale = 0.97f) else fadeIn(tween(160))
-    }
-    return if (forward) slideInHorizontally(style.spring) { it }
-    else slideInHorizontally(style.spring) { drift(it, style) } + fadeIn(style.dimSpring, initialAlpha = dim)
+internal fun AnimatedContentTransitionScope<NavBackStackEntry>.push(style: PushStyle, forward: Boolean, tabSwitchEntry: String?, dim: Float, pulled: Float = 0f): EnterTransition {
+    val way = if (isTabSwitch(tabSwitchEntry)) way() else if (forward) 1 else -1
+    val left = if (targetState.isSearch()) 1f - pulled else 1f
+    if (forward) return slideInHorizontally(style.spring) { (it * left).toInt() * way }
+    return slideInHorizontally(style.spring) { drift(it, style) * -way } + fadeIn(style.dimSpring, initialAlpha = dim)
 }
 
 /** The page beneath's offset at full drift, for a page [width] wide. */
 private fun drift(width: Int, style: PushStyle): Int = if (style.liquid) -(width * style.drift).toInt() else -width / 3
 
 internal fun AnimatedContentTransitionScope<NavBackStackEntry>.pushAway(style: PushStyle, forward: Boolean, tabSwitchEntry: String?, dim: Float): ExitTransition {
-    if (isTabSwitch(tabSwitchEntry)) return if (forward) ExitTransition.KeepUntilTransitionsFinished else fadeOut(tween(160))
-    return if (forward) slideOutHorizontally(style.spring) { drift(it, style) } + fadeOut(style.dimSpring, targetAlpha = dim)
-    else slideOutHorizontally(style.spring) { it }
+    val way = if (isTabSwitch(tabSwitchEntry)) way() else if (forward) 1 else -1
+    if (!forward) return slideOutHorizontally(style.spring) { -it * way }
+    return slideOutHorizontally(style.spring) { drift(it, style) * way } + fadeOut(style.dimSpring, targetAlpha = dim)
 }
 
-internal fun AnimatedContentTransitionScope<NavBackStackEntry>.swipeBackIn(style: PushStyle, tabSwitchEntry: String?, dim: Float): EnterTransition {
-    if (isTabSwitch(tabSwitchEntry)) return EnterTransition.None
-    val spec = tween<IntOffset>(SWIPE_BACK_MS, easing = SwipeBackEasing)
-    return slideInHorizontally(spec) { drift(it, style) } + fadeIn(tween(SWIPE_BACK_MS, easing = SwipeBackEasing), initialAlpha = dim)
-}
+internal fun swipeBackIn(style: PushStyle, dim: Float): EnterTransition =
+    slideInHorizontally(tween(SWIPE_BACK_MS, easing = SwipeBackEasing)) { drift(it, style) } + fadeIn(tween(SWIPE_BACK_MS, easing = SwipeBackEasing), initialAlpha = dim)
 
-internal fun AnimatedContentTransitionScope<NavBackStackEntry>.swipeBackOut(tabSwitchEntry: String?): ExitTransition {
-    if (isTabSwitch(tabSwitchEntry)) return fadeOut(tween(SWIPE_BACK_MS, easing = LinearEasing))
-    return slideOutHorizontally(tween(SWIPE_BACK_MS, easing = SwipeBackEasing)) { it }
+internal fun swipeBackOut(): ExitTransition = slideOutHorizontally(tween(SWIPE_BACK_MS, easing = SwipeBackEasing)) { it }
+
+/** How far a page is out, 0 to 1, once a back gesture is at [progress]. */
+internal fun swipedOut(progress: Float): Float = SwipeBackEasing.transform(progress.coerceIn(0f, 1f))
+
+/** The back gesture's progress that has a page [out] of the way: [swipedOut] the other way round. */
+internal fun progressFor(out: Float): Float {
+    var low = 0f
+    var high = 1f
+    repeat(12) { val mid = (low + high) / 2f; if (swipedOut(mid) < out) low = mid else high = mid }
+    return (low + high) / 2f
 }

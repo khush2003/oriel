@@ -46,8 +46,9 @@ class AudioTrackOption(
     internal val group: TrackGroup,
 )
 
-/** Cards that sit on screen warm at most one stream per this long; see [PlayerConnection.warmAhead]. */
+/** Cards that sit on screen warm at most one stream per this long, less where answers come fast; see [PlayerConnection.warmAhead]. */
 private const val QUIET_WARM_INTERVAL_MS = 8_000L
+private const val ROOMY_WARM_INTERVAL_MS = 3_500L
 
 /**
  * The UI's handle on playback.
@@ -284,25 +285,48 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         else graph.resolver.prefetch(StreamRequest(video.id, graph.settings.streamQuality(metered), height))
     }
 
+    private fun Video.isRecorded() = !isLive && !isUpcoming && id.isNotBlank()
+
+    /** The page a tap asks for along with the stream; for a Short, both. */
+    private fun warmPage(video: Video) {
+        if (!video.isRecorded()) return
+        graph.scope.launch(Dispatchers.IO) {
+            if (!video.isShort) runCatching { graph.yt.watch(video.id, origin = video) }
+            else { runCatching { graph.yt.adaptiveManifest(video.id) }; runCatching { graph.yt.shortInfo(video.id) } }
+        }
+    }
+
     private var lastQuietWarm = 0L
+
+    private fun mayWarmQuietly(): Boolean {
+        if (!graph.settings.current.prefetching || !graph.connection.steady) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastQuietWarm < if (graph.connection.roomy) ROOMY_WARM_INTERVAL_MS else QUIET_WARM_INTERVAL_MS) return false
+        val playing = PlaybackService.instance.value?.exoPlayer
+        if (playing != null && playing.isPlaying && playing.totalBufferedDuration < 30_000) return false
+        lastQuietWarm = now
+        return true
+    }
 
     /**
      * Resolves [video] ahead of a tap. [pressed] is a finger on the card: always. Otherwise only
-     * unmetered, with prefetching on, at most every eight seconds, and never while the playing
+     * unmetered, with prefetching on, at most every few seconds, and never while the playing
      * video is still filling its buffer.
      */
     fun warmAhead(video: Video, pressed: Boolean) {
-        if (video.isLive || video.isUpcoming || video.isShort || video.id.isBlank()) return
+        if (pressed) warmPage(video)
+        if (video.isShort || !video.isRecorded()) return
         val metered = graph.network.metered.value
         if (!pressed) {
-            if (metered || !graph.settings.current.prefetching) return
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (now - lastQuietWarm < QUIET_WARM_INTERVAL_MS) return
-            val playing = PlaybackService.instance.value?.exoPlayer
-            if (playing != null && playing.isPlaying && playing.totalBufferedDuration < 30_000) return
-            lastQuietWarm = now
+            if (metered || !mayWarmQuietly()) return
+            if (graph.connection.roomy) warmPage(video)
         }
-        val height = PlaybackService.instance.value?.queue?.height() ?: if (_audioOnly.value) null else graph.settings.videoHeight(metered)
+        // Held or tapped on mobile data, only the few kilobytes before any picture.
+        val queue = PlaybackService.instance.value?.queue
+        val room = pressed || graph.connection.roomy
+        val full = !metered && graph.settings.current.prefetching
+        if (room && queue?.ready(video, full) == true) return
+        val height = queue?.height() ?: if (_audioOnly.value) null else graph.settings.videoHeight(metered)
         prefetch(video, height, metered)
     }
 

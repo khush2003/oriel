@@ -42,12 +42,20 @@ enum class Transport(val label: String, val detail: String, val protocol: Stream
     @SerialName("SABR") SABR("SABR", "YouTube's newer server-driven streaming", StreamProtocol.SABR),
 }
 
+/** How many videos a feed shows at once; pinching it moves between them. */
+@Serializable
+enum class FeedLayout(val label: String) { @SerialName("LARGE") LARGE("Large"), @SerialName("MIXED") MIXED("Mixed"), @SerialName("COMPACT") COMPACT("Compact") }
+
+/** What the watch page collapses to: a bar on the dock, or a window that floats over the app. */
+@Serializable
+enum class MiniPlayer { @SerialName("BAR") BAR, @SerialName("WINDOW") WINDOW }
+
 /** How much colour lies behind the glass on pages that have a wash: glass needs something to bend. */
 @Serializable
 enum class Wash(val label: String, val strength: Float) { @SerialName("NONE") NONE("None", 0f), @SerialName("SOFT") SOFT("Soft", 1f), @SerialName("VIVID") VIVID("Vivid", 1.7f) }
 
 @Serializable
-enum class ThemeMode(val label: String) { @SerialName("SYSTEM") SYSTEM("System"), @SerialName("DARK") DARK("Dark"), @SerialName("LIGHT") LIGHT("Light") }
+enum class ThemeMode(val label: String) { @SerialName("SYSTEM") SYSTEM("Follow phone"), @SerialName("DARK") DARK("Dark"), @SerialName("LIGHT") LIGHT("Light") }
 
 /**
  * The one colour in an otherwise black-and-white app: what's on, what's picked. [GRAPHITE] is
@@ -74,6 +82,7 @@ data class SettingsState(
     // Playback
     val backgroundPlay: Boolean = true,
     val autoPip: Boolean = true,
+    val miniPlayer: MiniPlayer = MiniPlayer.BAR,
     val autoplay: Boolean = true,
     val defaultSpeed: Float = 1f,
     val captions: Boolean = false,
@@ -97,11 +106,10 @@ data class SettingsState(
     val wash: Wash = Wash.SOFT,
     // Dark pages in pure black; off, a near-black that glass and panes lift off more gently.
     val trueBlack: Boolean = true,
+    val feedLayout: FeedLayout = FeedLayout.MIXED,
     val liquidGlass: Boolean = true,
-    // Interactions that stretch and morph like liquid: off until the person turns it on.
-    val liquidMotion: Boolean = false,
-    // Whether the first-run question about liquid motion has been answered, either way.
-    val liquidMotionAsked: Boolean = false,
+    // Interactions that stretch and morph like liquid.
+    val liquidMotion: Boolean = true,
     val reduceAnimation: Boolean = false,
     val reduceBlur: Boolean = false,
     val highRefreshRate: Boolean = true,

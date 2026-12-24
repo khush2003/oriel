@@ -122,3 +122,7 @@ internal suspend fun PointerInputScope.detectPinch(onZoom: (Float) -> Unit) = aw
         }
     } while (event.changes.any { it.pressed })
 }
+
+/** A spring can carry the picture above its rest position; that displacement isn't a radius. */
+internal fun fullscreenPullCorner(pull: Float, maxCorner: Float): Float =
+    (pull / 6f).coerceIn(0f, maxCorner)

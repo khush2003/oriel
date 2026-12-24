@@ -73,6 +73,15 @@ android {
             // Never the debug key: a debug-signed "release" installs, but can't be updated by the real one.
             signingConfig = signingConfigs.findByName("release")
         }
+        // The release's code (R8, not debuggable) under the debug package and key: the one to judge
+        // smoothness on. A debug build runs Compose unoptimised.
+        create("dev") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-dev"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
     }
 
     compileOptions {
@@ -161,7 +170,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     implementation("androidx.lifecycle:lifecycle-process:2.11.0")
     implementation("androidx.navigation:navigation-compose:2.10.2")
-    implementation("androidx.palette:palette-ktx:1.0.0")
 
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.11.1")

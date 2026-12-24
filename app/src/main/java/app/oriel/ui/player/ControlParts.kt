@@ -1,28 +1,24 @@
 package app.oriel.ui.player
 
-import app.oriel.ui.components.sheetOrigin
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
-import androidx.compose.ui.input.pointer.PointerInputChange
-import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -30,26 +26,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableLongState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.oriel.ui.components.Glyphs
+import app.oriel.ui.components.SwapIcon
+import app.oriel.ui.components.sheetOrigin
 import app.oriel.ui.glass.videoGlass
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
@@ -94,7 +96,10 @@ internal fun RowScope.TimeAndChapter(position: MutableLongState, scrubMs: () -> 
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("·  ${ch.title}", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text(
+                ch.title, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
             Text(" ›", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.W700), color = Color.White.copy(alpha = 0.85f))
         }
     }
@@ -172,7 +177,7 @@ internal fun SeekIndicator(side: Int, seconds: Int, pulse: () -> Float, at: () -
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(if (side < 0) "◀◀" else "▶▶", color = Color.White, fontSize = 14.sp, modifier = Modifier.graphicsLayer { alpha = 0.6f + 0.4f * (1f - pulse()) })
+            Icon(if (side < 0) Glyphs.SeekBack else Glyphs.SeekForward, null, tint = Color.White, modifier = Modifier.size(28.dp).graphicsLayer { rotationZ = side * 40f * (1f - pulse()) })
             Spacer(Modifier.height(4.dp))
             Text("$seconds seconds", style = MaterialTheme.typography.labelMedium, color = Color.White)
         }
@@ -202,11 +207,11 @@ private fun ErrorButton(text: String, onClick: () -> Unit) {
 }
 
 /**
- * A dark translucent disc over the video, the way iOS draws controls on a playing picture.
- * The touch target is at least 44dp however small the disc; the press shows on the disc.
+ * A button on the picture: its glyph alone over the controls' shade, or with [glass] a clear disc
+ * with a rim. The touch target is at least 44dp however small it's drawn.
  */
 @Composable
-fun OverlayButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit, size: Dp = 40.dp, iconSize: Dp = 22.dp, enabled: Boolean = true, glass: Boolean = true) {
+fun OverlayButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit, size: Dp = 40.dp, iconSize: Dp = 22.dp, enabled: Boolean = true, glass: Boolean = false) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
@@ -223,7 +228,7 @@ fun OverlayButton(icon: ImageVector, contentDescription: String, onClick: () -> 
                 .then(if (glass) Modifier.videoGlass(CircleShape) else Modifier.clip(CircleShape))
                 .indication(interaction, LocalIndication.current),
             contentAlignment = Alignment.Center,
-        ) { Icon(icon, contentDescription, tint = Color.White, modifier = Modifier.size(iconSize)) }
+        ) { SwapIcon(icon, contentDescription, Modifier.size(iconSize), Color.White) }
     }
 }
 

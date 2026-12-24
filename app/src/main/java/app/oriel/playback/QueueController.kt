@@ -64,6 +64,7 @@ class QueueController(
     private val player: ExoPlayer,
     private val graph: AppGraph,
     private val scope: CoroutineScope,
+    private val ready: ReadyVideos,
 ) {
     private val _context = MutableStateFlow(QueueContext())
     val context: StateFlow<QueueContext> = _context.asStateFlow()
@@ -141,7 +142,9 @@ class QueueController(
         _context.value = context
         player.shuffleModeEnabled = shuffle
         val start = if (shuffle && startIndex == 0) videos.indices.random() else startIndex.coerceIn(videos.indices)
-        player.setMediaItems(videos.map(::item), start, positionMs ?: startPosition(videos[start]))
+        val from = positionMs ?: startPosition(videos[start])
+        val loaded = if (videos.size == 1) ready.take(item(videos[0]), from) else null
+        if (loaded != null) player.setMediaSource(loaded, from) else player.setMediaItems(videos.map(::item), start, from)
         // The default speed until the user picks one; after that, their pick carries over to
         // every tapped video this session, as it does through Autoplay.
         val speed = player.playbackParameters.speed
@@ -152,6 +155,13 @@ class QueueController(
         }
         player.prepare()
         player.play()
+    }
+
+    /** Loads [video] ahead of a tap, if it's one Auto would play: its opening, or, not [full], just its tracks. */
+    fun ready(video: Video, full: Boolean): Boolean {
+        if (video.isLive || !adaptive(video)) return false
+        ready.ready(item(video), startPosition(video), full)
+        return true
     }
 
     /** Plays one video, keeping the playlist it's part of when there is one. */

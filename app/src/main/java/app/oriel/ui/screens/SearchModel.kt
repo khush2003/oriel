@@ -101,6 +101,7 @@ class SearchModel(private val graph: AppGraph, initial: String?, private val sav
                         chips = if (params == null || it.chips.isEmpty()) page.feed.chips else it.chips,
                     )
                 }
+                graph.ahead.of(page.feed) { graph.yt.searchMore(it) }
                 pendingChip?.let { title ->
                     pendingChip = null
                     val c = _state.value.chips.firstOrNull { it.title == title } ?: return@let
@@ -200,6 +201,7 @@ class SearchModel(private val graph: AppGraph, initial: String?, private val sav
                 if (next == null) st.copy(loadingMore = false, moreFailed = true)
                 else st.copy(loadingMore = false, page = page.copy(feed = page.feed + next))
             }
+            next?.let { n -> graph.ahead.of(n) { graph.yt.searchMore(it) } }
         }
     }
 

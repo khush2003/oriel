@@ -66,13 +66,9 @@ import androidx.compose.material.icons.rounded.Public
 /** One place for every glyph, so screens say what they mean and the set can be redrawn in one file. */
 object OrielIcons {
     val Home = Glyphs.Home
-    val HomeSelected = Glyphs.HomeFilled
-    val Shorts = Glyphs.Bolt
-    val ShortsSelected = Glyphs.BoltFilled
+    val Shorts = Glyphs.Short
     val Subscriptions = Glyphs.Subscriptions
-    val SubscriptionsSelected = Glyphs.SubscriptionsFilled
     val You = Glyphs.Person
-    val YouSelected = Glyphs.PersonFilled
     val Search = Icons.Rounded.Search
     val Play = Icons.Rounded.PlayArrow
     val Pause = Icons.Rounded.Pause

@@ -106,13 +106,13 @@ class LiveAppTest {
         shot("03_results")
 
         rule.onAllNodes(hasText(" ago", substring = true)).onFirst().performClick()
-        await("the watch page") { count(hasText(" views", substring = true)) > 0 && count(hasText("Share")) > 0 }
+        await("the watch page") { count(hasText(" views", substring = true)) > 0 && count(hasContentDescription("Share")) > 0 }
         await("related videos") { count(hasText(" ago", substring = true)) >= 1 }
         settleImages()
         shot("04_watch")
 
-        if (count(hasText("Comments")) > 0) {
-            rule.onAllNodes(hasText("Comments")).onFirst().performClick()
+        if (count(hasContentDescription("Comments")) > 0) {
+            rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
             await("comments", 30_000) { count(hasText("ago", substring = true)) >= 3 }
             settleImages(2_500)
             shot("05_comments")
@@ -168,21 +168,20 @@ class LiveAppTest {
         val link = System.getProperty("oriel.link") ?: "https://youtu.be/JocjKnl4lBs"
         await("the home feed", 90_000) { count(hasText(" ago", substring = true)) >= 1 }
         rule.runOnUiThread { rule.activity.route(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
-        await("the linked video's page") { count(hasText(" views", substring = true)) > 0 && count(hasText("Share")) > 0 }
+        await("the linked video's page") { count(hasText(" views", substring = true)) > 0 && count(hasContentDescription("Share")) > 0 }
         settleImages(2_500)
         shot("10_shared_link")
 
         // The description, with its timestamps and links.
-        rule.onAllNodes(hasText(" views", substring = true)).onFirst().performClick()
+        rule.onNode(hasText("About", substring = true)).performClick()
         settleImages(2_000)
         shot("11_shared_description")
-        // Back closes the description and leaves the page.
-        androidx.test.espresso.Espresso.pressBack()
-        await("the watch page after closing the description") { count(hasText(" views", substring = true)) > 0 && count(hasText("Share")) > 0 }
+        rule.onAllNodes(hasContentDescription("Close")).onFirst().performClick()
+        await("the watch page after closing the description") { count(hasText(" views", substring = true)) > 0 && count(hasContentDescription("Share")) > 0 }
         settleImages(1_000)
 
-        if (count(hasText("Comments")) > 0) {
-            rule.onAllNodes(hasText("Comments")).onFirst().performClick()
+        if (count(hasContentDescription("Comments")) > 0) {
+            rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
             await("comments", 30_000) { count(hasText("ago", substring = true)) >= 3 }
             settleImages(2_000)
             shot("12_shared_comments")

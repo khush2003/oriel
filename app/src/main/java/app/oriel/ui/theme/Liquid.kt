@@ -16,13 +16,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -33,6 +33,8 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /*
  * The liquid motion's shared pieces, ported from the mock in design/liquid/index.html: its spring
@@ -92,9 +94,6 @@ object Sp {
     val MenuX = LiquidSpring(0.52f, 0.66f)
     val MenuY = LiquidSpring(0.4f, 0.62f)
     val MenuClose = LiquidSpring(0.3f, 0.95f)
-    /** The like splash's burst out and its fall back (the mock's inline cfg(.34, .55) and cfg(.42, .9)). */
-    val Splash = LiquidSpring(0.34f, 0.55f)
-    val SplashBack = LiquidSpring(0.42f, 0.9f)
 }
 
 /** 0 below [from], 1 above [to], smooth between. */
@@ -217,6 +216,16 @@ class DropletShape(val rx: Float, val ry: Float = rx, val side: Float = 0f, val 
         return Outline.Generic(Path().apply { droplet(size.width, size.height, rx, ry, side, ends) })
     }
 
+    /** Clips [draw], an opaque layer, to this shape; far cheaper than the shape as a layer's clip while it's swollen. */
+    fun DrawScope.clipTo(draw: DrawScope.() -> Unit) {
+        if (side < 0.5f && ends < 0.5f) {
+            val round = RoundRect(0f, 0f, size.width, size.height, CornerRadius(rx.coerceAtLeast(0f), ry.coerceAtLeast(0f)))
+            return clipPath(Path().apply { addRoundRect(round) }) { draw() }
+        }
+        val path = Path().apply { droplet(size.width, size.height, rx, ry, side, ends) }
+        clipRim(path, Rect(side, ends + ry, size.width - side, size.height - ends - ry), lap = 2f, draw = draw)
+    }
+
     override fun equals(other: Any?) = other is DropletShape && other.rx == rx && other.ry == ry && other.side == side && other.ends == ends
     override fun hashCode() = ((rx.hashCode() * 31 + ry.hashCode()) * 31 + side.hashCode()) * 31 + ends.hashCode()
 }
@@ -248,22 +257,10 @@ private fun Path.droplet(w: Float, h: Float, rxIn: Float, ryIn: Float, side: Flo
 }
 
 /**
- * The mock's `edgePath`: a page's leading (left) edge. [depth] > 0 bulges it out in front around
+ * The mock's `edgePath`, a page's leading (left) edge, at [y]. [depth] > 0 bulges it out in front around
  * [focusY] (the edge's ends are drawn in by [depth]); [depth] < 0 dents it in by that much around
  * [focusY], where a finger holds it. [spread] is the Gaussian's s (150 in the mock, in dp).
  */
-@Immutable
-class LiquidEdgeShape(val depth: Float, val focusY: Float, val spread: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        if (abs(depth) < 0.5f) return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
-        return Outline.Generic(Path().apply { liquidEdge(size.width, size.height, depth, focusY, spread) })
-    }
-
-    override fun equals(other: Any?) = other is LiquidEdgeShape && other.depth == depth && other.focusY == focusY && other.spread == spread
-    override fun hashCode() = (depth.hashCode() * 31 + focusY.hashCode()) * 31 + spread.hashCode()
-}
-
-/** Where the soft edge lies at [y], as [LiquidEdgeShape] draws it. */
 fun liquidEdgeX(y: Float, depth: Float, focusY: Float, spread: Float): Float {
     val d = (y - focusY) / spread
     val g = exp(-d * d)
@@ -271,22 +268,15 @@ fun liquidEdgeX(y: Float, depth: Float, focusY: Float, spread: Float): Float {
 }
 
 /** The mock's 36 steps down the edge. */
-private const val EDGE_STEPS = 36
+internal const val EDGE_STEPS = 36
 
-/** The soft edge as an open curve from top to bottom, for the shadow along it. */
+/** The soft edge as an open curve from top to bottom. */
 fun Path.liquidEdgeCurve(h: Float, depth: Float, focusY: Float, spread: Float) {
     for (i in 0..EDGE_STEPS) {
         val y = h * i / EDGE_STEPS
         val x = liquidEdgeX(y, depth, focusY, spread)
         if (i == 0) moveTo(x, y) else lineTo(x, y)
     }
-}
-
-private fun Path.liquidEdge(w: Float, h: Float, depth: Float, focusY: Float, spread: Float) {
-    liquidEdgeCurve(h, depth, focusY, spread)
-    lineTo(w, h)
-    lineTo(w, 0f)
-    close()
 }
 
 /**

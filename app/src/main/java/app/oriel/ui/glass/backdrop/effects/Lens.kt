@@ -21,11 +21,33 @@ import app.oriel.ui.glass.backdrop.internal.RoundedRectRefractionWithDispersionS
 import app.oriel.ui.glass.backdrop.internal.RuntimeShaderEffect
 import app.oriel.ui.glass.backdrop.isRuntimeShaderSupported
 
+/** Where the lens inside a surface lies: its centre, half size and corner radius, in the surface's px; no width, no lens. */
+class InnerLens {
+    var x = 0f
+    var y = 0f
+    var halfWidth = 0f
+    var halfHeight = 0f
+    var radius = 0f
+
+    fun set(left: Float, top: Float, right: Float, bottom: Float) {
+        x = (left + right) / 2f
+        y = (top + bottom) / 2f
+        halfWidth = (right - left) / 2f
+        halfHeight = (bottom - top) / 2f
+        radius = minOf(halfWidth, halfHeight)
+    }
+
+    fun clear() { halfWidth = 0f }
+}
+
 fun BackdropEffectScope.lens(
     @FloatRange(from = 0.0) refractionHeight: Float,
     @FloatRange(from = 0.0) refractionAmount: Float,
-    depthEffect: Boolean = false,
-    chromaticAberration: Boolean = false
+    chromaticAberration: Boolean = false,
+    // Vendored addition: a second lens inside the first, null for none.
+    inner: InnerLens? = null,
+    // Vendored addition: applied with the refraction; only the dispersion shader has it.
+    saturation: Float = 1f
 ) {
     if (!isRuntimeShaderSupported()) return
     if (refractionHeight <= 0f || refractionAmount <= 0f) return
@@ -55,9 +77,14 @@ fun BackdropEffectScope.lens(
                 setFloatUniform("cornerRadii", cornerRadii)
                 setFloatUniform("refractionHeight", refractionHeight)
                 setFloatUniform("refractionAmount", -refractionAmount)
-                setFloatUniform("depthEffect", if (depthEffect) 1f else 0f)
                 if (chromaticAberration) {
-                    setFloatUniform("chromaticAberration", 1f)
+                    val k = contentScale
+                    setFloatUniform("lens", (inner?.x ?: 0f) * k, (inner?.y ?: 0f) * k, (inner?.halfWidth ?: 0f) * k, (inner?.halfHeight ?: 0f) * k)
+                    setFloatUniform("lensRadius", (inner?.radius ?: 0f) * k)
+                    setFloatUniform("lensBezel", 13f * density * k)
+                    setFloatUniform("saturation", saturation)
+                } else {
+                    setFloatUniform("depthEffect", 0f)
                 }
             }
             RuntimeShaderEffect(shader, "content")
@@ -73,22 +100,22 @@ fun BackdropEffectScope.lens(
 private val BackdropEffectScope.cornerRadii: FloatArray?
     get() = when (val shape = shape) {
         is AbsoluteRoundedCornerShape -> {
-            val size = size
+            val size = size / contentScale
             val maxRadius = size.minDimension / 2f
             val topLeft = shape.topStart.toPx(size, this)
             val topRight = shape.topEnd.toPx(size, this)
             val bottomRight = shape.bottomEnd.toPx(size, this)
             val bottomLeft = shape.bottomStart.toPx(size, this)
             floatArrayOf(
-                topLeft.fastCoerceAtMost(maxRadius),
-                topRight.fastCoerceAtMost(maxRadius),
-                bottomRight.fastCoerceAtMost(maxRadius),
-                bottomLeft.fastCoerceAtMost(maxRadius)
+                topLeft.fastCoerceAtMost(maxRadius) * contentScale,
+                topRight.fastCoerceAtMost(maxRadius) * contentScale,
+                bottomRight.fastCoerceAtMost(maxRadius) * contentScale,
+                bottomLeft.fastCoerceAtMost(maxRadius) * contentScale
             )
         }
 
         is CornerBasedShape -> {
-            val size = size
+            val size = size / contentScale
             val maxRadius = size.minDimension / 2f
             val isLtr = layoutDirection == LayoutDirection.Ltr
             val topLeft =
@@ -104,10 +131,10 @@ private val BackdropEffectScope.cornerRadii: FloatArray?
                 if (isLtr) shape.bottomStart.toPx(size, this)
                 else shape.bottomEnd.toPx(size, this)
             floatArrayOf(
-                topLeft.fastCoerceAtMost(maxRadius),
-                topRight.fastCoerceAtMost(maxRadius),
-                bottomRight.fastCoerceAtMost(maxRadius),
-                bottomLeft.fastCoerceAtMost(maxRadius)
+                topLeft.fastCoerceAtMost(maxRadius) * contentScale,
+                topRight.fastCoerceAtMost(maxRadius) * contentScale,
+                bottomRight.fastCoerceAtMost(maxRadius) * contentScale,
+                bottomLeft.fastCoerceAtMost(maxRadius) * contentScale
             )
         }
 

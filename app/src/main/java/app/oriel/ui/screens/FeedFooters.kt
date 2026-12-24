@@ -4,19 +4,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
-import androidx.compose.ui.draw.clip
-import app.oriel.ui.components.GroupShape
-import app.oriel.ui.components.TextAction
-import app.oriel.ui.components.LoadingRow
-import app.oriel.ui.components.PAGE_GUTTER
-import app.oriel.util.Format
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import app.oriel.ui.components.GroupShape
+import app.oriel.ui.components.LoadingRow
+import app.oriel.ui.components.PAGE_GUTTER
+import app.oriel.ui.components.ResumeWhenReached
+import app.oriel.ui.components.TextAction
+import app.oriel.util.Format
 
 /** A feed's end: a spinner while the next page loads, or a way to ask again when it didn't. */
 fun LazyListScope.feedFooter(state: FeedState, onRetry: () -> Unit) = moreFooter(state.loadingMore, state.moreFailed, onRetry)
@@ -45,6 +46,7 @@ fun LazyListScope.moreFooter(loading: Boolean, failed: Boolean, onRetry: () -> U
 
 @Composable
 fun NoticeRow(text: String, action: String, onAction: () -> Unit) {
+    ResumeWhenReached(action, onAction)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 6.dp)
             .clip(GroupShape).background(MaterialTheme.colorScheme.surfaceVariant)

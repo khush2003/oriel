@@ -1,17 +1,6 @@
 package app.oriel.ui.player
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.graphicsLayer
-import app.oriel.ui.theme.HeartRed
-import app.oriel.ui.theme.LocalReduceAnimation
-import app.oriel.ui.theme.LocalLiquidMotion
-import app.oriel.ui.theme.smoothstep
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -22,222 +11,266 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.oriel.core.model.Comment
+import app.oriel.core.model.SortOption
 import app.oriel.ui.AppState
 import app.oriel.ui.components.Avatar
-import app.oriel.ui.components.ExpandableText
 import app.oriel.ui.components.LoadingRow
-import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.MessageState
-import app.oriel.ui.components.PAGE_GUTTER
+import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.SHEET_GUTTER
+import app.oriel.ui.components.SegmentedControl
+import app.oriel.ui.components.SheetActions
 import app.oriel.ui.components.SkeletonLine
 import app.oriel.ui.components.VerifiedBadge
-import app.oriel.ui.theme.ArtworkPalette
-import app.oriel.core.model.SortOption
+import app.oriel.ui.components.feedItem
+import app.oriel.ui.components.quietInk
+import app.oriel.ui.components.shimmer
+import app.oriel.ui.components.toPx
+import app.oriel.ui.components.veil
+import app.oriel.ui.haptics.Haptic
+import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.screens.NoticeRow
+import app.oriel.ui.theme.HeartRed
+import app.oriel.ui.theme.Sp
+import app.oriel.ui.theme.TilePress
+import app.oriel.ui.theme.motion
 
-/** Top / Newest as an iOS segmented control, in the page's own colours. */
+private fun orderName(title: String): String = when {
+    title.startsWith("New", ignoreCase = true) -> "New"
+    title.startsWith("Top", ignoreCase = true) -> "Top"
+    else -> title
+}
+
+/** What a comment's taps do; [onTime] is null where there's no video to seek (a Short loops). */
+@Stable
+internal class CommentTaps(val text: TextTaps, val onAuthor: (String) -> Unit, val onReplies: (Comment) -> Unit)
+
+/**
+ * The comments under a video or a Short: their order, then each beside its author's face. Replies open in place, under their comment. [clock] adds Timed: the comments
+ * that name a moment, in the video's order, following it as it plays.
+ */
 @Composable
-internal fun CommentSortRow(options: List<SortOption>, palette: ArtworkPalette, onSelect: (SortOption) -> Unit) {
-    val selected = options.firstOrNull { it.selected } ?: options.firstOrNull() ?: return
-    app.oriel.ui.components.SegmentedControl(
-        options, selected, { it.title }, onSelect,
-        modifier = Modifier.padding(horizontal = PAGE_GUTTER).padding(top = 4.dp, bottom = 6.dp).width((options.size * 104).dp),
-        track = palette.onBackground.copy(alpha = 0.08f),
-        thumb = if (app.oriel.ui.theme.LocalIsDark.current) palette.onBackground.copy(alpha = 0.24f) else Color.White,
-        ink = palette.onBackground,
+internal fun CommentList(app: AppState, model: CommentsModel, list: LazyListState, creator: String?, clock: CommentClock? = null) {
+    val c by model.state.collectAsState()
+    val timed = remember(c.comments, clock) { if (clock == null) emptyList() else timed(c.comments, clock.duration) }
+    var byTime by rememberSaveable { mutableStateOf(false) }
+    val showTimed = byTime && timed.isNotEmpty()
+    val nearEnd by remember(list) { derivedStateOf { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= list.layoutInfo.totalItemsCount - 5 } == true } }
+    // By time, more are only fetched when asked: most comments name no moment, so the end would never be reached.
+    LaunchedEffect(nearEnd, c.continuation, c.moreFailed, showTimed) { if (nearEnd && !showTimed && !c.moreFailed) model.loadMore() }
+    val shown = if (showTimed) timed.map { it.comment } else c.comments
+    val taps = remember(app, model, clock) {
+        CommentTaps(
+            TextTaps(onTime = { clock?.seek?.invoke(it) }, onLink = { if (!app.openLink(it)) app.openExternally(it) }),
+            onAuthor = { app.openChannel(it) },
+            onReplies = { if (model.state.value.thread?.id == it.id) model.closeReplies() else model.openReplies(it) },
+        )
+    }
+    Column(Modifier.fillMaxSize()) {
+        Orders(c.sort, timed.isNotEmpty(), showTimed, onTimed = { byTime = true }) { byTime = false; if (!it.selected) model.sort(it) }
+        if (showTimed && clock != null) {
+            CommentRidge(timed, clock)
+            FollowClock(timed, clock, list)
+        }
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp)) {
+            if (c.comments.isEmpty()) noComments(c, model) else threads(shown, c, creator, taps, model)
+            commentsEnd(c, showTimed, model)
+        }
+    }
+}
+
+/** Those of [comments] that name a moment in the video, in its order. */
+private fun timed(comments: List<Comment>, duration: Long): List<TimedComment> =
+    comments.mapNotNull { x -> moments(x.text).firstOrNull { it <= duration }?.let { TimedComment(x, it) } }.sortedBy { it.at }
+
+private fun LazyListScope.commentsEnd(c: CommentsState, showTimed: Boolean, model: CommentsModel) = when {
+    c.moreFailed -> item(key = "more-failed") { NoticeRow("Couldn't load more.", action = "Try again", onAction = model::loadMore) }
+    c.loadingMore -> item(key = "more") { LoadingRow() }
+    showTimed && c.continuation != null -> item(key = "look") { SheetActions(listOf("Look through more comments" to model::loadMore)) }
+    else -> Unit
+}
+
+private fun LazyListScope.noComments(c: CommentsState, model: CommentsModel) = when {
+    c.loading -> items(6, key = { "sk$it" }) { CommentSkeleton() }
+    c.error != null -> item(key = "error") { MessageState(c.error, action = if (c.failed) "Try again" else null, onAction = model::retry) }
+    else -> item(key = "empty") { MessageState("No comments yet.") }
+}
+
+@Composable
+private fun Orders(sort: List<SortOption>, canTime: Boolean, timed: Boolean, onTimed: () -> Unit, onSort: (SortOption) -> Unit) {
+    // Null stands for Timed, which is the app's own order rather than one the page offers.
+    val options: List<SortOption?> = if (canTime) sort + null else sort
+    if (options.size < 2) return
+    SegmentedControl(
+        options, if (timed) null else sort.firstOrNull { it.selected } ?: sort.firstOrNull(), { it?.let { o -> orderName(o.title) } ?: "Timed" },
+        onSelect = { if (it == null) onTimed() else onSort(it) },
+        modifier = Modifier.padding(horizontal = SHEET_GUTTER - 4.dp).padding(bottom = 8.dp).height(40.dp),
     )
 }
 
-/**
- * The comments, and a reply thread pushed over them the way iOS pushes a level: it slides in
- * from the trailing edge while the list drifts back under it, and slides away again on Back.
- */
-@Composable
-internal fun CommentsPanel(app: AppState, palette: ArtworkPalette, listState: androidx.compose.foundation.lazy.LazyListState, repliesState: androidx.compose.foundation.lazy.LazyListState) {
-    val c by app.watch.comments.collectAsState()
-    val reduceMotion = LocalReduceAnimation.current
-    // Liquid, a reply thread grows out of the comment whose replies were tapped (as the panels do
-    // out of their cards) and shrinks back into it on Back.
-    val liquid = LocalLiquidMotion.current && !reduceMotion
-    val rows = remember { HashMap<String, androidx.compose.ui.layout.LayoutCoordinates>() }
-    val container = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
-    val threadFrom = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
-    val openReplies: (Comment) -> Unit = { comment ->
-        val box = container[0]?.takeIf { it.isAttached }
-        val row = rows[comment.id]?.takeIf { it.isAttached }
-        threadFrom[0] = if (box != null && row != null) box.localBoundingBoxOf(row, clipBounds = false) else null
-        app.watch.openReplies(comment)
-    }
-    androidx.compose.animation.AnimatedContent(
-        c.thread,
-        contentKey = { it?.id },
-        transitionSpec = {
-            val push = targetState != null
-            val slide = androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 520f, visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold)
-            val transform = if (reduceMotion) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
-            // The morph moves it: the content leaving is only held for as long as the shrink back takes.
-            else if (liquid) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(1, delayMillis = 480))
-            else (androidx.compose.animation.slideInHorizontally(slide) { if (push) it else -it / 3 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)))
-                .togetherWith(androidx.compose.animation.slideOutHorizontally(slide) { if (push) -it / 3 else it } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)))
-            transform.apply { targetContentZIndex = if (push) 1f else 0f }
-        },
-        modifier = Modifier.fillMaxSize().onPlaced { container[0] = it }, label = "commentsPush",
-    ) { thread ->
-        val morph = if (liquid && thread != null) remember { PanelMorph().also { it.from = threadFrom[0] } } else null
-        if (morph != null) {
-            val leaving = transition.targetState == androidx.compose.animation.EnterExitState.PostExit
-            LaunchedEffect(leaving) { morph.run(!leaving) }
-        }
-        val state = if (thread != null) repliesState else listState
-        // Held for this thread, so its replies stay put while it slides away on Back (which clears them).
-        var held by remember(thread?.id) { mutableStateOf(c.replies) }
-        if (thread != null && c.thread?.id == thread.id && held != c.replies) held = c.replies
-        LaunchedEffect(thread?.id) { if (thread != null) repliesState.scrollToItem(0) }
-        val nearEnd by remember(state) { derivedStateOf { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= state.layoutInfo.totalItemsCount - 5 } == true } }
-        LaunchedEffect(nearEnd, c.continuation, c.repliesContinuation, thread?.id) { if (nearEnd) { if (thread != null) app.watch.loadMoreReplies() else app.watch.loadMoreComments() } }
-        LazyColumn(
-            state = state,
-            modifier = Modifier.fillMaxSize()
-                .then(if (morph != null) Modifier.liquidPanel(morph, palette.background, palette.background).graphicsLayer { alpha = smoothstep(0.35f, 0.9f, morph.progress()) } else Modifier)
-                .background(palette.background),
-            contentPadding = PaddingValues(bottom = 40.dp),
-        ) {
-            if (thread != null) {
-                item(key = "parent") { CommentRow(app, thread, palette, onReplies = null) }
-                item(key = "divider") { Box(Modifier.fillMaxWidth().height(0.5.dp).background(palette.divider)) }
-                val replies = held.distinctBy { it.id }
-                itemsIndexed(replies, key = { _, r -> "r" + r.id }) { i, r -> CommentRow(app, r, palette, onReplies = null, indent = true, separator = i < replies.lastIndex) }
-                if (c.loadingReplies) item { LoadingRow() }
-                return@LazyColumn
+private fun LazyListScope.threads(shown: List<Comment>, c: CommentsState, creator: String?, taps: CommentTaps, model: CommentsModel) {
+    shown.forEach { comment ->
+        val open = c.thread?.id == comment.id
+        item(key = comment.id, contentType = "comment") { CommentRow(comment, creator, open, taps, feedItem()) }
+        if (!open) return@forEach
+        items(c.replies, key = { "r" + it.id }, contentType = { "reply" }) { ReplyRow(it, creator, taps, feedItem()) }
+        when {
+            c.loadingReplies -> item(key = "replies-loading") { LoadingRow() }
+            c.repliesFailed -> item(key = "replies-failed") {
+                NoticeRow("Replies couldn't be loaded.", action = "Try again", onAction = { if (c.repliesContinuation != null) model.loadMoreReplies() else model.openReplies(comment) })
             }
-            if (c.sort.isNotEmpty()) item(key = "sort") { CommentSortRow(c.sort, palette, app.watch::sortComments) }
-            when {
-                c.loading && c.comments.isEmpty() -> items(6) { CommentSkeleton() }
-                c.error != null && c.comments.isEmpty() -> item {
-                    if (c.failed) MessageState(c.error!!, action = "Try again", onAction = app.watch::retryComments) else MessageState(c.error!!)
-                }
-                else -> {
-                    val comments = c.comments.distinctBy { it.id }
-                    itemsIndexed(comments, key = { _, it -> it.id }) { i, it ->
-                        Box(Modifier.onPlaced { co -> rows[it.id] = co }) { CommentRow(app, it, palette, onReplies = openReplies, separator = i < comments.lastIndex) }
-                    }
-                }
-            }
-            if (c.loadingMore) item { LoadingRow() }
+            c.repliesContinuation != null -> item(key = "replies-more") { SheetActions(listOf("More replies" to model::loadMoreReplies), Modifier.padding(start = REPLY_INDENT)) }
         }
     }
 }
 
-/**
- * One comment as a row of an iOS list: the avatar, the name in semibold with the time in grey,
- * the text, then quiet counts; replies as a tinted link. A hairline inset to the text separates rows.
- */
+private val FACE = 34.dp
+private val FACE_GAP = 12.dp
+private val REPLY_INDENT = FACE + FACE_GAP
+
+/** Looser than the app's running text: a comment is read among others, over glass. */
 @Composable
-internal fun CommentRow(app: AppState, comment: Comment, palette: ArtworkPalette, onReplies: ((Comment) -> Unit)?, indent: Boolean = false, separator: Boolean = false) {
-    val avatar = if (indent) 26.dp else 34.dp
-    val start = if (indent) 52.dp else PAGE_GUTTER
-    // The replies chip's 44dp target makes its line 16dp taller than the chip's 28; the space
-    // above and below it gives that back.
-    val hasReplies = onReplies != null && comment.replyCount > 0 && comment.repliesToken != null
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(start = start, end = PAGE_GUTTER, top = 14.dp, bottom = if (hasReplies) 4.dp else 12.dp)) {
-            // The avatar opens the channel; its 44dp target overhangs the drawn circle without moving anything.
-            Box(Modifier.size(avatar), contentAlignment = Alignment.Center) {
-                Avatar(comment.authorAvatar, avatar, name = comment.author, modifier = Modifier.clip(CircleShape))
-                comment.authorChannelId?.let { channelId ->
-                    Box(Modifier.requiredSize(44.dp).pressClickable(onClickLabel = "Open ${comment.author}'s channel") { app.openChannel(channelId) })
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                if (comment.pinned) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 3.dp)) {
-                        Icon(OrielIcons.Pin, null, tint = palette.onBackgroundVariant, modifier = Modifier.size(12.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Pinned", style = MaterialTheme.typography.labelMedium, color = palette.onBackgroundVariant)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        comment.author, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.W600),
-                        color = if (comment.isCreator) palette.background else palette.onBackground,
-                        modifier = (if (comment.isCreator) Modifier.clip(RoundedCornerShape(7.dp)).background(palette.onBackgroundVariant).padding(horizontal = 6.dp, vertical = 1.dp) else Modifier).weight(1f, fill = false),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (comment.verified) VerifiedBadge(palette.onBackgroundVariant)
-                    comment.published?.let { Text("  $it", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.W400), color = palette.onBackgroundVariant, maxLines = 1) }
-                }
-                Spacer(Modifier.height(3.dp))
-                ExpandableText(comment.text, style = MaterialTheme.typography.bodyLarge, color = palette.onBackground, collapsedLines = 5)
-                Spacer(Modifier.height(if (hasReplies) 1.dp else 9.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(OrielIcons.Like, "Likes", tint = palette.onBackgroundVariant, modifier = Modifier.size(16.dp))
-                    comment.likes?.let { Text(" $it", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.W500), color = palette.onBackgroundVariant) }
-                    Spacer(Modifier.width(20.dp))
-                    Icon(OrielIcons.Dislike, null, tint = palette.onBackgroundVariant, modifier = Modifier.size(16.dp))
-                    if (comment.hearted) Icon(OrielIcons.Heart, "Hearted by the creator", tint = HeartRed, modifier = Modifier.padding(start = 20.dp).size(15.dp))
-                    Spacer(Modifier.weight(1f))
-                    if (hasReplies && onReplies != null) {
-                        val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                        Row(
-                            Modifier
-                                .heightIn(min = 44.dp)
-                                .clickable(interaction, indication = null) { onReplies(comment) }
-                                .wrapContentHeight()
-                                .clip(CircleShape).background(palette.accent.copy(alpha = 0.12f))
-                                .indication(interaction, androidx.compose.foundation.LocalIndication.current)
-                                .padding(start = 11.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "${comment.replyCount} ${if (comment.replyCount == 1) "reply" else "replies"}",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.W600), color = palette.accent,
-                            )
-                            Icon(OrielIcons.Chevron, null, tint = palette.accent, modifier = Modifier.padding(start = 2.dp).size(13.dp))
-                        }
-                    }
-                }
-            }
+private fun commentStyle(): TextStyle = MaterialTheme.typography.bodyLarge.copy(lineHeight = 23.sp)
+
+/** The line from a comment down past its open replies, under its face. */
+@Composable
+private fun Modifier.thread(shown: Boolean, from: Dp): Modifier {
+    if (!shown) return this
+    val line = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f)
+    return drawBehind {
+        val x = (SHEET_GUTTER + FACE / 2).toPx().let { if (layoutDirection == LayoutDirection.Rtl) size.width - it else it }
+        drawLine(line, Offset(x, from.toPx()), Offset(x, size.height), 1.5.dp.toPx())
+    }
+}
+
+/** A comment: whose it is and when, its words, then how many liked it and its replies. */
+@Composable
+private fun CommentRow(comment: Comment, creator: String?, open: Boolean, taps: CommentTaps, modifier: Modifier) {
+    Row(modifier.fillMaxWidth().thread(open, from = 14.dp + FACE + 8.dp).padding(horizontal = SHEET_GUTTER).padding(top = 14.dp, bottom = 4.dp)) {
+        Face(comment, FACE, taps)
+        Column(Modifier.padding(start = FACE_GAP).weight(1f)) {
+            Author(comment, taps)
+            LinkedText(comment.text, taps.text, Modifier.padding(top = 3.dp), style = commentStyle(), foldAt = 8)
+            Reception(comment, creator, open, taps)
         }
-        if (separator) Box(Modifier.padding(start = start + avatar + 12.dp).fillMaxWidth().height(0.5.dp).background(palette.divider))
     }
 }
 
 @Composable
-internal fun CommentSkeleton() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 12.dp)) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            SkeletonLine(0.3f, height = 11.dp)
+private fun ReplyRow(reply: Comment, creator: String?, taps: CommentTaps, modifier: Modifier) {
+    Row(modifier.fillMaxWidth().thread(true, from = 0.dp).padding(start = SHEET_GUTTER + REPLY_INDENT, end = SHEET_GUTTER, top = 8.dp)) {
+        Face(reply, 24.dp, taps)
+        Column(Modifier.padding(start = 10.dp).weight(1f)) {
+            Author(reply, taps)
+            LinkedText(reply.text, taps.text, Modifier.padding(top = 2.dp), style = commentStyle(), foldAt = 8)
+            Reception(reply, creator, open = false, taps)
+        }
+    }
+}
+
+@Composable
+private fun Face(comment: Comment, size: Dp, taps: CommentTaps) = Avatar(
+    comment.authorAvatar, size, name = comment.author,
+    modifier = Modifier.clickable(null, TilePress, enabled = comment.authorChannelId != null) { comment.authorChannelId?.let(taps.onAuthor) }.clearAndSetSemantics { },
+)
+
+/** Who said it, marked when it's the video's own creator, and when. */
+@Composable
+private fun Author(comment: Comment, taps: CommentTaps) {
+    val quiet = quietInk()
+    val ink = MaterialTheme.colorScheme.onSurface
+    val channel = comment.authorChannelId
+    Row(
+        Modifier.heightIn(min = 22.dp).clickable(null, TilePress, enabled = channel != null, onClickLabel = "Open ${comment.author}'s channel") { channel?.let(taps.onAuthor) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (comment.pinned) Icon(OrielIcons.Pin, "Pinned", tint = quiet, modifier = Modifier.padding(end = 6.dp).size(13.dp))
+        Text(
+            comment.author, style = MaterialTheme.typography.titleSmall, color = ink,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).then(if (comment.isCreator) Modifier.background(veil(), CircleShape).padding(horizontal = 9.dp, vertical = 1.dp) else Modifier),
+        )
+        if (comment.verified) VerifiedBadge(quiet)
+        comment.published?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = quiet, maxLines = 1, modifier = Modifier.padding(start = 8.dp)) }
+    }
+}
+
+/** How it went down: its likes, the creator's heart, and its replies. */
+@Composable
+private fun Reception(comment: Comment, creator: String?, open: Boolean, taps: CommentTaps) {
+    val quiet = quietInk()
+    val replies = comment.replyCount > 0 && comment.repliesToken != null
+    if (comment.likes == null && !comment.hearted && !replies) return Spacer(Modifier.height(10.dp))
+    Row(Modifier.heightIn(min = if (replies) 44.dp else 34.dp), verticalAlignment = Alignment.CenterVertically) {
+        comment.likes?.let {
+            Icon(OrielIcons.Like, "Likes", tint = quiet, modifier = Modifier.size(16.dp))
+            Text(it, style = MaterialTheme.typography.labelLarge, color = quiet, modifier = Modifier.padding(start = 6.dp, end = 18.dp))
+        }
+        if (comment.hearted) Icon(OrielIcons.Heart, "${creator ?: "The creator"} liked this", tint = HeartRed, modifier = Modifier.padding(end = 18.dp).size(15.dp))
+        if (replies) RepliesButton(comment, open) { taps.onReplies(comment) }
+    }
+}
+
+@Composable
+private fun RepliesButton(comment: Comment, open: Boolean, onClick: () -> Unit) {
+    val haptics = rememberHaptics()
+    val turn = animateFloatAsState(if (open) -90f else 90f, motion(Sp.Snappy.unit), label = "replies")
+    Row(
+        Modifier.heightIn(min = 44.dp).clickable(null, TilePress, role = Role.Button) { haptics.play(Haptic.Tap); onClick() }.padding(end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val replies = if (comment.replyCount == 1) "1 reply" else "${comment.replyCount} replies"
+        Text(if (open) "Hide replies" else replies, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+        Icon(OrielIcons.Chevron, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(start = 6.dp).size(12.dp).graphicsLayer { rotationZ = turn.value })
+    }
+}
+
+@Composable
+private fun CommentSkeleton() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = SHEET_GUTTER, vertical = 14.dp)) {
+        Box(Modifier.size(FACE).clip(CircleShape).shimmer())
+        Column(Modifier.padding(start = FACE_GAP).weight(1f)) {
+            SkeletonLine(0.35f, height = 11.dp)
+            Spacer(Modifier.height(12.dp))
+            SkeletonLine(0.95f)
             Spacer(Modifier.height(8.dp))
-            SkeletonLine(0.9f)
-            Spacer(Modifier.height(6.dp))
             SkeletonLine(0.6f)
         }
     }

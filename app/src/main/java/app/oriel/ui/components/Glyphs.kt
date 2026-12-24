@@ -1,7 +1,6 @@
 package app.oriel.ui.components
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -40,40 +39,20 @@ internal object Glyphs {
         "M${x + r} ${y}H${x + w - r}A$r $r 0 0 1 ${x + w} ${y + r}V${y + h - r}A$r $r 0 0 1 ${x + w - r} ${y + h}H${x + r}A$r $r 0 0 1 $x ${y + h - r}V${y + r}A$r $r 0 0 1 ${x + r} ${y}Z"
     private fun circ(cx: Float, cy: Float, r: Float) = "M${cx + r} ${cy}A$r $r 0 1 1 ${cx - r} ${cy}A$r $r 0 1 1 ${cx + r} ${cy}Z"
 
-    // The control pane's glyphs: one weight, one grid, so a page of tiles reads as one set.
-    val LineVideo = glyph("video", rr(3f, 6f, 18f, 12f, 3f), "M10 9.5V14.5L14.5 12Z")
-    val LinePlay = glyph("play", "M7.5 5.2V18.8L18.8 12Z")
     val LinePeople = glyph("people", circ(9f, 9f, 3.2f), "M3 19C3.6 15.6 6 14 9 14S14.4 15.6 15 19", "M16 6.2A3 3 0 0 1 16 11.8", "M18 14.5C19.7 15.2 20.7 16.7 21 19")
-    val LineDrop = glyph("drop", "M12 3C16 7.5 18 10.5 18 13.5A6 6 0 0 1 6 13.5C6 10.5 8 7.5 12 3Z")
     val LineLock = glyph("lock", rr(5f, 11f, 14f, 9f, 2.5f), "M8 11V8A4 4 0 0 1 16 8V11")
-    val LineGlobe = glyph("globe", circ(12f, 12f, 9f), "M3 12H21", "M12 3C15 6.2 15 17.8 12 21", "M12 3C9 6.2 9 17.8 12 21")
-    val LineUpDown = glyph("upDown", "M8 9.5L12 5.5L16 9.5", "M8 14.5L12 18.5L16 14.5")
-    val LineInfo = glyph("info", circ(12f, 12f, 9f), "M12 11V16.5", "M12 7.6V7.7")
-    val LineHeadphones = glyph("headphones", "M4 15V12A8 8 0 0 1 20 12V15", rr(3f, 14f, 4.5f, 6f, 1.5f), rr(16.5f, 14f, 4.5f, 6f, 1.5f))
-    val LinePip = glyph("pip", rr(3f, 5f, 18f, 14f, 3f), rr(12f, 11.5f, 6.5f, 5f, 1f))
-    val LineNext = glyph("next", "M6 5.5V18.5L15.5 12Z", "M18.5 5.5V18.5")
-    val LineClock = glyph("clock", circ(12f, 12f, 9f), "M12 7V12.5L15.5 14.5")
-    val LineCaptions = glyph("captions", rr(3f, 5.5f, 18f, 13f, 3f), "M10.5 10.5A2 2 0 1 0 10.5 13.5", "M16.5 10.5A2 2 0 1 0 16.5 13.5")
-    val LineGauge = glyph("gauge", "M4 16A8 8 0 1 1 20 16", "M12 16L16 11")
-    val LineShield = glyph("shield", "M12 3L19.5 6V11.5C19.5 16 16.5 19.2 12 21C7.5 19.2 4.500 16 4.500 11.5V6Z")
-    val LineSearch = glyph("search", circ(11f, 11f, 6.5f), "M16 16L20.5 20.5")
-    val LineMoon = glyph("moon", "M20 14.5A8.5 8.5 0 0 1 9.5 4A8.5 8.5 0 1 0 20 14.5Z")
-    val LineTrash = glyph("trash", "M5 7H19", "M10 7V4.500H14V7", "M7 7L8 19.500H16L17 7")
-    val LineSync = glyph("sync", "M19 8A8 8 0 0 0 4.500 10", "M5 16A8 8 0 0 0 19.500 14", "M19 4V8H15", "M5 20V16H9")
+    // The feed's three layouts, as they look; and the player's own line glyphs.
+    val LayoutLarge = glyph("layoutLarge", rr(4f, 4f, 16f, 7f, 2f), rr(4f, 13.5f, 16f, 6.5f, 2f))
+    val LayoutMixed = glyph("layoutMixed", rr(4f, 4f, 16f, 7f, 2f), rr(4f, 13.5f, 6.8f, 6.5f, 2f), rr(13.2f, 13.5f, 6.8f, 6.5f, 2f))
+    val LayoutCompact = glyph("layoutCompact", rr(4f, 4.5f, 6f, 4f, 1.2f), "M13.5 6.5H20", rr(4f, 10.2f, 6f, 4f, 1.2f), "M13.5 12.2H20", rr(4f, 15.9f, 6f, 4f, 1.2f), "M13.5 17.9H20")
+    val SeekBack = glyph("seekBack", "M4.6 9.2A8.3 8.3 0 1 1 3.7 13", "M4.3 4.6V9.4H9.1")
+    val SeekForward = glyph("seekForward", "M19.4 9.2A8.3 8.3 0 1 0 20.3 13", "M19.7 4.6V9.4H14.9")
+    val LoopOne = glyph(
+        "loop", "M4 11.5V10.5A3.5 3.5 0 0 1 7.5 7H19.5", "M16.7 4.2L19.5 7L16.7 9.8",
+        "M20 12.5V13.5A3.5 3.5 0 0 1 16.5 17H4.5", "M7.3 14.2L4.5 17L7.3 19.8",
+    )
+    val LineUnlock = glyph("unlock", rr(5f, 11f, 14f, 9f, 2.5f), "M8 11V8A4 4 0 0 1 15.6 6.3")
     val LineSignOut = glyph("signOut", "M14 5H7A2 2 0 0 0 5 7V17A2 2 0 0 0 7 19H14", "M11 12H20", "M17 8.500L20.500 12L17 15.500", autoMirror = true)
-    val LineBug = glyph("bug", rr(8f, 8f, 8f, 11f, 4f), "M9.500 5L11 8", "M14.500 5L13 8", "M4 12H8", "M16 12H20", "M5 18L8 16.500", "M19 18L16 16.500")
-    val LineBox = glyph("box", rr(4f, 5f, 16f, 14f, 3f), "M4 10H20")
-    val LineSliders = glyph("sliders", "M4 7H11", "M15 7H20", "M4 17H8", "M12 17H20", circ(13f, 7f, 2f), circ(10f, 17f, 2f))
-    val LineQueue = glyph("queue", "M4 7H16", "M4 12H16", "M4 17H11", "M15.500 14.500V19.500L19.500 17Z")
-    val LineDataSaver = glyph("dataSaver", "M12 4V15", "M7.500 11L12 15.500L16.500 11", "M5 20H19")
-    val LineBadge = glyph("badge", "M12 3L14.200 5.200H17.300L17.300 8.300L19.500 10.500L17.300 12.700V15.800H14.200L12 18L9.800 15.800H6.700V12.700L4.500 10.500L6.700 8.300V5.200H9.800Z", "M9.300 10.600L11.200 12.500L14.800 8.900")
-    val LineMotion = glyph("motion", "M3 12C5.500 7 8 7 10.500 12S15.500 17 18 12S20.500 9 21 9")
-    val LineLayers = glyph("layers", "M12 4L20 8.500L12 13L4 8.500Z", "M4 13L12 17.500L20 13")
-    val LineBell = glyph("bell", "M6 16.5V11A6 6 0 0 1 18 11V16.5L19.5 18.5H4.5Z", "M10 20.7A2.2 2.2 0 0 0 14 20.7")
-    val LineHistory = glyph("history", "M4.5 12A7.5 7.5 0 1 0 6.9 6.5", "M4.5 4.5V8H8", "M12 8V12.2L14.8 14")
-    val LineThumb = glyph("thumb", rr(4f, 10.5f, 4f, 9f, 1f), "M8 10.5L11.4 4.6A1.9 1.9 0 0 1 14.9 5.9L14.3 9.3H18.2A1.8 1.8 0 0 1 19.95 11.5L18.65 17.9A1.9 1.9 0 0 1 16.8 19.5H8")
-    val LineDoc = glyph("doc", rr(6f, 3.5f, 12f, 17f, 2.5f), "M9.5 9H14.5", "M9.5 12.5H14.5", "M9.5 16H12.5")
-    val LineRefresh = glyph("refresh", "M13 3L5 13.500H11L10 21L18 10.500H12Z")
 
     // square.and.arrow.up
     val Share = glyph(
@@ -112,53 +91,38 @@ internal object Glyphs {
     val Chevron = glyph("chevron", "M9.5 5.5L16 12L9.5 18.5", stroke = 2.1f, autoMirror = true)
     val Xmark = glyph("xmark", "M6.8 6.8L17.2 17.2", "M17.2 6.8L6.8 17.2", stroke = 2.6f)
 
-    // ---- tab bar: line glyphs, and filled ones for the chosen tab ----
+    // ---- tab bar ----
 
-    /**
-     * A glyph of mixed parts, for the filled tab icons: [solid] parts are filled and stroked,
-     * [lines] only stroked, and [cutouts] filled even-odd without a stroke, so the holes in
-     * them (a door, a play triangle, a person) show the bar through.
-     */
-    private fun parts(name: String, solid: List<String> = emptyList(), lines: List<String> = emptyList(), cutouts: List<String> = emptyList()): ImageVector =
+    /** A glyph of [solid] parts, filled and stroked, among [lines]. */
+    private fun parts(name: String, solid: List<String>, lines: List<String>): ImageVector =
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-            fun add(d: String, fill: Boolean, stroke: Boolean, evenOdd: Boolean = false) = addPath(
+            fun add(d: String, fill: Boolean) = addPath(
                 PathParser().parsePathString(d).toNodes(),
-                pathFillType = if (evenOdd) PathFillType.EvenOdd else PathFillType.NonZero,
                 fill = if (fill) SolidColor(Color.Black) else null,
-                stroke = if (stroke) SolidColor(Color.Black) else null,
+                stroke = SolidColor(Color.Black),
                 strokeLineWidth = STROKE,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             )
-            solid.forEach { add(it, fill = true, stroke = true) }
-            lines.forEach { add(it, fill = false, stroke = true) }
-            cutouts.forEach { add(it, fill = true, stroke = false, evenOdd = true) }
+            solid.forEach { add(it, fill = true) }
+            lines.forEach { add(it, fill = false) }
         }.build()
 
     private const val ROOF = "M3 11.2L12 3.6L21 11.2"
 
-    // house, house.fill: the door a notch in the filled one
+    // house
     val Home = glyph(
         "house", ROOF,
         "M5.4 9.6V19.2C5.4 20 6 20.6 6.8 20.6H17.2C18 20.6 18.6 20 18.6 19.2V9.6",
         "M9.8 20.6V15.6C9.8 15 10.2 14.6 10.8 14.6H13.2C13.8 14.6 14.2 15 14.2 15.6V20.6",
     )
-    val HomeFilled = parts(
-        "house.fill",
-        solid = listOf("M12 4.6L18.6 10.2V19.2C18.6 20 18 20.6 17.2 20.6H14.6V15.8C14.6 15 14 14.4 13.2 14.4H10.8C10 14.4 9.4 15 9.4 15.8V20.6H6.8C6 20.6 5.4 20 5.4 19.2V10.2Z"),
-        lines = listOf(ROOF),
-    )
-
-    private const val BOLT = "M13.4 2.8L5.4 13.4H11.6L10.6 21.2L18.6 10.6H12.4Z"
-
-    // bolt, bolt.fill
-    val Bolt = glyph("bolt", BOLT)
-    val BoltFilled = glyph("bolt.fill", BOLT, filled = true)
+    /** A tall picture that plays. */
+    val Short = glyph("short", rr(5.6f, 3f, 12.8f, 18f, 3.8f), "M10.3 9V15L15 12Z")
 
     private const val STACK_NEAR = "M5.6 6.2H18.4"
     private const val STACK_FAR = "M7.6 3.4H16.4"
 
-    // play.rectangle.stack, and its fill with the play knocked out
+    // play.rectangle.stack
     val Subscriptions = parts(
         "play.rectangle.stack",
         solid = listOf("M10.6 12.6V17.4L14.6 15Z"),
@@ -167,27 +131,10 @@ internal object Glyphs {
             STACK_NEAR, STACK_FAR,
         ),
     )
-    val SubscriptionsFilled = parts(
-        "play.rectangle.stack.fill",
-        lines = listOf(STACK_NEAR, STACK_FAR),
-        cutouts = listOf(
-            "M5.6 8.15H18.4A2.85 2.85 0 0 1 21.25 11V19A2.85 2.85 0 0 1 18.4 21.85H5.6A2.85 2.85 0 0 1 2.75 19V11A2.85 2.85 0 0 1 5.6 8.15Z " +
-                "M10.2 12V18L15.2 15Z",
-        ),
-    )
-
-    // person.crop.circle, and its fill with the person knocked out
+    // person.crop.circle
     val Person = glyph(
         "person.crop.circle", CIRCLE,
         "M15.3 9.8A3.3 3.3 0 1 1 8.7 9.8A3.3 3.3 0 1 1 15.3 9.8Z",
         "M5.9 18.3C7.3 16.3 9.5 15.2 12 15.2C14.5 15.2 16.7 16.3 18.1 18.3",
-    )
-    val PersonFilled = parts(
-        "person.crop.circle.fill",
-        cutouts = listOf(
-            "M21.85 12A9.85 9.85 0 1 1 2.15 12A9.85 9.85 0 1 1 21.85 12Z " +
-                "M15.4 9.8A3.4 3.4 0 1 1 8.6 9.8A3.4 3.4 0 1 1 15.4 9.8Z " +
-                "M6.94 17.4C8.1 15.8 9.9 14.9 12 14.9C14.1 14.9 15.9 15.8 17.06 17.4A7.4 7.4 0 0 1 6.94 17.4Z",
-        ),
     )
 }

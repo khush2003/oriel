@@ -28,6 +28,7 @@ each under its own licence; full texts are in `LICENSES/` or linked.
 | Font | Where | Licence |
 |---|---|---|
 | [Inter](https://github.com/rsms/inter), Copyright 2016 The Inter Project Authors | `app/src/main/res/font/inter.ttf` (unmodified) | SIL Open Font License 1.1 (`LICENSES/OFL-1.1-Inter.txt`) |
+| [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), Copyright 2021 The Hanken Grotesk Project Authors | `app/src/main/res/font/hanken_grotesk.ttf` (unmodified) | SIL Open Font License 1.1 (`LICENSES/OFL-1.1-HankenGrotesk.txt`) |
 
 ## Data and services
 

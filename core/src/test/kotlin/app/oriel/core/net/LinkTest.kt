@@ -1,0 +1,73 @@
+package app.oriel.core.net
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** What happens when an answer is late, never comes, or fails. No network: the sends are invented. */
+class LinkTest {
+    private val stalls = AtomicInteger()
+    private val link = Link(deadlineMs = 600, patience = 60L..120L, onStall = { stalls.incrementAndGet() })
+
+    @Test fun aPromptAnswerIsAskedForOnce() = runBlocking {
+        val sent = AtomicInteger()
+        val a = link.ask(again = true) { _, begun -> sent.incrementAndGet(); begun(); Answer(200, null, "first") }
+        assertEquals("first", a.text)
+        assertEquals(1, sent.get())
+        assertEquals(0, stalls.get())
+    }
+
+    @Test fun aSilentConnectionIsRacedByAFreshOne() = runBlocking {
+        val gone = CompletableDeferred<Unit>()
+        val a = link.ask(again = true) { spare, begun ->
+            if (!spare) try { awaitCancellation() } finally { gone.complete(Unit) }
+            begun()
+            Answer(200, null, "spare")
+        }
+        assertEquals("spare", a.text)
+        assertTrue(gone.isCompleted, "the silent one is let go")
+        assertEquals(1, stalls.get())
+        assertTrue(link.answering.value)
+    }
+
+    @Test fun anAnswerThatHasBegunIsLeftToFinish() = runBlocking {
+        val sent = AtomicInteger()
+        val a = link.ask(again = true) { _, begun -> sent.incrementAndGet(); begun(); delay(900); Answer(200, null, "slow line") }
+        assertEquals("slow line", a.text)
+        assertEquals(1, sent.get())
+    }
+
+    @Test fun aWriteIsNeverSentTwice() = runBlocking {
+        val sent = AtomicInteger()
+        assertFailsWith<IOException> { link.ask(again = false) { _, _ -> sent.incrementAndGet(); awaitCancellation() } }
+        assertEquals(1, sent.get())
+        assertFalse(link.answering.value)
+        assertEquals(Pace.SLOW, link.pace)
+    }
+
+    @Test fun theOtherIsWaitedForWhenOneFails() = runBlocking {
+        val a = link.ask(again = true) { spare, begun ->
+            if (spare) throw IOException("no route")
+            delay(200)
+            begun()
+            Answer(200, null, "first after all")
+        }
+        assertEquals("first after all", a.text)
+    }
+
+    @Test fun answeringComesBackWithTheNextAnswer() = runBlocking {
+        assertFailsWith<IOException> { link.ask(again = true) { _, _ -> throw IOException("down") } }
+        assertFalse(link.answering.value)
+        link.ask(again = true) { _, begun -> begun(); Answer(200, null, "") }
+        assertTrue(link.answering.value)
+        assertEquals(Pace.FAST, link.pace)
+    }
+}

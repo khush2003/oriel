@@ -19,7 +19,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -70,6 +69,7 @@ import kotlinx.coroutines.withContext
 class PlaybackService : MediaLibraryService() {
     private val scope = MainScope()
     private lateinit var player: ExoPlayer
+    private lateinit var ready: ReadyVideos
     private lateinit var session: MediaLibrarySession
     lateinit var queue: QueueController
         private set
@@ -108,21 +108,15 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         val graph = applicationContext.graph
-        player = ExoPlayer.Builder(this)
-            .setRenderersFactory(DefaultRenderersFactory(this).setEnableDecoderFallback(true))
-            .setMediaSourceFactory(OrielMediaSourceFactory(graph.dataSources.playback, graph.dataSources.live, graph.adaptive.dataSource, graph::audioPreference) { graph.settings.lowAudio(graph.network.metered.value) })
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setLoadControl(Abr.loadControl())
-            .setBandwidthMeter(graph.abr.meter)
-            .setTrackSelector(graph.abr.trackSelector(this))
-            .setSeekBackIncrementMs(10_000)
-            .setSeekForwardIncrementMs(10_000)
-            .build()
+        ready = ReadyVideos(this, graph)
+        player = ready.player.apply {
+            setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            setHandleAudioBecomingNoisy(true)
+            setWakeMode(C.WAKE_MODE_NETWORK)
+        }
         player.addListener(listener)
 
-        queue = QueueController(player, graph, scope)
+        queue = QueueController(player, graph, scope, ready)
         reporter = WatchReporter(graph)
 
         session = MediaLibrarySession.Builder(this, player, callback)
@@ -158,6 +152,7 @@ class PlaybackService : MediaLibraryService() {
             reporter.drain(REPORT_DRAIN_MS)
             player.stop()
             player.clearMediaItems()
+            ready.clear()
         }
 
         override fun arrived() {
@@ -219,7 +214,7 @@ class PlaybackService : MediaLibraryService() {
         queue.saveNow()
         reporter.close()
         session.release()
-        player.release()
+        ready.close()
         scope.cancel()
         super.onDestroy()
     }
@@ -274,6 +269,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
+                ready.release()
                 // Playing again: earlier failures of this video were got past, and don't count toward
                 // giving up; and the client that resolved it is known to work right now.
                 player.currentMediaItem?.mediaId?.let {
@@ -374,6 +370,7 @@ class PlaybackService : MediaLibraryService() {
     // ---- errors ----------------------------------------------------------------------------
 
     private fun handleError(error: PlaybackException) {
+        ready.release()
         val graph = applicationContext.graph
         val mediaId = player.currentMediaItem?.mediaId
         val causes = generateSequence(error.cause) { it.cause }.toList()
@@ -526,6 +523,7 @@ class PlaybackService : MediaLibraryService() {
         val graph = applicationContext.graph
         precacheJob?.cancel()
         prefetchWaiting = false
+        player.preloadConfiguration = ExoPlayer.PreloadConfiguration.DEFAULT
         if (!graph.settings.current.prefetching || player.mediaItemCount == 0) return
         prefetchWaiting = true
         precacheJob = scope.launch {
@@ -536,9 +534,10 @@ class PlaybackService : MediaLibraryService() {
             val next = player.getMediaItemAt(index)
             val kind = MediaItems.kind(next)
             if (kind == MediaItems.KIND_HLS) return@launch
-            // Auto plays the HLS ladder: warm the manifest it will ask for, so Next starts at once.
+            // Auto plays the HLS ladder: its manifest, then its opening where data is free, so Next starts at once.
             if (kind == MediaItems.KIND_ABR) {
                 withContext(Dispatchers.IO) { runCatching { graph.yt.adaptiveManifest(next.mediaId) } }
+                if (!graph.network.metered.value) player.preloadConfiguration = ExoPlayer.PreloadConfiguration(NEXT_OPENING_US)
                 return@launch
             }
             val height = MediaItems.height(next)
@@ -686,6 +685,7 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         const val ACTION_LIKE = "oriel.LIKE"
+        private const val NEXT_OPENING_US = 5_000_000L
         private val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
 
         /**

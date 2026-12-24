@@ -19,19 +19,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.layout.positionInWindow
-import kotlinx.coroutines.launch
-import androidx.compose.ui.node.invalidateDraw
-import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.oriel.ui.theme.LocalReduceAnimation
+import kotlinx.coroutines.launch
 
 // ---- skeletons -----------------------------------------------------------------------------
 
@@ -42,6 +43,8 @@ import app.oriel.ui.theme.LocalReduceAnimation
  * bone on its own clock. Draw-only: it never recomposes.
  */
 fun Modifier.shimmer(): Modifier = composed {
+    val arrival = LocalArrival.current
+    SideEffect { arrival.awaited = true }
     val base = MaterialTheme.colorScheme.surfaceVariant
     if (LocalReduceAnimation.current) return@composed background(base)
     background(base).then(ShimmerElement(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.16f)))
@@ -91,17 +94,22 @@ private val TitleWidths = floatArrayOf(0.68f, 0.46f, 0.58f, 0.74f, 0.52f)
 private val SubtitleWidths = floatArrayOf(0.34f, 0.44f, 0.27f, 0.38f, 0.31f)
 
 @Composable
-fun VideoCardSkeleton(index: Int) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = PAGE_GUTTER, vertical = 10.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(CARD_CORNER)).shimmer())
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.padding(start = 2.dp)) {
-            Column(Modifier.weight(1f)) {
-                Box(Modifier.fillMaxWidth(TitleWidths[index % 5] + 0.2f).height(14.dp).clip(RoundedCornerShape(4.dp)).shimmer())
-                Spacer(Modifier.height(7.dp))
-                Box(Modifier.fillMaxWidth(SubtitleWidths[index % 5] + 0.15f).height(11.dp).clip(RoundedCornerShape(4.dp)).shimmer())
-            }
+fun VideoCardSkeleton(index: Int, modifier: Modifier = Modifier, size: CardSize = CardSize.LARGE) {
+    val lines = @Composable {
+        Column(Modifier.padding(12.dp)) {
+            Box(Modifier.fillMaxWidth(TitleWidths[index % 5] + 0.2f).height(14.dp).clip(RoundedCornerShape(4.dp)).shimmer())
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth(SubtitleWidths[index % 5] + 0.15f).height(11.dp).clip(RoundedCornerShape(4.dp)).shimmer())
+            if (size == CardSize.HALF) Spacer(Modifier.height(24.dp))
         }
+    }
+    val card = modifier.fillMaxWidth().clip(RoundedCornerShape(CARD_CORNER)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+    if (size == CardSize.ROW) Row(card, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.fillMaxWidth(0.43f).aspectRatio(16f / 9f).shimmer())
+        lines()
+    } else Column(card) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).shimmer())
+        lines()
     }
 }
 

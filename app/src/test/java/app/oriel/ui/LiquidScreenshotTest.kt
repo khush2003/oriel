@@ -7,28 +7,42 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.TestApp
+import app.oriel.core.model.ChannelRef
+import app.oriel.core.model.Chip
 import app.oriel.core.model.Feed
+import app.oriel.core.model.SearchPage
+import app.oriel.core.model.Shelf
+import app.oriel.core.model.ShelfKind
+import app.oriel.core.model.ShortInfo
 import app.oriel.data.ThemeMode
 import app.oriel.playback.PlayerConnection
 import app.oriel.ui.navigation.HistoryRoute
 import app.oriel.ui.navigation.HomeRoute
+import app.oriel.ui.navigation.SearchRoute
 import app.oriel.ui.navigation.SettingsRoute
+import app.oriel.ui.navigation.ShortsRoute
+import app.oriel.ui.screens.SearchModel
+import app.oriel.ui.screens.ShortsModel
 import app.oriel.ui.theme.OrielTheme
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.flow.first
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -261,5 +275,104 @@ class LiquidScreenshotTest {
         capture("83_liquid_back_swipe_committing")
         settle()
         assertTrue("popped to Home", state.nav.currentBackStackEntry!!.destination.hasRoute(HomeRoute::class))
+    }
+
+    private val results = SearchPage(Feed(
+        shelves = listOf(Shelf(items = listOf(Fixtures.subscriptions[0]) + Fixtures.videos.take(6), kind = ShelfKind.FEED)),
+        chips = listOf(Chip("All", selected = true), Chip("Videos", "videos"), Chip("Shorts", "shorts"), Chip("Live", "live")),
+    ))
+
+    @After fun clear() { SearchModel.previewPage = null }
+
+    @Test fun search() {
+        listOf("lighthouse", "night train", "bread recipe").forEach(graph.library::addSearch)
+        start(playing = false, setup = { it.navigate(SearchRoute()) })
+        settle(8)
+        capture("90_search")
+        rule.onNode(hasSetTextAction()).performTextInput("cab")
+        settle(8)
+        capture("91_search_typing")
+    }
+
+    @Test fun searchLight() {
+        listOf("lighthouse", "night train", "bread recipe").forEach(graph.library::addSearch)
+        start(ThemeMode.LIGHT, playing = false, setup = { it.navigate(SearchRoute()) })
+        settle(8)
+        capture("90_search_light")
+    }
+
+    @Test fun searchResults() {
+        SearchModel.previewPage = results
+        start(playing = false, setup = { it.navigate(SearchRoute("cabin")) })
+        settle(8)
+        capture("92_search_results")
+    }
+
+    /** The page a video is on, its description opened over it, with a notice risen over the dock. */
+    @Test fun watchPage() {
+        start(setup = { it.sheet.progress.snapTo(1f) })
+        rule.onNode(hasText("About", substring = true)).performClick()
+        settle(8)
+        capture("93_watch_more")
+        rule.runOnUiThread { state.notice("Added to queue", "Undo") {} }
+        settle(5)
+        capture("94_notice")
+    }
+
+    @Test fun comments() {
+        start(setup = { it.sheet.progress.snapTo(1f) })
+        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
+        settle(8)
+        capture("95_comments")
+        rule.onAllNodes(hasText("replies", substring = true)).onFirst().performClick()
+        settle(8)
+        capture("95_comments_replies")
+    }
+
+    @Test fun aboutLight() {
+        start(ThemeMode.LIGHT, setup = { it.sheet.progress.snapTo(1f) })
+        settle(6)
+        capture("93_watch_light")
+        rule.onNode(hasText("About", substring = true)).performClick()
+        settle(8)
+        capture("93_about_light")
+    }
+
+    @Test fun shortsWall() {
+        ShortsModel.previewInfo = Fixtures.shorts.associate { it.id to ShortInfo(it.id, it.title, ChannelRef("Harbor Workshop", "UCfixture0"), likeCount = "12K") }
+        try {
+            start(playing = false, setup = { it.navigate(ShortsRoute()) })
+            settle(8)
+            capture("97_shorts_wall")
+        } finally {
+            ShortsModel.previewInfo = emptyMap()
+        }
+    }
+
+    /** A long title is one line over the picture until it's tapped, on a common tall phone. */
+    @Config(qualifiers = "w360dp-h800dp-xhdpi")
+    @Test fun shortsLongTitle() {
+        val short = Fixtures.shorts[0]
+        val title = "How to fold a whole week of fresh pasta in one minute, with only a rolling pin and a lot of flour #pasta #kitchen"
+        ShortsModel.previewInfo = mapOf(short.id to ShortInfo(short.id, title, ChannelRef("Harbor Workshop", "UCfixture0"), likeCount = "12K", commentsCount = "318", commentsToken = "fixture"))
+        try {
+            start(playing = false, setup = { it.navigate(ShortsRoute(startId = short.id)) })
+            settle(24)
+            capture("98_short_title")
+            val line = rule.onNode(hasText("How to fold", substring = true)).fetchSemanticsNode().size.height
+            rule.onNode(hasText("How to fold", substring = true)).performClick()
+            settle(8)
+            assertTrue("the title opened", rule.onNode(hasText("How to fold", substring = true)).fetchSemanticsNode().size.height > line * 2)
+            capture("98_short_title_open")
+        } finally {
+            ShortsModel.previewInfo = emptyMap()
+        }
+    }
+
+    @Test fun homeNoticeAndMenu() {
+        start(playing = false)
+        rule.runOnUiThread { state.notice("Saved to Watch later", "Undo") {} }
+        settle(5)
+        capture("96_home_notice")
     }
 }

@@ -1,10 +1,5 @@
 package app.oriel.ui.screens
 
-import androidx.compose.runtime.mutableIntStateOf
-import app.oriel.core.model.ShortSound
-import app.oriel.core.model.SoundPage
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +22,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,15 +36,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.oriel.ui.components.ActivityIndicator
-import app.oriel.ui.components.LocalSheetClose
-import app.oriel.ui.components.OrielSheet
+import app.oriel.core.model.ShortSound
+import app.oriel.core.model.SoundPage
 import app.oriel.ui.AppState
+import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.LoadingRow
-import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.LocalSheetClose
 import app.oriel.ui.components.MessageState
+import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.OrielSheet
 import app.oriel.ui.components.PAGE_GUTTER
 import app.oriel.ui.components.RemoteImage
+import app.oriel.ui.theme.CardPress
 import app.oriel.util.Thumbnails
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -115,7 +116,7 @@ internal fun SoundSheet(app: AppState, sound: ShortSound, onDismiss: () -> Unit)
                 ) {
                     items(p.shorts.size, key = { p.shorts[it].id }) { i ->
                         val v = p.shorts[i]
-                        Box(Modifier.aspectRatio(9f / 16f).clip(RoundedCornerShape(10.dp)).clickable { close { app.openShort(v) } }) {
+                        Box(Modifier.aspectRatio(9f / 16f).clickable(null, CardPress) { close { app.openShort(v) } }.clip(RoundedCornerShape(10.dp))) {
                             RemoteImage(v.thumbnail ?: Thumbnails.short(v), Modifier.fillMaxSize(), RoundedCornerShape(10.dp), border = false)
                             Box(Modifier.fillMaxWidth().fillMaxHeight(0.35f).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))))
                             v.viewsText?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)) }

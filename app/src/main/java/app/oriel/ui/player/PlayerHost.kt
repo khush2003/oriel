@@ -1,100 +1,93 @@
 package app.oriel.ui.player
 
-import app.oriel.ui.LocalWindowLayout
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import app.oriel.ui.theme.animatedBackground
-import app.oriel.ui.theme.PlayerSpring
-import app.oriel.ui.theme.SheetSpring
-import app.oriel.ui.theme.DropletShape
-import app.oriel.ui.theme.Sp
-import app.oriel.ui.theme.gooEffect
-import app.oriel.ui.theme.goo
-import app.oriel.ui.theme.metaballNeck
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import app.oriel.ui.theme.SmoothedVelocity
-import app.oriel.ui.theme.project
-import app.oriel.ui.theme.midFlight
-import app.oriel.ui.theme.smoothstep
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.animation.core.VectorConverter
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import app.oriel.ui.theme.LocalReduceAnimation
-import app.oriel.ui.theme.LocalLiquidMotion
-import androidx.compose.runtime.SideEffect
-import app.oriel.ui.theme.motion
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import app.oriel.data.MiniPlayer
 import app.oriel.ui.AppState
+import app.oriel.ui.LocalWindowLayout
 import app.oriel.ui.VideoHandoff
-import app.oriel.ui.components.OrielIcons
-import app.oriel.ui.components.TopBarContentHeight
 import app.oriel.ui.components.TAB_BAR_HEIGHT
+import app.oriel.ui.components.TopBarContentHeight
 import app.oriel.ui.components.floatingBarInsets
+import app.oriel.ui.components.toPx
+import app.oriel.ui.glass.LocalAppBackdrop
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
-import app.oriel.ui.theme.rememberArtworkPalette
+import app.oriel.ui.screens.collectSlice
+import app.oriel.ui.theme.DropletShape
+import app.oriel.ui.theme.LocalLiquidMotion
+import app.oriel.ui.theme.LocalReduceAnimation
+import app.oriel.ui.theme.PlayerSpring
+import app.oriel.ui.theme.SheetSpring
+import app.oriel.ui.theme.SmoothedVelocity
+import app.oriel.ui.theme.Sp
+import app.oriel.ui.theme.animatedBackground
+import app.oriel.ui.theme.midFlight
+import app.oriel.ui.theme.motion
+import app.oriel.ui.theme.project
+import app.oriel.ui.theme.smoothstep
+import app.oriel.ui.theme.themePalette
 import app.oriel.util.Thumbnails
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private val PIP_MAX_WIDTH = 232.dp
 private val PIP_MARGIN = 12.dp
-private val PIP_CORNER = 14.dp
+internal val PIP_CORNER = 14.dp
 /** How small a pinch can make the window, relative to its default size. */
 private const val PIP_MIN_SCALE = 0.7f
-
-/** A spring can carry the picture above its rest position; that displacement isn't a radius. */
-internal fun fullscreenPullCorner(pull: Float, maxCorner: Float): Float =
-    (pull / 6f).coerceIn(0f, maxCorner)
 
 /** The deceleration a throw is projected with to pick the corner it lands in (about 0.2 s of its speed). */
 private const val PIP_THROW_RATE = 0.995f
@@ -144,7 +137,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptics = rememberHaptics()
-    val palette = rememberArtworkPalette(Thumbnails.frame(video.id, 320))
+    val palette = themePalette()
     val videoSize by connection.videoSize.collectAsState()
     var settingsOpen by remember { mutableStateOf(false) }
     var chaptersOpen by remember { mutableStateOf(false) }
@@ -178,6 +171,9 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
     val liquid = LocalLiquidMotion.current && !LocalReduceAnimation.current
     SideEffect { sheet.liquid = liquid }
     val liquidNow by rememberUpdatedState(liquid)
+    // Collapsed, it is a bar on the dock, or a window floating free of it.
+    val inBar by app.graph.settings.state.collectSlice { it.miniPlayer == MiniPlayer.BAR }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     fun pipZoneSpring() = if (liquidNow) Sp.Bouncy.unit else androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 700f, visibilityThreshold = 0.001f)
     val dragSpeed = remember { SmoothedVelocity() }
     // The sheet's speed under the finger, in progress per second: read only while drawing.
@@ -255,13 +251,23 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
         val rest = cornerAt(sheet.pipCorner)
         // The window's resting place. A drag moves it in the layer (translation), not the
         // layout: relaying out the TextureView every frame lags.
-        val pipRest = Box4(rest.x, rest.y, pipW, pipH)
-        val pipRect = { val d = pipDrag.value; Box4(rest.x + d.x, rest.y + d.y, pipW, pipH) }
-        val travel = (pipBottom - fullVideo.y).coerceAtLeast(1f)
+        val mini = if (inBar) density.miniGeometry(W, H - px(barsBottom), aspect, rtl) else null
+        val pipRest = mini?.picture ?: Box4(rest.x, rest.y, pipW, pipH)
+        // The mini player tucks into the folded tab bar the same way.
+        val pipShift = { pipDrag.value + (mini?.shift(app.dock.fold.value) ?: Offset.Zero) }
+        val pipRect = {
+            val from = mini?.at(app.dock.fold.value) ?: pipRest
+            val d = pipDrag.value
+            from.copy(x = from.x + d.x, y = from.y + d.y)
+        }
+        val travel = ((if (mini != null) pipRest.y else pipBottom) - fullVideo.y).coerceAtLeast(1f)
         // The details start under the picture, or (split) at its top, beside it.
         val contentTop = if (split) fullVideo.y else fullVideo.y + fullVideo.h
         // Where the picture rests at the sheet's progress now: what a drop flies into.
-        val pictureAt = { pipRest.lerpTo(fullVideo, sheet.progress.value) }
+        val pictureAt = {
+            val d = mini?.shift(app.dock.fold.value) ?: Offset.Zero
+            pipRest.copy(x = pipRest.x + d.x, y = pipRest.y + d.y).lerpTo(fullVideo, sheet.progress.value)
+        }
         // The sheet grows out of the tapped thumbnail, not the dock, while one is flying with it.
         val sheetFrom = { drop?.takeIf { it.docked }?.from ?: pipRect() }
 
@@ -302,6 +308,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
             }
         }
 
+        val pipCorner = px(if (inBar) MINI_PICTURE_CORNER else PIP_CORNER)
         val progress = sheet.progress
         val fullscreen = sheet.fullscreen
         val fsAnim = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -353,6 +360,37 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
             val p = (progress.value - dy / latestTravel).coerceIn(0f, 1f)
             scope.launch(start = CoroutineStart.UNDISPATCHED) { progress.snapTo(p) }
         }
+        // Carries the collapsed player off by [out], stops the video, and is back in place for the next one.
+        fun putAway(out: Offset, v: Offset) {
+            scope.launch {
+                if (reduceMotion) {
+                    pipGone.snapTo(1f)
+                } else {
+                    launch { pipGone.animateTo(1f, androidx.compose.animation.core.tween(240)) }
+                    pipDrag.animateTo(pipDrag.value + out, androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 300f), v)
+                }
+                connection.stop()
+                // Back in place once the player is gone, for the next video.
+                withTimeoutOrNull(1_500) { connection.current.first { it == null } }
+                pipDrag.snapTo(Offset.Zero)
+                pipZone.snapTo(0f)
+                pipZoneSide = 0
+                pipGone.snapTo(0f)
+            }
+        }
+        // The mini player pulled down: past [MINI_AWAY], or flicked, letting go stops the video.
+        fun releaseMini() {
+            val v = tracker.calculateVelocity().y
+            tracker.resetTracking()
+            val pulled = pipDrag.value.y
+            if (pulled > px(MINI_AWAY) || (v > 900f && pulled > px(8.dp))) {
+                if (!armed) haptics.play(Haptic.Tap)
+                putAway(Offset(0f, H - pipRest.y), Offset(0f, v))
+            } else {
+                scope.launch { if (reduceMotion) pipDrag.snapTo(Offset.Zero) else pipDrag.animateTo(Offset.Zero, Sp.Bouncy.spec(Offset(0.5f, 0.5f)), Offset(0f, v)) }
+            }
+            armed = false
+        }
         // The window's throw, as iOS's PiP throws: where the flick would carry it picks the
         // corner, and the spring starts at the finger's speed. Only an explicit throw away puts it
         // away (see [pipRelease]): letting go of it anywhere else on the screen just lands it.
@@ -366,26 +404,14 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
             if (outcome != PipRelease.Land) {
                 if (!armed) haptics.play(Haptic.Tap)
                 armed = false
-                scope.launch {
-                    val out = when (outcome) {
+                putAway(
+                    when (outcome) {
                         PipRelease.AwayLeft -> Offset(-W, v.y * 0.15f)
                         PipRelease.AwayRight -> Offset(W, v.y * 0.15f)
                         else -> Offset(v.x * 0.15f, H - here.y)
-                    }
-                    if (reduceMotion) {
-                        pipGone.snapTo(1f)
-                    } else {
-                        launch { pipGone.animateTo(1f, androidx.compose.animation.core.tween(240)) }
-                        pipDrag.animateTo(pipDrag.value + out, androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 300f), v)
-                    }
-                    connection.stop()
-                    // Back in place once the player is gone, for the next video.
-                    withTimeoutOrNull(1_500) { connection.current.first { it == null } }
-                    pipDrag.snapTo(Offset.Zero)
-                    pipZone.snapTo(0f)
-                    pipZoneSide = 0
-                    pipGone.snapTo(0f)
-                }
+                    },
+                    v,
+                )
                 return
             }
             armed = false
@@ -421,6 +447,8 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
         }
         // The drag handler outlives compositions; these read the window's geometry as it is now.
         val latestReleasePip by rememberUpdatedState({ releasePip() })
+        val latestReleaseMini by rememberUpdatedState({ releaseMini() })
+        val barNow by rememberUpdatedState(inBar)
         val latestPinchPip by rememberUpdatedState({ zoom: Float -> pinchPip(zoom) })
         // In a zone where letting go puts the window away (as pipRelease judges it): it shrinks
         // and dims there, with a tick as it enters, so the release isn't a surprise.
@@ -474,16 +502,19 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
         // One handler for every state, deciding as each drag starts: Compose restarts a pointer
         // handler whose code changes, killing a drag in progress.
         val pictureScreen = remember { ScreenPosition() }
-        val pictureDrag = Modifier.screenPosition(pictureScreen).pointerInput(Unit) {
+        val barScreen = remember { ScreenPosition() }
+        fun dragging(screen: ScreenPosition) = Modifier.screenPosition(screen).pointerInput(Unit) {
+            var onDock = false
             var startedExpanded = false
             var startedFullscreen = false
             var floating = false
             detectPictureDrag(
-                screen = pictureScreen,
-                pansFreely = { progress.value < 0.01f && !sheet.fullscreen },
+                screen = screen,
+                pansFreely = { progress.value < 0.01f && !sheet.fullscreen && !barNow },
                 onStart = { mode ->
                     val pan = mode == PictureDrag.Pan
-                    rising = mode == PictureDrag.Rise
+                    onDock = barNow && progress.value < 0.01f && !sheet.fullscreen
+                    rising = mode == PictureDrag.Rise || onDock
                     dragTotal = 0f; panTotal = Offset.Zero; pinched = false; armed = false; tracker.resetTracking()
                     dragSpeed.reset(); dragVelocity = 0f
                     fsSpeed.reset(); fsDragVelocity = 0f
@@ -503,6 +534,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                     fsDragVelocity = 0f
                     when {
                         floating -> latestReleasePip()
+                        onDock && pipDrag.value.y > 0f -> latestReleaseMini()
                         startedFullscreen -> latestReleaseFullscreen(false)
                         startedExpanded && dragTotal < 0f && progress.value > 0.99f -> latestReleasePush(false)
                         else -> release()
@@ -515,6 +547,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                     fsDragVelocity = 0f
                     when {
                         floating -> latestReleasePip()
+                        onDock && pipDrag.value.y > 0f -> latestReleaseMini()
                         startedFullscreen -> latestReleaseFullscreen(true)
                         startedExpanded && dragTotal < 0f && progress.value > 0.99f -> latestReleasePush(true)
                         else -> release()
@@ -545,6 +578,12 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                     return@detectPictureDrag
                 }
                 if (sheet.fullscreen) return@detectPictureDrag
+                if (onDock) {
+                    val down = if (progress.value > 0f) 0f else dragTotal.coerceAtLeast(0f)
+                    if (down != pipDrag.value.y) scope.launch(start = CoroutineStart.UNDISPATCHED) { pipDrag.snapTo(Offset(0f, down)) }
+                    arm(down > px(MINI_AWAY))
+                    if (down > 0f) return@detectPictureDrag
+                }
                 if (startedExpanded && dragTotal < 0 && progress.value > 0.99f) {
                     latestPushFullscreen(-dragTotal)
                     arm(fsAnim.value > 0.22f)
@@ -559,8 +598,24 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
             }
         }
 
+        // ---- the mini player's bar, under the picture --------------------------------------
+        val barShowing by remember { derivedStateOf { progress.value < 0.3f && !sheet.fullscreen } }
+        if (mini != null && barShowing && !hidden) {
+            MiniBar(
+                app, video, mini, app.dock,
+                Modifier
+                    .graphicsLayer {
+                        // Not while a thumbnail brings in the first video: there was no bar to leave.
+                        alpha = if (drop.let { it?.docked == true && !it.ghost }) 0f else 1f - smoothstep(0f, 0.25f, progress.value)
+                        translationY = pipDrag.value.y - progress.value * px(120.dp)
+                    }
+                    .then(dragging(barScreen)),
+            ) { haptics.play(Haptic.Expand); sheet.expand() }
+        }
+
         // ---- the sheet: grows out of the window into the page ------------------------------
-        if (showing) {
+        val warm = rememberWarm()
+        if (showing || warm) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -569,12 +624,12 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                         // without motion it grows out of the window.
                         val r = if (liquid) screen else sheetFrom().lerpTo(screen, progress.value)
                         val p = m.measure(Constraints.fixed(r.w.roundToInt().coerceAtLeast(1), r.h.roundToInt().coerceAtLeast(1)))
-                        layout(constraints.maxWidth, constraints.maxHeight) { p.place(r.x.roundToInt(), r.y.roundToInt()) }
+                        layout(constraints.maxWidth, constraints.maxHeight) { if (showing) p.place(r.x.roundToInt(), r.y.roundToInt()) }
                     }
                     .then(
                         if (liquid) Modifier else Modifier
                             .graphicsLayer {
-                                val c = lerp(px(PIP_CORNER), 0f, (progress.value * 1.4f).coerceAtMost(1f))
+                                val c = lerp(pipCorner, 0f, (progress.value * 1.4f).coerceAtMost(1f))
                                 shape = RoundedCornerShape(c)
                                 clip = true
                             }
@@ -632,64 +687,19 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
         }
 
         // ---- the droplet left at the dock --------------------------------------------------------
-        // The mock's dock goo: as the picture leaves the window's place (rising into the page, or
-        // the window pulled away under a finger), a droplet stays behind there, shrinking, tied
-        // to the picture by a tail that thins and snaps a third of the way. Fused by the goo
-        // layer on Android 12 and up; below, a metaball neck joins them. Composed only meanwhile.
-        val dockShowing by remember(liquid) {
+        val dockShowing by remember(liquid, inBar) {
             derivedStateOf {
                 val e = progress.value
-                liquid && drop == null && !sheet.fullscreen &&
+                liquid && !inBar && drop == null && !sheet.fullscreen &&
                     ((e > 0.004f && e < 0.5f && (progress.isRunning || sheetDragging)) ||
                         (panning && pipDrag.value.getDistance() / travel in 0.004f..0.5f))
             }
         }
         if (dockShowing) {
-            val gooBlur = px(6.dp)
-            val fx = remember(gooBlur) { gooEffect(gooBlur) }
-            // The mock paints the droplet in the video's own colours (a 135° gradient of its two).
-            val dockColor = androidx.compose.ui.graphics.Brush.linearGradient(listOf(palette.accent.copy(alpha = 1f), palette.wash.copy(alpha = 1f)))
-            val neck = remember { androidx.compose.ui.graphics.Path() }
-            // The layer covers the dock and where the picture is until the tail has snapped, no more.
-            val reach = pipRest.lerpTo(fullVideo, 0.45f)
-            val pad = px(40.dp) + if (panning) travel * 0.45f else 0f
-            val gl = (minOf(pipRest.x, reach.x) - pad).coerceAtLeast(0f)
-            val gt = (minOf(pipRest.y, reach.y) - pad).coerceAtLeast(0f)
-            val gr = (maxOf(pipRest.x + pipRest.w, reach.x + reach.w) + pad).coerceAtMost(W)
-            val gb = (maxOf(pipRest.y + pipRest.h, reach.y + reach.h) + pad).coerceAtMost(H)
-            Box(
-                Modifier
-                    .layout { m, c ->
-                        val pl = m.measure(Constraints.fixed((gr - gl).roundToInt().coerceAtLeast(1), (gb - gt).roundToInt().coerceAtLeast(1)))
-                        layout(c.maxWidth, c.maxHeight) { pl.place(gl.roundToInt(), gt.roundToInt()) }
-                    }
-                    .goo(fx)
-                    .drawBehind {
-                        val drag = if (panning) pipDrag.value else Offset.Zero
-                        val e = if (panning) (drag.getDistance() / travel) else progress.value.coerceIn(0f, 1f)
-                        val at = if (panning) Box4(pipRest.x + drag.x, pipRest.y + drag.y, pipRest.w, pipRest.h) else pipRest.lerpTo(fullVideo, e)
-                        val k = 1f - smoothstep(0f, 0.28f, e)
-                        val bw = pipRest.w * k
-                        val bh = pipRest.h * k
-                        // Shrinking about a point 85% down, as the mock's blob does.
-                        val bx = pipRest.x + (pipRest.w - bw) / 2f - gl
-                        val by = pipRest.y + (pipRest.h - bh) * 0.85f - gt
-                        if (k > 0f) drawRoundRect(dockColor, Offset(bx, by), Size(bw, bh), CornerRadius(px(PIP_CORNER) * k))
-                        val tr = px(30.dp) * (1f - smoothstep(0.08f, 0.42f, e))
-                        val tx = at.x + at.w / 2f - gl
-                        val ty = if (panning) at.y + at.h / 2f - gt else at.y + at.h - px(10.dp) - gt
-                        if (tr > 0f) drawCircle(dockColor, tr, Offset(tx, ty))
-                        // No goo below Android 12: the tail is joined to the drop by a neck instead.
-                        if (fx == null && k > 0f && tr > 0f) {
-                            val br = minOf(bw, bh) / 2f
-                            if (metaballNeck(neck, bx + bw / 2f, by + bh / 2f, br, tx, ty, tr, maxDistance = br + tr + travel * 0.3f)) drawPath(neck, dockColor)
-                        }
-                    },
-            )
+            DockDrop(pipRest, fullVideo, screen, travel, panning, { pipDrag.value }, { progress.value }, palette)
         }
 
         // ---- the picture ----------------------------------------------------------------------
-        val pipCorner = px(PIP_CORNER)
         Box(
             Modifier
                 .fillMaxSize()
@@ -705,7 +715,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                 .graphicsLayer {
                     val pull = fsPull.value
                     val p = progress.value.coerceIn(0f, 1f)
-                    val drag = pipDrag.value * (1f - p)
+                    val drag = pipShift() * (1f - p)
                     val corner = lerp(pipCorner, 0f, p) + fullscreenPullCorner(pull, px(20.dp))
                     val d = drop
                     val fs = fsAnim.value
@@ -804,7 +814,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                         }
                     }
                 }
-                .then(pictureDrag)
+                .then(dragging(pictureScreen))
                 // Pinch to fill or fit. Only two fingers count: one finger is the swipe out of
                 // fullscreen, which a full transform detector would swallow as a pan.
                 .then(
@@ -822,7 +832,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                 motion(androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 380f)),
                 label = "fillZoom",
             )
-            VideoSurface(connection, video, Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom }, contentScale = ContentScale.Fit, audioOnly = audioOnly)
+            VideoSurface(connection, video, Modifier.scaledPicture(fullW, fullH, aspect) { zoom }, contentScale = ContentScale.Fit, audioOnly = audioOnly)
             val badgeShown by remember { derivedStateOf { progress.value >= 0.5f } }
             if (audioOnly && badgeShown) AudioOnlyBadge(Modifier.align(Alignment.Center))
             val controlsShown by remember { derivedStateOf { progress.value > 0.98f || sheet.fullscreen } }
@@ -839,7 +849,8 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                     sheetOpen = chaptersOpen || settingsOpen,
                 )
             } else if (atDock && !hidden) {
-                PipControls(app, onExpand = { haptics.play(Haptic.Expand); sheet.expand() })
+                if (inBar) Box(Modifier.fillMaxSize().clearAndSetSemantics {}.clickable(remember { MutableInteractionSource() }, indication = null) { haptics.play(Haptic.Expand); sheet.expand() })
+                else PipControls(app, onExpand = { haptics.play(Haptic.Expand); sheet.expand() })
             }
         }
 
@@ -848,7 +859,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
             HandoffDrop(
                 d,
                 target = { if (d.docked) fullVideo else pictureAt() },
-                targetCorner = { lerp(px(PIP_CORNER), 0f, progress.value) },
+                targetCorner = { lerp(pipCorner, 0f, progress.value) },
                 t = { if (d.docked) progress.value else d.flight.value },
                 // In the sheet's units, whichever is moving it: the sheet's own travel or the flight's.
                 speed = {
@@ -867,21 +878,10 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
         }
     }
 
-    if (chaptersOpen) ChaptersSheet(app, onDismiss = { chaptersOpen = false })
-    if (settingsOpen) {
-        PlayerSettingsSheet(app, onDismiss = { settingsOpen = false }, onChapters = { chaptersOpen = true }, onPip = {
-            settingsOpen = false
-            enterPip(app.activity, connection.videoSize.value)
-        })
-    }
-}
-
-@Composable
-private fun AudioOnlyBadge(modifier: Modifier) {
-    Row(modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(OrielIcons.AudioOnly, null, tint = Color.White, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Audio only", style = MaterialTheme.typography.labelMedium, color = Color.White)
+    // The pages' backdrop hasn't the player in it to be glass over.
+    CompositionLocalProvider(LocalAppBackdrop provides null) {
+        if (chaptersOpen) ChaptersSheet(app, onDismiss = { chaptersOpen = false })
+        if (settingsOpen) PlayerSettingsSheet(app, { settingsOpen = false }, onPip = { settingsOpen = false; enterPip(app.activity, connection.videoSize.value) }, onChapters = { chaptersOpen = true })
     }
 }
 

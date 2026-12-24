@@ -27,6 +27,9 @@ sealed interface BackdropEffectScope : Density, RuntimeShaderCache {
     var padding: Float
 
     var renderEffect: RenderEffect?
+
+    /** Vendored addition: the fraction of the surface's resolution [size] is measured at. */
+    val contentScale: Float
 }
 
 internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeShaderCache {
@@ -36,12 +39,11 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
     override var size: Size = Size.Unspecified
     override var layoutDirection: LayoutDirection = LayoutDirection.Ltr
     override var padding: Float = 0f
+    override var contentScale: Float = 1f
     override var renderEffect: RenderEffect? = null
 
-    private val runtimeShaderCache = RuntimeShaderCacheImpl()
-
     override fun obtainRuntimeShader(key: String, string: String): RuntimeShader {
-        return runtimeShaderCache.obtainRuntimeShader(key, string)
+        return SharedRuntimeShaders.obtainRuntimeShader(key, string)
     }
 
     // Vendored change: [contentScale] reports the size the effects actually operate
@@ -56,13 +58,15 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         val changed = newDensity != density ||
                 newFontScale != fontScale ||
                 newSize != size ||
-                newLayoutDirection != layoutDirection
+                newLayoutDirection != layoutDirection ||
+                contentScale != this.contentScale
 
         if (changed) {
             density = newDensity
             fontScale = newFontScale
             size = newSize
             layoutDirection = newLayoutDirection
+            this.contentScale = contentScale
         }
 
         return changed
@@ -81,6 +85,5 @@ internal abstract class BackdropEffectScopeImpl : BackdropEffectScope, RuntimeSh
         layoutDirection = LayoutDirection.Ltr
         padding = 0f
         renderEffect = null
-        runtimeShaderCache.clear()
     }
 }

@@ -48,7 +48,14 @@ fun Modifier.thumbnailBorder(shape: Shape): Modifier =
 
 /** A remote image cropped into [shape], on a surface-coloured placeholder. */
 @Composable
-fun RemoteImage(url: String?, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(12.dp), border: Boolean = true, contentScale: ContentScale = ContentScale.Crop) {
+fun RemoteImage(
+    url: String?,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(12.dp),
+    border: Boolean = true,
+    contentScale: ContentScale = ContentScale.Crop,
+    onLoaded: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val fade = !app.oriel.ui.theme.LocalReduceAnimation.current
     val request = remember(url, fade) { ImageRequest.Builder(context).data(url).crossfade(if (fade) 180 else 0).build() }
@@ -62,7 +69,7 @@ fun RemoteImage(url: String?, modifier: Modifier = Modifier, shape: Shape = Roun
             .background(placeholder)
             .then(if (border) Modifier.thumbnailBorder(shape) else Modifier),
     ) {
-        if (url != null) AsyncImage(request, null, contentScale = contentScale, modifier = Modifier.fillMaxSize())
+        if (url != null) AsyncImage(request, null, contentScale = contentScale, modifier = Modifier.fillMaxSize(), onSuccess = onLoaded?.let { done -> { done() } })
     }
 }
 

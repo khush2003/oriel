@@ -28,7 +28,7 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastCoerceAtMost
-import app.oriel.ui.glass.backdrop.RuntimeShaderCacheImpl
+import app.oriel.ui.glass.backdrop.SharedRuntimeShaders
 import app.oriel.ui.glass.backdrop.internal.ShapeProvider
 import app.oriel.ui.glass.backdrop.internal.blur
 import app.oriel.ui.glass.backdrop.internal.clipOutline
@@ -88,8 +88,6 @@ internal class HighlightNode(
             style = PaintingStyle.Stroke
         }
     private var clipPath: Path? = null
-
-    private val runtimeShaderCache = RuntimeShaderCacheImpl()
 
     private var prevStyle: HighlightStyle? = null
 
@@ -153,7 +151,6 @@ internal class HighlightNode(
             highlightLayer = null
         }
         clipPath = null
-        runtimeShaderCache.clear()
         prevStyle = null
     }
 
@@ -166,7 +163,7 @@ internal class HighlightNode(
                 with(highlight.style) {
                     createShader(
                         shape = shapeProvider.shape,
-                        runtimeShaderCache = runtimeShaderCache
+                        runtimeShaderCache = SharedRuntimeShaders
                     )
                 }
             paint.setRuntimeShader(shader)

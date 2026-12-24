@@ -1,13 +1,5 @@
 package app.oriel.ui.screens
 
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.lazy.rememberLazyListState
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -25,6 +17,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -32,34 +26,46 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.oriel.core.YouTube
 import app.oriel.core.model.AccountInfo
 import app.oriel.core.model.Chip
 import app.oriel.core.model.Feed
+import app.oriel.data.FeedLayout
 import app.oriel.data.HomeComposer
 import app.oriel.ui.LocalAppState
-import app.oriel.ui.haptics.Haptic
-import app.oriel.ui.haptics.rememberHaptics
-import app.oriel.ui.components.ActionPill
-import app.oriel.ui.theme.accent
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import app.oriel.ui.components.PillSize
-import app.oriel.ui.components.Avatar
-import app.oriel.ui.components.ChipsRow
-import app.oriel.ui.components.OrielIcons
-import app.oriel.ui.components.MessageState
-import app.oriel.ui.components.PAGE_GUTTER
-import app.oriel.ui.components.glassPane
-import app.oriel.ui.components.cardSkeletons
 import app.oriel.ui.LocalWindowLayout
 import app.oriel.ui.PageWidth
+import app.oriel.ui.components.ActionPill
+import app.oriel.ui.components.CARD_CORNER
+import app.oriel.ui.components.FEED_GAP
+import app.oriel.ui.components.LocalAmbient
+import app.oriel.ui.components.MessageState
+import app.oriel.ui.components.Mosaic
+import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.PAGE_GUTTER
+import app.oriel.ui.components.PillSize
+import app.oriel.ui.components.TopicBar
+import app.oriel.ui.components.cardSkeletons
+import app.oriel.ui.components.feedPinch
 import app.oriel.ui.components.feedShelves
+import app.oriel.ui.components.glassPane
+import app.oriel.ui.components.lead
+import app.oriel.ui.components.rememberFeedPinch
+import app.oriel.ui.haptics.Haptic
+import app.oriel.ui.haptics.rememberHaptics
 import app.oriel.ui.navigation.Tab
+import app.oriel.ui.theme.LocalReduceAnimation
+import app.oriel.ui.theme.accent
+import app.oriel.util.Thumbnails
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 
 /**
  * Home. Signed in, it's YouTube's own recommendations with its topic chips.
@@ -77,10 +83,10 @@ fun HomeScreen() {
     val model: FeedModel = viewModel(key = "home:${profile.id}:$signedIn") {
         FeedModel(graph, cacheKey = "home-$signedIn", load = { fresh ->
             if (signedIn) graph.yt.browse(YouTube.HOME, fresh = fresh) else graph.homeComposer.compose(fresh)
-        }, hideWatched = true)
+        }, more = { token -> if (token.startsWith(HomeComposer.MORE)) graph.homeComposer.more(token) else graph.yt.more(token) }, hideWatched = true)
     }
     val state by model.state.collectAsState()
-    val listState = rememberLazyListState()
+    val listState = rememberPageState()
     LaunchedEffect(model, listState) {
         model.state.map { it.refreshVersion }.distinctUntilChanged().drop(1).collect {
             // Stable row keys otherwise keep an old video anchored when the new ranking moves it down.
@@ -107,10 +113,9 @@ fun HomeScreen() {
         if (chip == null) return null
         if (!signedIn) {
             val topic = HomeComposer.topicOf(chip) ?: return null
-            return { fresh -> graph.yt.topic(topic, fresh = fresh) }
+            return { fresh -> graph.homeComposer.topic(topic, fresh) }
         }
-        val token = chip.token ?: return null
-        return { fresh -> graph.yt.homeFilter(chip.title, token, fresh) }
+        return { fresh -> graph.homeComposer.filter(chip, fresh) }
     }
     val chips = remember(signedIn, baseChips, selected) {
         if (signedIn) {
@@ -118,58 +123,74 @@ fun HomeScreen() {
         } else HomeComposer.chips(selected?.let { s -> HomeComposer.chips().firstOrNull { it.title == s }?.token })
     }
 
+    val feedLayout by graph.settings.state.collectSlice { it.feedLayout }
+    val mosaic = remember(model) { Mosaic(feedLayout) }
+    val pinch = rememberFeedPinch()
+    val reduce = LocalReduceAnimation.current
+    // Bigger cards by [by] steps, or more of them; false at either end.
+    fun turn(by: Int): Boolean {
+        val next = FeedLayout.entries.getOrNull(mosaic.layout.ordinal - by) ?: return false
+        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.offset + it.size > 0 }
+        val at = mosaic.change(next, top?.index ?: 0, top?.key)
+        graph.settings.update { it.copy(feedLayout = next) }
+        haptics.play(Haptic.Select)
+        if (listState.firstVisibleItemIndex > 0) listState.requestScrollToItem(at)
+        pinch.arrive(by.coerceIn(-1, 1), reduce)
+        return true
+    }
+
     fun retry() {
         val chip = chips.firstOrNull { it.selected && it.title == selected }
         model.reload(true, loaderFor(chip), key = chip?.title)
     }
 
-    PageScaffold(
-        title = "Home",
-        state = listState,
-        tab = Tab.HOME,
-        refreshing = state.refreshing,
-        onRefresh = ::retry,
-        onNearEnd = model::loadMore,
-        onShown = model::refreshIfStale,
-        onAtTop = model::readerAt,
-        titleTrailing = {
-            val anchor = remember { AnchorHolder() }
-            Box(
-                Modifier.size(44.dp).accountsAnchor(anchor).clip(CircleShape)
-                    .clickable(onClickLabel = "Accounts") { haptics.play(Haptic.Expand); app.openAccounts(anchor.bounds) }
-                    .semantics { contentDescription = account?.name?.let { "Account, $it" } ?: "Account" },
-                contentAlignment = Alignment.Center,
-            ) { Avatar(account?.avatar, 34.dp, name = account?.name) }
-        },
-    ) {
-        if (chips.isNotEmpty()) item(key = "chips", contentType = "chips") {
-            ChipsRow(chips, onSelect = { chip ->
+    val pinned = PinnedBar(
+        {
+            TopicBar(chips, onSelect = { chip ->
+                // Another feed starts at its top.
+                if (listState.firstVisibleItemIndex > 0) listState.requestScrollToItem(0)
                 val first = chips.firstOrNull()
                 if (chip.title == first?.title || chip.title == selected) {
                     selected = null
                     model.reload(false)
                 } else {
-                    model.reload(false, loaderFor(chip) ?: return@ChipsRow, key = chip.title)
+                    model.reload(false, loaderFor(chip) ?: return@TopicBar, key = chip.title)
                     selected = chip.title
                 }
-            })
-        }
-        refreshNotice(state, onRetry = ::retry)
-        if (!signedIn && !bannerDismissed) item(key = "signin", contentType = "banner") {
-            SignInCard(onSignIn = { app.signIn() }, onDismiss = { graph.settings.update { it.copy(signInBannerDismissed = true) } })
-        }
-        when {
-            feed == null && state.loading -> cardSkeletons(5, columns)
-            // A chip's page that failed is tried again as that chip, not as the whole feed under it.
-            feed == null && state.error != null -> item(key = "error", contentType = "message") { MessageState(state.error!!, action = "Try again", onAction = ::retry) }
-            feed != null && feed.isEmpty && !state.loading -> item(key = "empty", contentType = "message") {
-                MessageState(feed.message ?: "Nothing here yet. Watch something or follow a few channels and Home fills in.", icon = OrielIcons.Home)
+            }, layout = feedLayout, onLayout = { if (!turn(-1)) turn(2) }, modifier = Modifier.align(Alignment.TopCenter))
+        },
+        if (columns == 1) Modifier.feedPinch(pinch, ::turn) else Modifier,
+    )
+    CompositionLocalProvider(LocalPinnedBar provides pinned, LocalAmbient provides feed?.lead()?.let { Thumbnails.of(it, 320) }) {
+        PageScaffold(
+            title = null,
+            state = listState,
+            tab = Tab.HOME,
+            refreshing = state.refreshing,
+            onRefresh = ::retry,
+            onNearEnd = model::loadMore,
+            onShown = model::refreshIfStale,
+            onAtTop = model::readerAt,
+        ) {
+            refreshNotice(state, onRetry = ::retry)
+            if (!signedIn && !bannerDismissed) item(key = "signin", contentType = "banner") {
+                SignInCard(onSignIn = { app.signIn() }, onDismiss = { graph.settings.update { it.copy(signInBannerDismissed = true) } })
             }
-            feed != null -> {
-                if (state.loading) cardSkeletons(5, columns) else feedShelves(feed, keyPrefix = "home", columns = columns, shortColumns = layout.shortColumns(PageWidth.Feed))
+            when {
+                feed == null && state.loading -> cardSkeletons(5, columns, feedLayout)
+                // A chip's page that failed is tried again as that chip, not as the whole feed under it.
+                feed == null && state.error != null -> item(key = "error", contentType = "message") { MessageState(state.error!!, action = "Try again", onAction = ::retry) }
+                feed != null && feed.isEmpty && !state.loading -> item(key = "empty", contentType = "message") {
+                    MessageState(feed.message ?: "Nothing here yet. Watch something or follow a few channels and Home fills in.", icon = OrielIcons.Home)
+                }
+                feed != null -> {
+                    if (state.loading) cardSkeletons(5, columns, feedLayout) else {
+                        feedShelves(feed, keyPrefix = "home", columns = columns, shortColumns = layout.shortColumns(PageWidth.Feed), mosaic = mosaic)
+                    }
+                }
             }
+            feedFooter(state, onRetry = model::retryMore)
         }
-        feedFooter(state, onRetry = model::retryMore)
     }
 }
 
@@ -183,8 +204,8 @@ fun SignInCard(
 ) {
     val glow = accent()
     Column(
-        Modifier.padding(horizontal = PAGE_GUTTER, vertical = 8.dp).widthIn(max = 640.dp).fillMaxWidth()
-            .then(if (glass) Modifier.glassPane() else Modifier.clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+        Modifier.padding(horizontal = if (glass) PAGE_GUTTER else FEED_GAP, vertical = 4.dp).widthIn(max = 640.dp).fillMaxWidth()
+            .then(if (glass) Modifier.glassPane() else Modifier.clip(RoundedCornerShape(CARD_CORNER)).background(MaterialTheme.colorScheme.surfaceVariant))
             // The accent, faintly, from the corner the icon sits in: the one card on the page that asks for something.
             .drawBehind { drawRect(Brush.radialGradient(listOf(glow.copy(alpha = 0.22f), Color.Transparent), center = Offset.Zero, radius = size.width * 0.8f)) }
             .padding(16.dp),

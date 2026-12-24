@@ -7,12 +7,12 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -74,12 +75,20 @@ import app.oriel.data.Profile
 import app.oriel.ui.AlertAction
 import app.oriel.ui.AlertSpec
 import app.oriel.ui.AppState
-import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.ActionPill
+import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.Avatar
 import app.oriel.ui.components.DestructiveRed
+import app.oriel.ui.components.Glyphs
+import app.oriel.ui.components.LocalSheetClose
 import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.OrielSheet
 import app.oriel.ui.components.PillSize
+import app.oriel.ui.components.SHEET_GUTTER
+import app.oriel.ui.components.SheetTitle
+import app.oriel.ui.components.quietInk
+import app.oriel.ui.components.rowLine
+import app.oriel.ui.components.toPx
 import app.oriel.ui.glass.LocalAppBackdrop
 import app.oriel.ui.glass.backdrop.drawPlainBackdrop
 import app.oriel.ui.glass.backdrop.effects.blur
@@ -230,7 +239,7 @@ fun AccountSwitcher(app: AppState) {
                 },
                 onSignIn = { dismiss(); app.navigate(LoginRoute(reauth = active.id.takeIf { !active.isGuest })) },
                 onSignOut = { profile -> confirmSignOut(app, profile, profile.id == active.id) },
-                onAdd = { dismiss(); app.navigate(LoginRoute()) },
+                onAdd = { dismiss(); app.addAccount = true },
                 onManage = { haptics.play(Haptic.Tap); managing = !managing },
                 onSettings = { dismiss(); app.navigate(SettingsRoute) },
             )
@@ -422,11 +431,11 @@ private fun CardDivider(top: Dp = 0.dp) {
     Box(Modifier.padding(top = top).fillMaxWidth().height(0.5.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)))
 }
 
-private fun profileName(profile: Profile) = if (profile.isGuest) "Guest" else profile.info?.name?.takeIf { it.isNotBlank() } ?: "YouTube account"
+internal fun profileName(profile: Profile) = if (profile.isGuest) "Guest" else profile.info?.name?.takeIf { it.isNotBlank() } ?: "YouTube account"
 
 /** A profile's picture, or its initial (the Guest's glyph) on a disc that shows against the glass. */
 @Composable
-private fun ProfileDisc(profile: Profile, size: Dp) {
+internal fun ProfileDisc(profile: Profile, size: Dp) {
     val url = profile.info?.avatar.takeUnless { profile.isGuest }
     if (url != null) {
         Avatar(url, size, name = profile.info?.name)
@@ -483,4 +492,32 @@ private fun confirmSignOut(app: AppState, profile: Profile, active: Boolean) {
             "Removing deletes its likes, history and playlists from this device. Nothing changes on YouTube.$then",
         actions,
     )
+}
+
+/** Before Google's own sign-in page: what an account here is, and what it isn't. */
+@Composable
+fun AddAccountSheet(app: AppState) {
+    OrielSheet({ app.addAccount = false }) {
+        val close = LocalSheetClose.current
+        SheetTitle("Add account")
+        Text(
+            "Your own feed, library and subscriptions, next to the accounts you already have.", style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(horizontal = SHEET_GUTTER).padding(bottom = 6.dp),
+        )
+        Promise(Glyphs.LineLock, "Kept on this phone", "Your sign-in is encrypted and only sent to YouTube and Google.", line = false)
+        Promise(Glyphs.LinePeople, "Up to five accounts", "Each one keeps its own history.")
+        Promise(Glyphs.LineSignOut, "Leave any time", "Signing out forgets the sign-in; the library stays until you remove it.")
+        ActionPill("Continue to sign-in", null, { close { app.navigate(LoginRoute()) } }, Modifier.padding(horizontal = SHEET_GUTTER, vertical = 10.dp).fillMaxWidth(), filled = true)
+    }
+}
+
+@Composable
+private fun Promise(icon: ImageVector, title: String, detail: String, line: Boolean = true) = Row(
+    Modifier.rowLine(line, inset = 20.dp).fillMaxWidth().padding(horizontal = SHEET_GUTTER, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Icon(icon, null, Modifier.size(24.dp))
+    Column(Modifier.padding(start = 16.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        Text(detail, style = MaterialTheme.typography.bodyMedium, color = quietInk())
+    }
 }

@@ -12,12 +12,14 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import app.oriel.AppGraph
 import app.oriel.core.model.Video
 import app.oriel.playback.OrielMediaSourceFactory
 import app.oriel.playback.MediaItems
 import app.oriel.playback.OrielLoadErrorPolicy
 import app.oriel.playback.StreamResolveIOException
+import app.oriel.ui.AppState
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
@@ -35,11 +37,18 @@ import kotlinx.coroutines.launch
 @OptIn(UnstableApi::class)
 internal class ShortsPlayback(context: android.content.Context, private val graph: AppGraph, private var maxHeight: Int) {
     private var current = 0
+    /** A short loading before the page that plays it is there. */
+    private var primed: String? = null
     private val items = HashMap<String, androidx.media3.common.MediaItem>()
     private val ranked = HashMap<String, Int>()
+    private val selectors = ArrayList<DefaultTrackSelector>(2)
+
+    private fun DefaultTrackSelector.cap() = setParameters(buildUponParameters().setMaxVideoSize(maxHeight, maxHeight))
 
     private val control = object : androidx.media3.exoplayer.source.preload.TargetPreloadStatusControl<Int, DefaultPreloadManager.PreloadStatus> {
         override fun getTargetPreloadStatus(index: Int): DefaultPreloadManager.PreloadStatus = when (index - current) {
+            // Even once it's shown: "not preloaded" clears a source the player hasn't picked up yet.
+            0 -> DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(1_000L)
             1 -> DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(2_000L)
             2 -> DefaultPreloadManager.PreloadStatus.PRELOAD_STATUS_TRACKS_SELECTED
             -1 -> DefaultPreloadManager.PreloadStatus.PRELOAD_STATUS_SOURCE_PREPARED
@@ -53,6 +62,8 @@ internal class ShortsPlayback(context: android.content.Context, private val grap
         // Starts on half a second of picture: a short is a swipe away from being skipped.
         .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(10_000, 30_000, 500, 1_500).build())
         .setBandwidthMeter(graph.abr.meter)
+        // The player's and the preloads' alike: one loaded past the cap would only be loaded again.
+        .setTrackSelectorFactory { graph.abr.trackSelector(it).also { s -> selectors += s; s.cap() } }
     val preload: DefaultPreloadManager = builder.build()
     val player: ExoPlayer = builder.buildExoPlayer(
         ExoPlayer.Builder(context)
@@ -61,7 +72,6 @@ internal class ShortsPlayback(context: android.content.Context, private val grap
             .setHandleAudioBecomingNoisy(true),
     ).apply {
         repeatMode = Player.REPEAT_MODE_ONE
-        trackSelectionParameters = trackSelectionParameters.buildUpon().setMaxVideoSize(maxHeight, maxHeight).build()
         addListener(object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) = recover(error)
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) currentMediaItem?.mediaId?.let(attempts::remove) }
@@ -154,15 +164,28 @@ internal class ShortsPlayback(context: android.content.Context, private val grap
     /** Vertical or not, nothing past the quality's long side. */
     fun cap(height: Int) {
         maxHeight = height
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(height, height).build()
+        selectors.forEach { it.cap() }
     }
 
     private fun item(id: String) = items.getOrPut(id) { MediaItems.build(Video(id, "", isShort = true), maxHeight, adaptive = true) }
+
+    /** Starts loading [id], about to be opened. */
+    fun prime(id: String) {
+        if (primed == id) return
+        primed?.let { other -> preload.remove(item(other)); ranked.remove(other); items.remove(other) }
+        primed = id
+        ranked[id] = 0
+        preload.add(item(id), 0)
+        preload.setCurrentPlayingIndex(0)
+        preload.invalidate()
+    }
 
     /** Plays page [index] from its preloaded source when there is one, and readies its neighbours. */
     fun show(ids: List<String>, index: Int) {
         val id = ids.getOrNull(index) ?: return
         current = index
+        primed?.let { p -> if (p != id) { preload.remove(item(p)); ranked.remove(p); items.remove(p) } }
+        primed = null
         // Newly listed shorts join the manager, ranked by their place in the pager: only the ones
         // the control readies.
         for (i in (index - 1).coerceAtLeast(0)..minOf(index + 2, ids.lastIndex)) {
@@ -202,9 +225,9 @@ private val REFUSED_HTTP = setOf(401, 403, 410)
 
 @OptIn(UnstableApi::class)
 @Composable
-internal fun rememberShortsPlayback(graph: AppGraph, maxHeight: Int): ShortsPlayback {
+internal fun rememberShortsPlayback(app: AppState, maxHeight: Int): ShortsPlayback {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val playback = remember { ShortsPlayback(context, graph, maxHeight) }
+    val playback = remember { app.shorts.take() ?: ShortsPlayback(context, app.graph, maxHeight) }
     DisposableEffect(playback) { onDispose { playback.release() } }
     return playback
 }

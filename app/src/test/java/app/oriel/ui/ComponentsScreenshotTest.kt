@@ -36,7 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.data.ThemeMode
 import app.oriel.ui.components.BottomTab
-import app.oriel.ui.components.ChoiceRow
+import app.oriel.ui.components.ChipFlow
+import app.oriel.ui.components.ChoiceChip
 import app.oriel.ui.components.FilterChip
 import app.oriel.ui.components.FloatingTabBar
 import app.oriel.ui.components.FloatingTopBar
@@ -46,10 +47,12 @@ import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.PillAction
 import app.oriel.ui.components.SectionHeader
 import app.oriel.ui.components.SegmentedControl
-import app.oriel.ui.components.SettingsGroup
 import app.oriel.ui.components.SheetAction
+import app.oriel.ui.components.SheetLabel
+import app.oriel.ui.components.SheetRow
+import app.oriel.ui.components.SheetSwitch
 import app.oriel.ui.components.SheetTitle
-import app.oriel.ui.components.SubscribeButton
+import app.oriel.ui.components.SubscribePill
 import app.oriel.ui.components.TabStrip
 import app.oriel.ui.components.TextAction
 import app.oriel.ui.components.TextPromptDialog
@@ -75,10 +78,10 @@ class ComponentsScreenshotTest {
     val rule = createComposeRule()
 
     private val tabs = listOf(
-        BottomTab("Home", OrielIcons.Home, OrielIcons.HomeSelected),
-        BottomTab("Shorts", OrielIcons.Shorts, OrielIcons.ShortsSelected),
-        BottomTab("Subscriptions", OrielIcons.Subscriptions, OrielIcons.SubscriptionsSelected),
-        BottomTab("You", OrielIcons.You, OrielIcons.YouSelected),
+        BottomTab("Home", OrielIcons.Home),
+        BottomTab("Shorts", OrielIcons.Shorts),
+        BottomTab("Following", OrielIcons.Subscriptions),
+        BottomTab("You", OrielIcons.You),
     )
 
     @Composable
@@ -99,18 +102,16 @@ class ComponentsScreenshotTest {
         var tab by remember { mutableIntStateOf(2) }
         var segment by remember { mutableStateOf("Week") }
         var strip by remember { mutableIntStateOf(1) }
-        // The eight tab glyphs at their size in the bar, and large to see the drawing.
+        // The tab glyphs at their size in the bar, and large to see the drawing.
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             tabs.forEach { t ->
                 Icon(t.icon, null, Modifier.size(25.dp))
-                Icon(t.selectedIcon, null, Modifier.size(25.dp))
             }
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             tabs.forEach { t ->
                 Icon(t.icon, null, Modifier.size(44.dp))
-                Icon(t.selectedIcon, null, Modifier.size(44.dp))
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -131,14 +132,17 @@ class ComponentsScreenshotTest {
             SegmentedControl(listOf("Today", "Week", "Month"), segment, { it }, { segment = it }, Modifier.weight(1f))
         }
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SubscribeButton(false) {}
-            SubscribeButton(true) {}
+            SubscribePill(false, {})
+            SubscribePill(true, {})
             TextAction("Clear", {})
         }
-        SettingsGroup(header = "On this device", top = 10.dp) {
-            ChoiceRow("Watch later", true, multi = true) {}
-            ChoiceRow("Cabin inspiration", false, detail = "5", multi = true) {}
-            ChoiceRow("Not with this filter", false, enabled = false) {}
+        SheetLabel("On this device")
+        SheetSwitch("Keep history", true, {}, detail = "On this phone only", line = false)
+        SheetRow("Language", {}, value = "Automatic")
+        ChipFlow(Modifier.padding(horizontal = 16.dp)) {
+            ChoiceChip("Auto", true) {}
+            ChoiceChip("1080p", false) {}
+            ChoiceChip("Not with this filter", false, enabled = false) {}
         }
         Spacer(Modifier.height(10.dp))
         NoticeBanner("Added to queue", action = "Undo", onAction = {})
@@ -174,13 +178,13 @@ class ComponentsScreenshotTest {
     }
 
     /** One of several is a radio button; one of a set that each toggle is a checkbox; disabled doesn't click. */
-    @Test fun choiceRowRoles() {
+    @Test fun choiceChipRoles() {
         var clicks = 0
         rule.setContent {
             Frame(ThemeMode.DARK) {
-                ChoiceRow("Radio", true) {}
-                ChoiceRow("Check", true, multi = true) {}
-                ChoiceRow("Off", false, enabled = false) { clicks++ }
+                ChoiceChip("Radio", true) {}
+                ChoiceChip("Check", true, multi = true) {}
+                ChoiceChip("Off", false, enabled = false) { clicks++ }
             }
         }
         assertEquals(1, rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton).and(hasText("Radio"))).fetchSemanticsNodes().size)

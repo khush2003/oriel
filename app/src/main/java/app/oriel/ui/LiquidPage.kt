@@ -1,33 +1,42 @@
 package app.oriel.ui
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
-import kotlin.math.abs
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.dp
-import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import app.oriel.ui.components.LocalDock
+import app.oriel.ui.theme.EDGE_STEPS
 import app.oriel.ui.theme.LocalLiquidMotion
-import app.oriel.ui.theme.Sp
 import app.oriel.ui.theme.SmoothedVelocity
-import app.oriel.ui.theme.LiquidEdgeShape
+import app.oriel.ui.theme.Sp
 import app.oriel.ui.theme.liquidEdgeCurve
+import app.oriel.ui.theme.liquidEdgeX
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -92,50 +101,97 @@ private class PageEdge {
         if (newX <= 0.5f || newX >= width - 0.5f) byFinger = swiping && newX > 0f
         x = newX
     }
+
+    /** How far the edge curves now: positive bulges, negative dents. */
+    fun depth(swipe: BackSwipe, maxDent: Float, maxBulge: Float): Float {
+        val d = if (byFinger) -swipe.dent.value else 0f
+        // Held by the finger, the mock's page has no speed of its own; let go, it does.
+        val v = if (swipe.active && byFinger) 0f else (-speed.velocity * 0.012f).coerceIn(-maxDent, maxBulge)
+        return d + v
+    }
+
+    /** Where down the edge the curve is centred. */
+    fun focus(swipe: BackSwipe, height: Float) = if (byFinger) (swipe.touchY - top).coerceIn(0f, height) else height * 0.45f
+}
+
+/** Drifts and dims as a page under a push does, for Search drawn [pull] of the way in over it. */
+private fun GraphicsLayerScope.giveWay(pull: Float) {
+    if (pull <= 0f) return
+    translationX = -pull * size.width * LiquidPush.drift
+    alpha = 1f - (1f - PUSH_DIM_LIQUID) * pull
 }
 
 /**
  * A page with the mock's soft `edgePath` edge: bulges with push speed, dents under a back swipe.
- * Only the layer's outline deforms, in the draw phase.
+ * Only how the layer is drawn changes, in the draw phase. While [shaped], the content draws its own
+ * outline, which can reach past the page, so the page has no edge.
  */
 @Composable
-internal fun LiquidPage(swipe: BackSwipe, content: @Composable () -> Unit) {
+internal fun LiquidPage(swipe: BackSwipe, shaped: () -> Boolean = { false }, content: @Composable () -> Unit) {
     if (!LocalLiquidMotion.current) return content()
     val edge = remember { PageEdge() }
+    val dock = LocalDock.current
+    // Made while Search is being drawn in, this is Search.
+    val under = remember { !dock.pulling }
     val density = LocalDensity.current
     val maxBulge = with(density) { 40.dp.toPx() }
     val maxDent = with(density) { 30.dp.toPx() }
     val spread = with(density) { 150.dp.toPx() }
     val shadowWidth = with(density) { 10.dp.toPx() }
-    val shade = remember { Path() }
-    // The edge's depth now: positive bulges, negative dents (LiquidEdgeShape).
-    fun depth(): Float {
-        val d = if (edge.byFinger) -swipe.dent.value else 0f
-        // Held by the finger, the mock's page has no speed of its own; let go, it does.
-        val v = if (swipe.active && edge.byFinger) 0f else (-edge.speed.velocity * 0.012f).coerceIn(-maxDent, maxBulge)
-        return d + v
-    }
-    fun focus(height: Float) = if (edge.byFinger) (swipe.touchY - edge.top).coerceIn(0f, height) else height * 0.45f
+    val cut = remember { Path() }
     Box(
         Modifier
             .fillMaxSize()
             .onGloballyPositioned { val at = it.positionInRoot(); edge.moved(at.x, at.y, it.size.width.toFloat(), swipe.active) }
             .drawBehind {
-                if (edge.x <= 0.5f) return@drawBehind
-                val d = depth()
-                shade.reset()
-                shade.liquidEdgeCurve(size.height, d, focus(size.height), spread)
-                // Three soft strokes centred on the edge; the page covers their inner half.
-                for (i in 1..3) drawPath(shade, Color.Black.copy(alpha = 0.045f), style = Stroke(width = shadowWidth * i * 0.8f))
+                if (edge.x <= 0.5f || shaped()) return@drawBehind
+                edgeShade(edge.depth(swipe, maxDent, maxBulge), edge.focus(swipe, size.height), spread, shadowWidth * 1.2f)
             }
             .graphicsLayer {
                 val w = size.width
                 if (w <= 0f) return@graphicsLayer
-                // The mock's page beneath doesn't shrink, so no black shows at its edges in either mode.
-                if (edge.x / w > 0.001f) {
-                    shape = LiquidEdgeShape(depth(), focus(size.height), spread)
-                    clip = true
-                }
-            },
+                if (under) giveWay(dock.pull.value)
+            }
+            .drawWithContent {
+                val straight = edge.x / size.width <= 0.001f || shaped()
+                cutToEdge(cut, if (straight) 0f else edge.depth(swipe, maxDent, maxBulge), edge.focus(swipe, size.height), spread)
+            }
+            .graphicsLayer { },
     ) { content() }
 }
+
+/**
+ * Draws the page cut to its curved edge. The curve cuts only the strip it reaches into: as a clip
+ * on the whole page, it's a mask the size of the screen, made again every frame.
+ */
+private fun ContentDrawScope.cutToEdge(cut: Path, depth: Float, focusY: Float, spread: Float) {
+    if (abs(depth) < 0.5f) return drawContent()
+    val reach = ceil(abs(depth))
+    clipRect(left = reach) { this@cutToEdge.drawContent() }
+    cut.reset()
+    cut.liquidEdgeCurve(size.height, depth, focusY, spread)
+    cut.lineTo(reach, size.height)
+    cut.lineTo(reach, 0f)
+    cut.close()
+    clipPath(cut) { this@cutToEdge.drawContent() }
+}
+
+/** The shadow outside the soft edge, darkest against it and gone [width] away: one strip of triangles down the curve (Android 10 and up). */
+private fun DrawScope.edgeShade(depth: Float, focusY: Float, spread: Float, width: Float) {
+    val n = EDGE_STEPS + 1
+    val at = FloatArray(n * 4)
+    val colors = IntArray(n * 2)
+    for (i in 0 until n) {
+        val y = size.height * i / EDGE_STEPS
+        val x = liquidEdgeX(y, depth, focusY, spread)
+        at[i * 4] = x - width
+        at[i * 4 + 1] = y
+        at[i * 4 + 2] = x + 1f
+        at[i * 4 + 3] = y
+        colors[i * 2 + 1] = EDGE_SHADE
+    }
+    drawIntoCanvas { it.nativeCanvas.drawVertices(android.graphics.Canvas.VertexMode.TRIANGLE_STRIP, at.size, at, 0, null, 0, colors, 0, null, 0, 0, shadePaint) }
+}
+
+private const val EDGE_SHADE = 0x22000000
+private val shadePaint = android.graphics.Paint()

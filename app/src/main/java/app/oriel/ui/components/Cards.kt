@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -17,32 +18,33 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.unit.IntOffset
-import app.oriel.ui.theme.EaseOutCubic
-import app.oriel.ui.theme.LocalReduceAnimation
-import kotlinx.coroutines.delay
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.oriel.core.model.Channel
 import app.oriel.core.model.Playlist
@@ -51,15 +53,13 @@ import app.oriel.core.model.Video
 import app.oriel.ui.LocalAppState
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
-import app.oriel.util.Thumbnails
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
-import androidx.compose.ui.semantics.Role
 import app.oriel.ui.theme.CardPress
+import app.oriel.ui.theme.EaseOutCubic
 import app.oriel.ui.theme.GlyphPress
-import app.oriel.ui.theme.TilePress
+import app.oriel.ui.theme.LocalReduceAnimation
 import app.oriel.ui.theme.OriginCapture
+import app.oriel.ui.theme.TilePress
+import app.oriel.util.Thumbnails
 
 /**
  * The cards' quieter line: who and when, "Channel · 2 days ago". The view count waits for
@@ -98,50 +98,9 @@ val LocalShortsFeed = compositionLocalOf<List<String>> { emptyList() }
 
 // ---- videos ------------------------------------------------------------------------------
 
-/**
- * The feed's card, in the manner of Apple's TV app: the frame inset in the page's gutters
- * with round corners, then the title and one quiet line of who and when.
- */
+/** The full card, in the feed's gutters. */
 @Composable
-fun VideoCard(video: Video, modifier: Modifier = Modifier, showAvatar: Boolean = false, titleColor: Color = MaterialTheme.colorScheme.onSurface, metaColor: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    val app = LocalAppState.current
-    val haptics = rememberHaptics()
-    val shortsFeed = LocalShortsFeed.current
-    val origin = remember { OriginCapture() }
-    // A card gives under the finger rather than washing over, as Apple's TV app's do.
-    CompositionLocalProvider(LocalIndication provides CardPress) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .longPressMenuClickable(onClick = { origin.record(); app.openVideo(video, shortsFeed = shortsFeed) }, onLongClick = { app.showMenu(video) }, onPress = { app.connection.warmAhead(video, pressed = true) })
-            .padding(horizontal = PAGE_GUTTER, vertical = 10.dp),
-    ) {
-        // A card that stays on screen gets its stream resolved, so the tap plays at once.
-        LaunchedEffect(video.id) { delay(1_200); app.connection.warmAhead(video, pressed = false) }
-        VideoThumbnail(video, Modifier.fillMaxWidth(), corner = CARD_CORNER, widthHint = 480.dp, origin = origin)
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.padding(start = 2.dp), verticalAlignment = Alignment.Top) {
-            if (showAvatar && video.channel != null) {
-                // A 44dp target around the 36dp avatar, drawn where the avatar always was: the
-                // offset pulls it back over the gutter and the shorter spacer makes up the rest.
-                Avatar(
-                    video.channel?.avatar, 36.dp, name = video.channel?.name,
-                    modifier = Modifier.offset(x = (-4).dp, y = (-2).dp).clip(CircleShape)
-                        .clickable(null, GlyphPress, enabled = video.channel?.id != null, onClickLabel = "Open channel") { haptics.play(Haptic.Tap); app.openChannel(video.channel!!.id!!) }
-                        .minTouchTarget(),
-                )
-                Spacer(Modifier.width(4.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(video.title, style = MaterialTheme.typography.titleMedium, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(2.dp))
-                Text(video.calmLine(), style = MaterialTheme.typography.bodyMedium, color = metaColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            MoreButton({ app.showMenu(video) }, tint = metaColor)
-        }
-    }
-    }
-}
+fun VideoCard(video: Video, modifier: Modifier = Modifier) = FeedCard(video, CardSize.LARGE, modifier.fillMaxWidth().feedGutter())
 
 /** A compact row: a 160dp frame beside two lines of title, channel and meta. Search results, related, playlists. */
 @Composable
@@ -164,7 +123,7 @@ fun VideoRow(
         modifier
             .fillMaxWidth()
             .background(if (active) activeTint.copy(alpha = 0.14f) else Color.Transparent)
-            .longPressMenuClickable(onClick = { origin.record(); onClick?.invoke() ?: app.openVideo(video, shortsFeed = shortsFeed) }, onLongClick = { app.showMenu(video) }, onPress = { app.connection.warmAhead(video, pressed = true) })
+            .longPressMenuClickable(onClick = { origin.record(); onClick?.invoke() ?: app.openVideo(video, shortsFeed = shortsFeed) }, onLongClick = { app.showMenu(video) }, onPress = { app.press(video) })
             .padding(horizontal = PAGE_GUTTER, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -184,38 +143,26 @@ fun VideoRow(
     }
 }
 
-/** A carousel card: a 16:9 frame 260dp wide with two lines under it. */
+/** A carousel card. */
 @Composable
-fun VideoShelfCard(video: Video, width: Dp = 260.dp) {
-    val app = LocalAppState.current
-    val origin = remember { OriginCapture() }
-    CompositionLocalProvider(LocalIndication provides TilePress) {
-        Column(Modifier.width(width).longPressMenuClickable(onClick = { origin.record(); app.openVideo(video) }, onLongClick = { app.showMenu(video) })) {
-            VideoThumbnail(video, Modifier.fillMaxWidth(), corner = CARD_CORNER - 2.dp, widthHint = width, origin = origin)
-            Spacer(Modifier.height(10.dp))
-            Text(video.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(2.dp))
-            Text(video.calmLine(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
+fun VideoShelfCard(video: Video, width: Dp = 220.dp) = FeedCard(video, CardSize.HALF, Modifier.width(width))
 
-/** A Short: a clean 9:16 poster, its title beneath it rather than over a scrim. */
+/** A Short: a 9:16 poster with its title over its foot. [corner] is 0 where posters touch, in a strip or a grid. */
 @Composable
-fun ShortCard(video: Video, modifier: Modifier = Modifier, width: Dp? = 150.dp, titleColor: Color = MaterialTheme.colorScheme.onSurface) {
+fun ShortCard(video: Video, modifier: Modifier = Modifier, width: Dp? = 150.dp, corner: Dp = CARD_CORNER) {
     val app = LocalAppState.current
     val shortsFeed = LocalShortsFeed.current
     val origin = remember { OriginCapture() }
-    origin.corner = with(androidx.compose.ui.platform.LocalDensity.current) { CARD_CORNER.toPx() }
+    origin.corner = with(androidx.compose.ui.platform.LocalDensity.current) { corner.toPx() }
     CompositionLocalProvider(LocalIndication provides TilePress) {
-        Column(
+        Box(
             modifier
                 .then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth())
-                .longPressMenuClickable(onClick = { origin.record(); app.openShort(video, feed = shortsFeed) }, onLongClick = { app.showMenu(video) }),
+                .longPressMenuClickable(onClick = { origin.record(); app.openShort(video, feed = shortsFeed) }, onLongClick = { app.showMenu(video) })
+                .clip(RoundedCornerShape(corner)),
         ) {
-            RemoteImage(Thumbnails.short(video), Modifier.fillMaxWidth().aspectRatio(9f / 16f).then(origin.modifier), RoundedCornerShape(CARD_CORNER), border = true)
-            Spacer(Modifier.height(8.dp))
-            Text(video.title, style = MaterialTheme.typography.titleSmall, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
+            RemoteImage(Thumbnails.short(video), Modifier.fillMaxWidth().aspectRatio(9f / 16f).then(origin.modifier), RectangleShape, border = false)
+            ShortCaption(video)
         }
     }
 }
@@ -278,21 +225,31 @@ fun ChannelRow(channel: Channel, modifier: Modifier = Modifier) {
     val app = LocalAppState.current
     val subscribed by app.graph.library.subscribedIds.collectAsState()
     Row(
-        modifier.fillMaxWidth().longPressMenuClickable(onClick = { app.openChannel(channel.id) }, onLongClick = { app.showMenu(channel) }).padding(horizontal = PAGE_GUTTER, vertical = 8.dp),
+        modifier.fillMaxWidth().longPressMenuClickable(onClick = { app.openChannel(channel.id) }, onLongClick = { app.showMenu(channel) })
+            .padding(start = PAGE_GUTTER, end = 6.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(160.dp), contentAlignment = Alignment.Center) { Avatar(channel.avatar, 84.dp, name = channel.title) }
-        Spacer(Modifier.width(12.dp))
+        Avatar(channel.avatar, 52.dp, name = channel.title)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(channel.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (channel.verified) VerifiedBadge()
             }
-            Text(listOfNotNull(channel.handle, channel.subscribersText).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(8.dp))
-            SubscribeButton(channel.id in subscribed) { app.toggleSubscribe(channel) }
+            (channel.subscribersText ?: channel.handle)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = quietInk(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
+        FollowText(channel.id in subscribed) { app.toggleSubscribe(channel) }
     }
+}
+
+/** Following or not, as one word to tap. */
+@Composable
+fun FollowText(following: Boolean, ink: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
+    val haptics = rememberHaptics()
+    Box(
+        Modifier.heightIn(min = 44.dp).clickable(null, TilePress, role = Role.Button) { haptics.play(if (following) Haptic.ToggleOff else Haptic.ToggleOn); onClick() }.padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(if (following) "Following" else "Follow", style = MaterialTheme.typography.titleSmall, color = ink.copy(alpha = if (following) 0.6f else 1f)) }
 }
 
 @Composable
@@ -358,4 +315,4 @@ fun LazyItemScope.feedItem(): Modifier =
         fadeInSpec = tween(260, easing = EaseOutCubic),
         placementSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold),
         fadeOutSpec = null,
-    )
+    ).arrives()

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onFirst
@@ -55,7 +56,6 @@ import app.oriel.ui.navigation.ChannelsRoute
 import app.oriel.ui.navigation.HistoryRoute
 import app.oriel.ui.navigation.LikedRoute
 import app.oriel.ui.navigation.LocalPlaylistRoute
-import app.oriel.ui.navigation.NotificationsRoute
 import app.oriel.ui.navigation.PlaylistRoute
 import app.oriel.ui.navigation.PlaylistsRoute
 import app.oriel.ui.navigation.SearchRoute
@@ -178,7 +178,7 @@ class TabletScreenshotTest {
     }
 
     @Test fun notifications() {
-        shoot("12_notifications", setup = { it.navigate(NotificationsRoute) })
+        shoot("12_notifications", setup = { it.inbox = true })
     }
 
     @Test fun channelLoading() {
@@ -197,7 +197,7 @@ class TabletScreenshotTest {
     @Test fun watchLight() = shoot("21_watch_light", ThemeMode.LIGHT, playing = true, setup = { it.sheet.progress.snapTo(1f) })
 
     @Test fun comments() = shoot("22_comments", playing = true, setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onAllNodes(hasText("Comments")).onFirst().performClick()
+        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
     })
 
     @Test fun fullscreen() = shoot("23_fullscreen", playing = true, setup = { it.sheet.progress.snapTo(1f); it.sheet.fullscreen = true })

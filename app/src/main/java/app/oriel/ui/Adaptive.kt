@@ -63,8 +63,8 @@ class WindowLayout(val width: Dp, val height: Dp, val smallestWidth: Dp) {
         else -> 2
     }
 
-    /** Short posters across a grid of Shorts: two on a phone, and two for every video column. */
-    fun shortColumns(kind: PageWidth): Int = columns(kind).let { if (it == 1) 2 else it * 2 }
+    /** Short posters across a grid of Shorts: three on a phone, and two for every video column. */
+    fun shortColumns(kind: PageWidth): Int = columns(kind).let { if (it == 1) 3 else it * 2 }
 
     companion object {
         val TABLET_MIN = 600.dp

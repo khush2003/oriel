@@ -1,37 +1,26 @@
 package app.oriel.ui.player
 
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.layout.layout
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.role
-import app.oriel.ui.theme.LocalReduceAnimation
-import app.oriel.ui.theme.motion
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,20 +31,25 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,37 +57,48 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.AnimatedContent
-import app.oriel.ui.theme.EaseOutCubic
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.oriel.ui.components.ActivityIndicator
+import androidx.media3.common.Player
 import app.oriel.core.extras.SponsorBlock
 import app.oriel.playback.PlayerConnection
 import app.oriel.ui.AppState
+import app.oriel.ui.components.ActivityIndicator
+import app.oriel.ui.components.Glyphs
 import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.glass.videoGlass
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.theme.EaseOutCubic
+import app.oriel.ui.theme.LocalReduceAnimation
+import app.oriel.ui.theme.motion
 import app.oriel.util.ReportKind
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The playing position, refreshed every [intervalMs] while composed. Read it in draw/layout lambdas where possible. */
 @Composable
@@ -107,6 +112,12 @@ fun rememberPosition(connection: PlayerConnection, intervalMs: Long = 200): Muta
     }
     return state
 }
+
+/** Behind the controls: darkest where the glyphs are, the picture clearest between them. */
+private val CONTROLS_SHADE = Brush.verticalGradient(
+    0f to Color.Black.copy(alpha = 0.55f), 0.32f to Color.Black.copy(alpha = 0.26f),
+    0.6f to Color.Black.copy(alpha = 0.3f), 1f to Color.Black.copy(alpha = 0.68f),
+)
 
 enum class ControlsMode { Expanded, Fullscreen }
 
@@ -148,7 +159,12 @@ fun VideoControls(
     val accessibility = remember { app.activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java) }
 
     var visible by remember { mutableStateOf(true) }
+    // Built the frame after the page lands, not in it, and faded in.
+    var landed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { landed = true }
     var scrubbing by remember { mutableStateOf(false) }
+    // Fullscreen only; leaving it any other way (a rotation) unlocks.
+    var locked by remember(mode) { mutableStateOf(false) }
     LaunchedEffect(scrubbing) { if (scrubbing) app.watch.wantExtras() }
     var scrubValue by remember { mutableFloatStateOf(0f) }
     var hideJob by remember { mutableStateOf<Job?>(null) }
@@ -297,8 +313,8 @@ fun VideoControls(
             SeekIndicator(lastSide, seekAmount, { seekPulse.value }, { seekAt }, Modifier.fillMaxSize())
         }
 
-        AnimatedVisibility(visible || error != null || ended, enter = enterMotion(fadeIn(spring(stiffness = 700f))), exit = exitMotion(fadeOut(spring(stiffness = 500f))), modifier = Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))) {
+        AnimatedVisibility(landed && (visible || error != null || ended), enter = enterMotion(fadeIn(spring(stiffness = 700f))), exit = exitMotion(fadeOut(spring(stiffness = 500f))), modifier = Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().background(CONTROLS_SHADE)) {
                 val insets = if (mode == ControlsMode.Fullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier
                 Box(Modifier.fillMaxSize().then(insets)) {
                     // 8dp, not 10: the buttons' 44dp targets reach 2dp past their 40dp discs.
@@ -316,6 +332,10 @@ fun VideoControls(
                             OverlayButton(if (captions.selected != null) OrielIcons.Captions else OrielIcons.CaptionsOff, "Captions", onClick = { app.watch.toggleCaptions(); scheduleHide() })
                             Spacer(Modifier.width(4.dp))
                         }
+                        if (mode == ControlsMode.Fullscreen) {
+                            OverlayButton(Glyphs.LineLock, "Lock the screen", onClick = { haptics.play(Haptic.Select); locked = true; visible = false })
+                            Spacer(Modifier.width(4.dp))
+                        }
                         OverlayButton(OrielIcons.Settings, "Settings", onClick = onSettings)
                     }
                     // Centre transport, out of the way of the preview while scrubbing. Its fade is read in
@@ -331,11 +351,12 @@ fun VideoControls(
                             .then(if (transportShown) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) {
                                 awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
                             }),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mode == ControlsMode.Fullscreen) 56.dp else 36.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (mode == ControlsMode.Fullscreen) 32.dp else 10.dp),
                     ) {
                         OverlayButton(OrielIcons.Previous, "Previous", size = 46.dp, iconSize = 28.dp, enabled = hasPrevious || canGoBack, onClick = {
                             haptics.play(Haptic.SkipPrevious); connection.previous(); scheduleHide()
                         })
+                        if (!isLive) StepButton(-1, step) { connection.seekBy(-step * 1000L); scheduleHide() }
                         // Spinner, play, pause and replay cross-scale into each other rather than swapping.
                         val centre = when { buffering && error == null -> 0; ended -> 3; playing -> 2; else -> 1 }
                         val reduce = LocalReduceAnimation.current
@@ -365,7 +386,7 @@ fun VideoControls(
                                 ) { ActivityIndicator(size = 40.dp, color = Color.White) }
                                 else OverlayButton(
                                     when (c) { 3 -> OrielIcons.Replay; 2 -> OrielIcons.Pause; else -> OrielIcons.Play },
-                                    when (c) { 3 -> "Replay"; 2 -> "Pause"; else -> "Play" }, size = 64.dp, iconSize = 40.dp,
+                                    when (c) { 3 -> "Replay"; 2 -> "Pause"; else -> "Play" }, size = 64.dp, iconSize = 38.dp, glass = true,
                                     onClick = {
                                         haptics.play(if (playing) Haptic.Pause else Haptic.Resume)
                                         connection.togglePlay()
@@ -374,6 +395,7 @@ fun VideoControls(
                                 )
                             }
                         }
+                        if (!isLive) StepButton(1, step) { connection.seekBy(step * 1000L); scheduleHide() }
                         OverlayButton(OrielIcons.Next, "Next", size = 46.dp, iconSize = 28.dp, enabled = hasNext, onClick = {
                             haptics.play(Haptic.SkipNext); connection.next(); scheduleHide()
                         })
@@ -407,10 +429,18 @@ fun VideoControls(
                                     }
                                 }
                             }
+                            if (!isLive) SpeedPill(connection) { scheduleHide() }
+                            if (mode == ControlsMode.Fullscreen && !isLive) {
+                                val looping by connection.repeat.collectAsState()
+                                val on = looping == Player.REPEAT_MODE_ONE
+                                OverlayButton(Glyphs.LoopOne, if (on) "Stop looping" else "Loop this video", glass = on, onClick = {
+                                    haptics.play(Haptic.Select); connection.toggleLoop(); scheduleHide()
+                                })
+                            }
                             OverlayButton(
                                 if (mode == ControlsMode.Fullscreen) OrielIcons.FullscreenExit else OrielIcons.Fullscreen,
                                 if (mode == ControlsMode.Fullscreen) "Exit full screen" else "Full screen",
-                                size = 36.dp, iconSize = 22.dp, glass = false, onClick = onFullscreen,
+                                size = 36.dp, iconSize = 24.dp, onClick = onFullscreen,
                             )
                         }
                         if (!isLive) {
@@ -469,5 +499,6 @@ fun VideoControls(
                 }
             }
         }
+        if (locked) LockLayer { locked = false; visible = true; scheduleHide() }
     }
 }

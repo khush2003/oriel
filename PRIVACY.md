@@ -38,7 +38,8 @@ and, if you sign in, to read and update your account (likes, subscriptions, play
 history). The hosts are youtube.com, googlevideo.com (video), ytimg.com, ggpht.com and
 googleusercontent.com (images), and accounts.google.com when you sign in. Signed out, YouTube
 gives the app a visitor ID, as it gives a browser, and Oriel sends it back with later requests.
-Voice search is done by your phone's speech recogniser; Oriel receives only the words.
+It also asks youtube.com and ytimg.com for an empty page, without your cookie, to see whether the
+connection works. Voice search is done by your phone's speech recogniser; Oriel receives only the words.
 Google's [privacy policy](https://policies.google.com/privacy) applies to all of it.
 
 ## Sent to community services (each can be turned off in Settings)
