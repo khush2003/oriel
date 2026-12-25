@@ -799,7 +799,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                 // fullscreen, which a full transform detector would swallow as a pan.
                 .then(
                     if (fullscreen) Modifier.pointerInput(Unit) {
-                        detectPinch { zoom -> if (zoom > 1.08f) zoomed = true else if (zoom < 0.93f) zoomed = false }
+                        detectPinch { zoom -> (if (zoom > 1.08f) true else if (zoom < 0.93f) false else zoomed).let { if (it != zoomed) { zoomed = it; haptics.play(Haptic.Select) } } }
                     } else Modifier,
                 ),
         ) {
@@ -813,9 +813,9 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                 label = "fillZoom",
             )
             VideoSurface(connection, video, Modifier.scaledPicture(fullW, fullH, aspect) { zoom }, contentScale = ContentScale.Fit, audioOnly = audioOnly)
-            val badgeShown by remember { derivedStateOf { progress.value >= 0.5f } }
-            if (audioOnly && badgeShown) AudioOnlyBadge(Modifier.align(Alignment.Center))
             val controlsShown by remember { derivedStateOf { progress.value > 0.98f || sheet.fullscreen } }
+            val badgeShown by remember { derivedStateOf { progress.value >= 0.5f } }
+            if (audioOnly && badgeShown && !controlsShown) AudioOnlyBadge(Modifier.align(Alignment.Center))
             // Read through derived state: reading the progress here would rebuild the picture every frame of a flight.
             val atDock by remember { derivedStateOf { progress.value < 0.02f } }
             if (controlsShown) {
@@ -863,7 +863,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
     // The pages' backdrop hasn't the player in it to be glass over.
     CompositionLocalProvider(LocalAppBackdrop provides null) {
         if (chaptersOpen) ChaptersSheet(app, onDismiss = { chaptersOpen = false })
-        if (settingsOpen) PlayerSettingsSheet(app, { settingsOpen = false }, onPip = { settingsOpen = false; enterPip(app.activity, connection.videoSize.value) }, onChapters = { chaptersOpen = true })
+        if (settingsOpen) PlayerSettingsSheet(app, { settingsOpen = false }, onPip = { settingsOpen = false; enterPip(app.activity, connection.videoSize.value) })
     }
 }
 

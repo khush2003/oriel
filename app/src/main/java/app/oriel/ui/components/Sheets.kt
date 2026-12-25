@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -42,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.currentCompositionLocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -55,6 +57,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -266,7 +269,8 @@ fun SheetScrimHost() {
  * edges, the page blurred and dimmed behind it, and iOS's grabber. With liquid motion it grows
  * out of the button that opened it ([SheetMorph]; the button marks itself with [sheetOrigin],
  * or a caller passes [origin]). [scrollable] wraps the content in a scroll; sheets that bring
- * their own list (chapters, comments) pass false.
+ * their own list (chapters, comments) pass false. With a [tint] it's solid in that colour, and
+ * leaves the page as it is: for the player's, whose picture is still being watched.
  */
 @Composable
 fun OrielSheet(
@@ -274,6 +278,7 @@ fun OrielSheet(
     scrollable: Boolean = true,
     maxHeight: Dp = 680.dp,
     origin: SheetOrigin? = remember { SheetOrigins.take() },
+    tint: State<Color>? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val layer = LocalSheetLayer.current ?: return
@@ -281,8 +286,8 @@ fun OrielSheet(
     val locals by rememberUpdatedState(currentCompositionLocalContext)
     val dismiss by rememberUpdatedState(onDismiss)
     val body by rememberUpdatedState(content)
-    val sheet: @Composable () -> Unit = remember(layer, scrollable, maxHeight) {
-        { CompositionLocalProvider(locals) { SheetCard({ dismiss() }, scrollable, maxHeight, origin) { body() } } }
+    val sheet: @Composable () -> Unit = remember(layer, scrollable, maxHeight, tint) {
+        { CompositionLocalProvider(locals) { SheetCard({ dismiss() }, scrollable, maxHeight, origin, tint) { body() } } }
     }
     DisposableEffect(layer, sheet) {
         layer.open += sheet
@@ -305,7 +310,7 @@ fun SheetLayerHost(layer: SheetLayer) {
 }
 
 @Composable
-private fun SheetCard(dismiss: () -> Unit, scrollable: Boolean, maxHeight: Dp, origin: SheetOrigin?, content: @Composable ColumnScope.() -> Unit) {
+private fun SheetCard(dismiss: () -> Unit, scrollable: Boolean, maxHeight: Dp, origin: SheetOrigin?, tint: State<Color>?, content: @Composable ColumnScope.() -> Unit) {
     // A plain slide, unless liquid motion is on.
     val plain = LocalReduceAnimation.current || !LocalLiquidMotion.current
     val slide = motion(spring<Float>(dampingRatio = 1f, stiffness = 500f))
@@ -351,11 +356,7 @@ private fun SheetCard(dismiss: () -> Unit, scrollable: Boolean, maxHeight: Dp, o
     }
     // The page behind is blurred and dimmed under it ([SheetScrimHost]), exactly as it is behind
     // the account card, so the two read as the same glass.
-    DisposableEffect(morph) {
-        val shown = { morph.shown() }
-        SheetScrims += shown
-        onDispose { SheetScrims -= shown }
-    }
+    SheetScrim(morph, on = tint == null)
     Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
         // Covers the page from touch, and from TalkBack, which skips what's wholly covered.
         Box(
@@ -400,7 +401,7 @@ private fun SheetCard(dismiss: () -> Unit, scrollable: Boolean, maxHeight: Dp, o
                     .then(if (scrollable) Modifier.sheetOverdrag(overdrag) else Modifier)
                     .padding(start = SHEET_INSET, end = SHEET_INSET, bottom = SHEET_INSET)
                     // The account card's glass, sampling the page: the morph only shapes it.
-                    .glassSurface(RoundedCornerShape(SHEET_CORNER), panel = true),
+                    .sheetSurface(tint),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Grabber { leave {} }
@@ -411,6 +412,20 @@ private fun SheetCard(dismiss: () -> Unit, scrollable: Boolean, maxHeight: Dp, o
             }
         }
     }
+}
+
+@Composable
+private fun SheetScrim(morph: SheetMorph, on: Boolean) = DisposableEffect(morph) {
+    val shown = { morph.shown() }
+    if (on) SheetScrims += shown
+    onDispose { SheetScrims -= shown }
+}
+
+@Composable
+private fun Modifier.sheetSurface(tint: State<Color>?): Modifier {
+    val shape = RoundedCornerShape(SHEET_CORNER)
+    if (tint == null) return glassSurface(shape, panel = true)
+    return clip(shape).drawBehind { drawRect(tint.value) }.border(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f), shape)
 }
 
 private val SHEET_MAX_WIDTH = 640.dp

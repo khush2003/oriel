@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -18,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -26,9 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableLongState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,22 +46,26 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.oriel.core.model.Chapter
 import app.oriel.data.CaptionColor
 import app.oriel.data.CaptionLook
 import app.oriel.data.CaptionSize
+import app.oriel.playback.PlayerConnection
+import app.oriel.ui.AppState
 import app.oriel.ui.LocalAppState
 import app.oriel.ui.components.Glyphs
+import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.SwapIcon
 import app.oriel.ui.components.sheetOrigin
 import app.oriel.ui.glass.videoGlass
 import app.oriel.ui.haptics.Haptic
-import app.oriel.ui.haptics.rememberHaptics
 import app.oriel.ui.screens.collectSlice
 import app.oriel.ui.theme.LiveRed
 import app.oriel.util.Format
@@ -83,94 +86,75 @@ internal suspend fun AwaitPointerEventScope.awaitTapUp(down: PointerInputChange)
     }
 }
 
-/** The time and the chapter's button: its own scope, so the position's ticks recompose this alone. */
+/** The time, which a tap turns between the whole length and what's left at this speed, and the chapter's button. Reads the position once a second, in its own scope. */
 @Composable
-internal fun RowScope.TimeAndChapter(position: MutableLongState, scrubMs: () -> Long?, duration: Long, chapters: List<app.oriel.core.model.Chapter>, onChapters: () -> Unit) {
-    val shown = scrubMs() ?: position.longValue
-    Text("${Format.durationMs(shown)} / ${if (duration > 0) Format.durationMs(duration) else "--:--"}", style = MaterialTheme.typography.labelMedium, color = Color.White)
-    // The chapter is a button: it opens the list of them.
-    chapterAt(chapters, shown)?.let { ch ->
-        Spacer(Modifier.width(6.dp))
-        // A 44dp-tall target around the pill; the press shows on the pill itself.
-        val interaction = remember { MutableInteractionSource() }
+internal fun TimeAndChapter(
+    app: AppState,
+    position: MutableLongState,
+    scrubMs: () -> Long?,
+    duration: Long,
+    chapters: List<Chapter>,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onChapters: () -> Unit,
+) {
+    val shown by remember(scrubMs()) { derivedStateOf { (scrubMs() ?: position.longValue) / 1000 * 1000 } }
+    val left by app.graph.settings.state.collectSlice { it.timeLeft }
+    val speed by app.connection.speed.collectAsState()
+    val now = Format.durationMs(shown)
+    val rest = when { duration <= 0 -> "--:--"; left -> Format.durationMs(timeLeft(shown, duration, speed)) + " left"; else -> Format.durationMs(duration) }
+    val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier
-                .weight(1f, fill = false)
-                .heightIn(min = 44.dp)
-                .sheetOrigin(16.dp)
-                .clickable(interaction, indication = null, onClick = onChapters)
-                .wrapContentHeight()
-                .clip(RoundedCornerShape(50))
-                .indication(interaction, LocalIndication.current)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+            Modifier.heightIn(min = 44.dp).semantics(mergeDescendants = true) { contentDescription = if (left || duration <= 0) "$now, $rest" else "$now of $rest" }
+                .pressClickable(if (left) "Show the whole length" else "Show what's left", enabled, haptic = Haptic.Select) { app.graph.settings.update { it.copy(timeLeft = !left) } },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                ch.title, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Text(" ›", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.W700), color = Color.White.copy(alpha = 0.85f))
+            Text(now, style = style, color = Color.White, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics {})
+            Text(rest, style = style, color = Color.White.copy(alpha = 0.7f), maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 9.dp).clearAndSetSemantics {})
+        }
+        chapterAt(chapters, shown)?.let { ch ->
+            Row(
+                Modifier.weight(1f, fill = false).heightIn(min = 44.dp).sheetOrigin(16.dp).pressClickable("Show the chapters", enabled, onClick = onChapters).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(ch.title, style = style, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Icon(OrielIcons.Chevron, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(start = 5.dp).size(10.dp))
+            }
         }
     }
 }
 
-/** The scrubber, in its own scope for the same reason. A chapter crossed while scrubbing ticks. */
+internal fun chapterAt(chapters: List<Chapter>, positionMs: Long) = chapters.lastOrNull { it.startMs <= positionMs }
+
+/** Further than this from the edge a live stream is behind; nearer is only its buffer. */
+private const val BEHIND_MS = 10_000L
+
+/** Live, or how far behind it and the way back to it. */
 @Composable
-internal fun Scrubber(
-    connection: app.oriel.playback.PlayerConnection,
-    position: MutableLongState,
-    duration: Long,
-    buffering: Boolean,
-    chapters: List<app.oriel.core.model.Chapter>,
-    segments: List<app.oriel.core.extras.Segment>,
-    value: () -> Float?,
-    onValueChange: (Float) -> Unit,
-    onDragStateChange: (Boolean) -> Unit,
-    onValueChangeFinished: () -> Unit,
-) {
-    val haptics = rememberHaptics()
-    val starts = remember(chapters) { chapters.map { it.startMs } }
-    // Only whether it's loading is composition's; the position itself is read as the bar draws.
-    val loading by remember(buffering) { derivedStateOf { buffering && position.longValue == 0L } }
-    var lastChapter by remember { mutableIntStateOf(-1) }
-    ThinSlider(
-        value = { value() ?: if (duration > 0) position.longValue.toFloat() / duration else 0f },
-        onValueChange = { v ->
-            if (duration > 0 && starts.size > 1) {
-                val ms = (v * duration).toLong()
-                val i = starts.indexOfLast { it <= ms }
-                if (lastChapter != -1 && i != lastChapter) haptics.play(Haptic.Tick)
-                lastChapter = i
+internal fun LiveBadge(connection: PlayerConnection, position: MutableLongState, enabled: Boolean, modifier: Modifier = Modifier) {
+    // The position's ticks are when it's asked again.
+    val behind by remember(connection) { derivedStateOf { position.longValue.let { connection.behindLive() } / 1000 * 1000 } }
+    val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    Row(modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        val late = behind >= BEHIND_MS
+        Box(Modifier.size(8.dp).background(if (late) Color.White.copy(alpha = 0.5f) else LiveRed, CircleShape))
+        Text(if (late) "${Format.durationMs(behind)} behind" else "Live", style = style, color = Color.White, maxLines = 1, modifier = Modifier.padding(start = 7.dp))
+        if (late) Box(
+            Modifier.heightIn(min = 44.dp).pressClickable(enabled = enabled, haptic = Haptic.Select) { connection.seekToLiveEdge() }.padding(start = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(Modifier.playerGlass(CircleShape).heightIn(min = 32.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(7.dp).background(LiveRed, CircleShape))
+                Text("Go live", style = style, color = Color.White, maxLines = 1, modifier = Modifier.padding(start = 7.dp))
             }
-            onValueChange(v)
-        },
-        onDragStateChange = { dragging -> if (!dragging) lastChapter = -1; onDragStateChange(dragging) },
-        onValueChangeFinished = onValueChangeFinished,
-        buffered = { if (duration > 0) connection.bufferedPosition().toFloat() / duration else 0f },
-        loading = loading,
-        durationMs = duration.coerceAtLeast(0),
-        chapterStartsMs = starts,
-        segments = segments,
-        idleHeight = 4.dp,
-        activeHeight = 10.dp,
-    )
-}
-
-internal fun chapterAt(chapters: List<app.oriel.core.model.Chapter>, positionMs: Long) = chapters.lastOrNull { it.startMs <= positionMs }
-
-@Composable
-internal fun LiveBadge(onClick: () -> Unit) {
-    // A 44dp-tall target around the badge, which goes to the live edge.
-    Row(Modifier.heightIn(min = 44.dp).pressClickable(onClickLabel = "Go to the live edge", onClick = onClick).padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(LiveRed))
-        Spacer(Modifier.width(6.dp))
-        Text("LIVE", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.W700), color = Color.White)
+        }
     }
 }
 
 @Composable
 internal fun SeekIndicator(side: Int, seconds: Int, pulse: () -> Float, at: () -> Offset, modifier: Modifier) {
-    val shape = if (side < 0) RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50) else RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50)
+    val shape = if (side < 0) AbsoluteRoundedCornerShape(topRightPercent = 50, bottomRightPercent = 50) else AbsoluteRoundedCornerShape(topLeftPercent = 50, bottomLeftPercent = 50)
     Box(
         modifier
             .clip(shape)
@@ -215,29 +199,25 @@ private fun ErrorButton(text: String, onClick: () -> Unit) {
     }
 }
 
-/**
- * A button on the picture: its glyph alone over the controls' shade, or with [glass] a clear disc
- * with a rim. The touch target is at least 44dp however small it's drawn.
- */
+/** A glyph on the picture over the controls' shade. The touch target is at least 44dp however small it's drawn. [dimmed] shows that it's not enabled. */
 @Composable
-fun OverlayButton(icon: ImageVector, contentDescription: String, onClick: () -> Unit, size: Dp = 40.dp, iconSize: Dp = 22.dp, enabled: Boolean = true, glass: Boolean = false) {
+fun OverlayButton(
+    icon: ImageVector, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier,
+    size: Dp = 40.dp, iconSize: Dp = 22.dp, enabled: Boolean = true, dimmed: Boolean = !enabled,
+) {
     val interaction = remember { MutableInteractionSource() }
     Box(
-        Modifier
-            .graphicsLayer { alpha = if (enabled) 1f else 0.35f }
+        modifier
+            .graphicsLayer { alpha = if (dimmed) 0.35f else 1f }
             .size(maxOf(size, 44.dp))
             // A sheet it opens (settings) grows out of it.
             .sheetOrigin(size / 2)
             .clickable(interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(size)
-                .then(if (glass) Modifier.videoGlass(CircleShape) else Modifier.clip(CircleShape))
-                .indication(interaction, LocalIndication.current),
-            contentAlignment = Alignment.Center,
-        ) { SwapIcon(icon, contentDescription, Modifier.size(iconSize), Color.White) }
+        Box(Modifier.size(size).clip(CircleShape).indication(interaction, LocalIndication.current), contentAlignment = Alignment.Center) {
+            SwapIcon(icon, contentDescription, Modifier.size(iconSize), Color.White)
+        }
     }
 }
 
