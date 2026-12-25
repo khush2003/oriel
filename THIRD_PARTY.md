@@ -30,6 +30,17 @@ each under its own licence; full texts are in `LICENSES/` or linked.
 | [Inter](https://github.com/rsms/inter), Copyright 2016 The Inter Project Authors | `app/src/main/res/font/inter.ttf` (unmodified) | SIL Open Font License 1.1 (`LICENSES/OFL-1.1-Inter.txt`) |
 | [Hanken Grotesk](https://github.com/marcologous/hanken-grotesk), Copyright 2021 The Hanken Grotesk Project Authors | `app/src/main/res/font/hanken_grotesk.ttf` (unmodified) | SIL Open Font License 1.1 (`LICENSES/OFL-1.1-HankenGrotesk.txt`) |
 
+## The film
+
+The film in the README is not part of the app and is not under the GPL. All rights in the picture are khush2003's; the parts below keep their own terms.
+
+| What | Source | Terms |
+|---|---|---|
+| Music | Original track generated with [ACE-Step 1.5](https://huggingface.co/ACE-Music/Ace-Step1.5) | Model is MIT; its model card permits commercial use of generated music |
+| Dancer's head and body model | Google GNM v4.0, Copyright 2026 Google LLC, modified | Apache-2.0 (`LICENSES/Apache-2.0.txt`) |
+| Backflip motion | [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu) | Free to use; created with funding from NSF EIA-0196217 |
+| Kick and clap samples | [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | CC0-1.0 |
+
 ## Data and services
 
 - **SponsorBlock** segment data is © its contributors under
