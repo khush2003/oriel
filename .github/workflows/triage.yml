@@ -1,6 +1,8 @@
 name: Triage
 
 on:
+  # GitHub blocks this event in public repositories unless an Actions policy allows it for this
+  # file (Settings > Actions > Policies).
   pull_request_target:
     types: [opened, synchronize, reopened, edited]
   issues:
