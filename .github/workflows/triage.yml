@@ -1,6 +1,8 @@
 name: Triage
 
 on:
+  # GitHub blocks this event in public repositories unless an Actions policy allows it for this
+  # file (Settings > Actions > Policies).
   pull_request_target:
     types: [opened, synchronize, reopened, edited]
   issues:
@@ -29,7 +31,8 @@ jobs:
             const body = context.payload.pull_request.body || ''
             const pr = context.payload.pull_request.number
             const labels = []
-            if (/-\s*\[x\]\s*An AI tool helped/i.test(body)) labels.push('ai-assisted')
+            const ai = (body.split(/^## AI\s*$/m)[1] || '').replace(/<!--[\s\S]*?-->/g, '').trim()
+            if (ai) labels.push('ai-assisted')
             if (labels.length) await github.rest.issues.addLabels({ ...context.repo, issue_number: pr, labels })
             if (context.payload.action === 'opened' && !/## Checklist/.test(body)) {
               await github.rest.issues.createComment({ ...context.repo, issue_number: pr,

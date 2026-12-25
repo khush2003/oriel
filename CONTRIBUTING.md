@@ -94,8 +94,8 @@ scripts/check-guardrails.sh                   # scope, privacy and repo hygiene 
 ## AI-assisted contributions
 
 Welcome, under the same bar as everything else, plus a few rules: see [`AGENTS.md`](AGENTS.md).
-In short: you're responsible for every line, you must have run it, and you must say in the PR that
-an AI tool helped.
+In short: you're responsible for every line, you must have run it, and the PR template asks which
+models helped.
 
 ## Versioning
 
