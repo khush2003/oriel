@@ -59,7 +59,7 @@ The human who opens the PR:
 
 - is responsible for every line, as if they wrote it;
 - must have read the diff, built it, and run it on a phone for anything user-facing;
-- ticks "An AI tool helped with this PR" in the PR template and names the tool;
+- is asked to name the models used, under "AI" in the PR template;
 - answers review in their own words.
 
 PRs that look generated and unreviewed (unrelated churn, invented APIs, claims that don't match

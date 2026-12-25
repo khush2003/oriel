@@ -1,16 +1,26 @@
-<!-- Read CONTRIBUTING.md first. PRs with this template removed are closed. -->
+<!-- Read CONTRIBUTING.md first. PRs with this template removed are closed.
+     Title: type(area): what changed, e.g. "fix(player): keep the place when the network drops".
+     Types: feat, fix, perf, docs, refactor, test, chore. -->
 
 ## What and why
 
-<!-- What changed, and the problem it solves. Link the issue: "Fixes #123". -->
+<!-- The problem and what this does about it, in a few sentences. Link the issue: "Fixes #123". -->
 
-## How I tested it
+## What changed
 
-<!-- Commands you ran and what you checked by hand, on which phone and Android version. -->
+<!-- The changes, one bullet each, and the files worth a close look. -->
 
-## Screenshots
+## Testing
 
-<!-- Required for any visual change: before and after, dark and light. -->
+<!-- Commands you ran and what you checked by hand, on which phone and Android version. Say what you didn't test. -->
+
+## Measurements
+
+<!-- Tables for performance or anything else you measured: before, after and how. Delete if there are none. -->
+
+## Screenshots and videos
+
+<!-- Required for any visual change: before and after, dark and light. A video for motion and gestures. -->
 
 ## Checklist
 
@@ -22,7 +32,6 @@
 - [ ] New third-party code or dependencies are GPL-3.0-compatible and listed in `THIRD_PARTY.md`; copyright and attribution notices (`NOTICE`) are untouched.
 - [ ] Anything new sent off the phone is described in `PRIVACY.md`.
 
-## AI assistance
+## AI
 
-- [ ] An AI tool helped with this PR. Tool: <!-- e.g. Claude Code, Copilot -->
-      I've read every line, built it and run it, and I can explain it.
+<!-- Optional. If AI helped, name the model or models, e.g. Claude Fable 5.2. -->
