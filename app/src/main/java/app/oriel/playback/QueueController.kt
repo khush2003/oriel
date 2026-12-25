@@ -83,8 +83,8 @@ class QueueController(
      * near the end, and a fetch that keeps failing would otherwise be asked for again every time.
      */
     private var extendTried: Pair<String, Long>? = null
-    /** The speed play() last set; the player's differing from it means the user chose another. */
-    private var appliedSpeed: Float? = null
+    /** Playing at the live edge, where any other speed only runs into it or falls behind. */
+    private var liveSpeed = false
     private var saveJob: Job? = null
     /** The active profile's saved queue: each profile comes back to what it was playing. */
     @Volatile
@@ -145,16 +145,20 @@ class QueueController(
         val from = positionMs ?: startPosition(videos[start])
         val loaded = if (videos.size == 1) ready.take(item(videos[0]), from) else null
         if (loaded != null) player.setMediaSource(loaded, from) else player.setMediaItems(videos.map(::item), start, from)
-        // The default speed until the user picks one; after that, their pick carries over to
-        // every tapped video this session, as it does through Autoplay.
-        val speed = player.playbackParameters.speed
-        if (appliedSpeed == null || speed == appliedSpeed) {
-            val default = graph.settings.current.defaultSpeed
-            appliedSpeed = default
-            player.setPlaybackSpeed(default)
-        }
+        applySpeed()
         player.prepare()
         player.play()
+    }
+
+    /** The speed the player was last left at, or normal for a live stream. */
+    private fun applySpeed() {
+        liveSpeed = MediaItems.kind(player.currentMediaItem) == MediaItems.KIND_HLS
+        player.setPlaybackSpeed(if (liveSpeed) 1f else graph.settings.current.defaultSpeed)
+    }
+
+    /** Only into or out of a live stream: otherwise the speed carries on by itself, a held one too. */
+    private fun followLive() {
+        if (liveSpeed != (MediaItems.kind(player.currentMediaItem) == MediaItems.KIND_HLS)) applySpeed()
     }
 
     /** Loads [video] ahead of a tap, if it's one Auto would play: its opening, or, not [full], just its tracks. */
@@ -189,7 +193,10 @@ class QueueController(
 
     // ---- continuing ----------------------------------------------------------------------
 
-    fun onTransition() = maybeExtend()
+    fun onTransition() {
+        followLive()
+        maybeExtend()
+    }
 
     /** Called as playback nears the end of the last item, so Autoplay is ready before it's needed. */
     fun onNearEnd() = maybeExtend()
@@ -291,6 +298,7 @@ class QueueController(
         if (index !in 0 until player.mediaItemCount) return
         player.replaceMediaItem(index, MediaItems.asLive(player.getMediaItemAt(index)))
         player.seekToDefaultPosition(index)
+        followLive()
         player.prepare()
         player.play()
     }
@@ -357,6 +365,7 @@ class QueueController(
         _audioOnly.value = saved.audioOnly
         player.playWhenReady = false
         player.setMediaItems(saved.videos.map(::item), saved.index.coerceIn(saved.videos.indices), saved.positionMs)
+        applySpeed()
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady) return

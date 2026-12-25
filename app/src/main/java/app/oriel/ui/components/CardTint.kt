@@ -44,8 +44,7 @@ private const val TINT_PX = 24
  * nothing. Read the value while drawing, not in composition.
  */
 @Composable
-internal fun rememberCardTint(url: String?, loaded: Boolean): State<Color> {
-    val dark = LocalIsDark.current
+internal fun rememberCardTint(url: String?, loaded: Boolean, dark: Boolean = LocalIsDark.current, neutral: Color = MaterialTheme.colorScheme.surfaceVariant): State<Color> {
     val context = LocalContext.current
     var seed by remember(url) { mutableStateOf(url?.let { TintCache[it] }) }
     LaunchedEffect(url, loaded) {
@@ -54,7 +53,6 @@ internal fun rememberCardTint(url: String?, loaded: Boolean): State<Color> {
         val bitmap = ((SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image as? BitmapImage)?.bitmap ?: return@LaunchedEffect
         seed = withContext(Dispatchers.Default) { lowerHalf(bitmap) }.also { TintCache[url] = it }
     }
-    val neutral = MaterialTheme.colorScheme.surfaceVariant
     return animateColorAsState(seed?.let { panelColor(it, dark) } ?: neutral, fade(260), label = "cardTint")
 }
 

@@ -21,11 +21,14 @@ import app.oriel.core.extras.Segment
 import app.oriel.core.stream.AudioPreference
 import app.oriel.core.model.Video
 import app.oriel.core.stream.StreamRequest
+import kotlin.math.abs
+import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +48,17 @@ class AudioTrackOption(
     val selected: Boolean,
     internal val group: TrackGroup,
 )
+
+/** The less usual states [PlayerConnection.preview] can show. */
+@VisibleForTesting
+internal class PreviewState(val behindLiveMs: Long? = null, val buffering: Boolean = false, val audioOnly: Boolean = false)
+
+/** How long the way back from a long seek is offered. */
+private const val WAY_BACK_MS = 6_000L
+
+/** Whether a seek went far enough to offer the way back: half a minute, or a tenth of a shorter video. */
+internal fun worthGoingBack(fromMs: Long, toMs: Long, durationMs: Long): Boolean =
+    durationMs > 0 && abs(toMs - fromMs) >= min(30_000L, durationMs / 10).coerceAtLeast(5_000L)
 
 /** Cards that sit on screen warm at most one stream per this long, less where answers come fast; see [PlayerConnection.warmAhead]. */
 private const val QUIET_WARM_INTERVAL_MS = 8_000L
@@ -189,6 +203,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) syncQueue(player)
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) dropWayBack()
             if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_TIMELINE_CHANGED)) syncCurrent(player)
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) syncPlayback(player)
             if (events.contains(Player.EVENT_REPEAT_MODE_CHANGED)) _repeat.value = player.repeatMode
@@ -250,20 +265,40 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     private var previewPosition = 0L
 
     fun position(): Long = controller?.currentPosition ?: previewPosition
+
+    private var previewBehind = 0L
+
+    /** How far a live stream is behind its edge. */
+    fun behindLive(): Long {
+        val c = controller ?: return previewBehind
+        if (c.currentTimeline.isEmpty) return 0L
+        val edge = c.currentTimeline.getWindow(c.currentMediaItemIndex, Timeline.Window()).defaultPositionMs
+        return if (edge == C.TIME_UNSET) 0L else (edge - c.currentPosition).coerceAtLeast(0L)
+    }
+
     fun bufferedPosition(): Long = controller?.bufferedPosition ?: previewPosition
 
     /** Puts the UI-facing state into a given shape without a player, for screenshot tests. */
     @VisibleForTesting
-    internal fun preview(queue: List<Video>, index: Int, playing: Boolean, positionMs: Long, title: String? = null, audioTracks: List<AudioTrackOption> = emptyList()) {
+    internal fun preview(
+        queue: List<Video>, index: Int, playing: Boolean, positionMs: Long, title: String? = null,
+        audioTracks: List<AudioTrackOption> = emptyList(), state: PreviewState = PreviewState(),
+    ) {
         _queue.value = queue.mapIndexed { i, v -> QueueEntry(i, v) }
         _current.value = queue.getOrNull(index)
         _currentIndex.value = index
+        _hasNext.value = index < queue.lastIndex
+        _hasPrevious.value = index > 0
         _isPlaying.value = playing
         _playWhenReady.value = playing
         _duration.value = (queue.getOrNull(index)?.durationSec ?: 0) * 1000L
         _queueTitle.value = title
         _audioTracks.value = audioTracks
         previewPosition = positionMs
+        _isLive.value = state.behindLiveMs != null
+        previewBehind = state.behindLiveMs ?: 0L
+        _buffering.value = state.buffering
+        _audioOnly.value = state.audioOnly
     }
 
     // ---- actions -------------------------------------------------------------------------
@@ -346,10 +381,41 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
 
     /** Restarts the video past its first seconds, otherwise goes back one. */
     fun previous() = withController { c ->
-        if (c.currentPosition > 4_000 || !c.hasPreviousMediaItem()) c.seekTo(0) else c.seekToPreviousMediaItem()
+        if (c.currentPosition > 4_000 || !c.hasPreviousMediaItem()) seekTo(0) else c.seekToPreviousMediaItem()
     }
 
-    fun seekTo(positionMs: Long) = withController { it.seekTo(positionMs) }
+    fun seekTo(positionMs: Long) {
+        offerWayBack(positionMs)
+        withController { it.seekTo(positionMs) }
+    }
+
+    private val _leftAt = MutableStateFlow<Long?>(null)
+    /** Where the video was before a long seek, for a few seconds after it. */
+    val leftAt: StateFlow<Long?> = _leftAt.asStateFlow()
+    private var leftJob: Job? = null
+
+    private fun offerWayBack(toMs: Long) {
+        val from = position()
+        if (_isLive.value || !worthGoingBack(from, toMs, _duration.value)) return
+        leftJob?.cancel()
+        _leftAt.value = from
+        leftJob = scope.launch {
+            delay(WAY_BACK_MS)
+            _leftAt.value = null
+        }
+    }
+
+    private fun dropWayBack() {
+        leftJob?.cancel()
+        _leftAt.value = null
+    }
+
+    fun goBack() {
+        val to = _leftAt.value ?: return
+        dropWayBack()
+        withController { it.seekTo(to) }
+    }
+
     fun seekBy(deltaMs: Long) = withController { c ->
         val duration = c.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
         c.seekTo((c.currentPosition + deltaMs).coerceIn(0, duration))
@@ -386,7 +452,13 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         c.repeatMode = if (c.repeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
     }
 
-    fun setSpeed(speed: Float) = withController { it.playbackParameters = PlaybackParameters(speed) }
+    /** [remember] keeps it for the videos after this one and the next launch; a held speed isn't. */
+    fun setSpeed(speed: Float, remember: Boolean = true) {
+        if (remember && graph.settings.current.defaultSpeed != speed) graph.settings.update { it.copy(defaultSpeed = speed) }
+        // Ahead of the player's own word, so what's drawn never trails the finger.
+        _speed.value = speed
+        withController { it.playbackParameters = PlaybackParameters(speed) }
+    }
     fun setAudioOnly(enabled: Boolean) = withService { it.queue.setAudioOnly(enabled) }
     fun setHeight(height: Int?) = withService { it.queue.setHeight(height) }
     fun currentHeight(): Int? = PlaybackService.instance.value?.queue?.height()

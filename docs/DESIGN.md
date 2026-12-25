@@ -80,6 +80,12 @@ Every visual change needs screenshots in the pull request, dark and light (see "
 - **Fullscreen**: up draws what's next over the picture (`FullscreenNext.kt`), down leaves, sideways seeks with the
   scrubber's preview. Up and down at the sides set brightness and volume only when that's switched on (`FullscreenDrags.kt`).
 
+- **Player controls** share one set of margins (`ControlSpace`) and one surface, `playerGlass()`, tinted from the
+  video's picture. Speed is a ruler wherever it's set (`SpeedRuler.kt`); a hold turns the same one. What a gesture
+  already does gets a button only while TalkBack explores by touch. Settings and chapters open beside a fullscreen
+  picture or under it, never over it (`PlayerPanel.kt`), and anything that can be undone says so in one place
+  (`ControlNotice.kt`). Time runs left to right in every language.
+
 ## Motion
 
 - Use the springs in `ui/theme/Motion.kt` (`SheetSpring`, `PlayerSpring`, `GlassSpring`,

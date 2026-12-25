@@ -74,6 +74,14 @@ class StoredDataTest {
         assertEquals(Accent.ORIEL, s.accent)
         assertEquals(Wash.SOFT, s.wash)
         assertTrue(s.trueBlack)
+        assertEquals(2f, s.holdSpeed)
+        assertFalse(s.timeLeft)
+    }
+
+    @Test
+    fun thePlayersChoicesAreStored() {
+        val kept = SettingsState(defaultSpeed = 1.35f, holdSpeed = 2.5f, timeLeft = true)
+        assertEquals(kept, Settings.decode(AppJson.parseToJsonElement(Settings.encode(kept)).jsonObject).first)
     }
 
     @Test

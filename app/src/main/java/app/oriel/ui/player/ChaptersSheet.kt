@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import app.oriel.core.model.Chapter
 import app.oriel.ui.AppState
 import app.oriel.ui.components.LocalSheetClose
-import app.oriel.ui.components.OrielSheet
 import app.oriel.ui.components.RemoteImage
 import app.oriel.ui.components.SHEET_GUTTER
 import app.oriel.ui.components.SheetTitle
@@ -58,7 +57,7 @@ fun ChaptersSheet(app: AppState, onDismiss: () -> Unit) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (currentIndex - 1).coerceAtLeast(0))
     val haptics = rememberHaptics()
 
-    OrielSheet(onDismiss, scrollable = false, maxHeight = 600.dp) {
+    PlayerPanel(app, "Chapters", onDismiss, scrollable = false, maxHeight = 600.dp) {
         val close = LocalSheetClose.current
         SheetTitle("Chapters")
         LazyColumn(state = list, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {

@@ -21,7 +21,7 @@ Oriel offers newer versions itself. [Obtainium](https://github.com/ImranR98/Obta
 
 ## Features
 
-- **Player.** One video surface moves between the watch page, fullscreen and a floating picture-in-picture window, following the finger. In fullscreen, swipe up for what's next, drag sideways to seek and, if you like, swipe the sides for brightness and volume. Double-tap to seek, hold for 2×, and scrub with frame previews, chapters and SponsorBlock segments.
+- **Player.** One video surface moves between the watch page, fullscreen and a floating picture-in-picture window, following the finger. In fullscreen, swipe up for what's next, drag sideways to seek and, if you like, swipe the sides for brightness and volume. Double-tap to seek; hold to play faster, slide to choose how fast and up to keep it; and scrub with frame previews, finer the further your finger is from the bar, with chapters and SponsorBlock segments.
 - **Background play.** Sound carries on with the screen off, from the notification, Bluetooth and Android Auto, or in Android's picture-in-picture.
 - **Quality.** 144p to 2160p, set per network, with a data saver. Auto adapts as it plays. Audio tracks (original language preferred), captions with auto-translate and a style of your own, speed, loop and a sleep timer.
 - **No ad breaks.**
