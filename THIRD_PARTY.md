@@ -32,7 +32,7 @@ each under its own licence; full texts are in `LICENSES/` or linked.
 
 ## The film
 
-`assets/film.mp4` is not part of the app and is not under the GPL. All rights in the picture are khush2003's; the parts below keep their own terms.
+The film in the README is not part of the app and is not under the GPL. All rights in the picture are khush2003's; the parts below keep their own terms.
 
 | What | Source | Terms |
 |---|---|---|
