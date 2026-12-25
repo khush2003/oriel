@@ -803,7 +803,7 @@ class YouTube(
         private val READS = setOf(
             "browse", "next", "search", "player", "reel/reel_watch_sequence", "reel/reel_item_watch", "navigation/resolve_url",
             "account/account_menu", "playlist/get_add_to_playlist",
-            "notification/get_notification_menu", "notification/get_unseen_count",
+            "notification/get_notification_menu", "notification/get_unseen_count", "live_chat/get_live_chat",
         )
         private const val ORIGIN = "https://www.youtube.com"
         private const val API = "$ORIGIN/youtubei/v1"

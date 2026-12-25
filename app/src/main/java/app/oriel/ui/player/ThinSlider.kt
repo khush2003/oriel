@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.oriel.core.extras.Segment
 import app.oriel.ui.theme.motion
+import kotlin.math.abs
 
 /** SponsorBlock's own category colours, so a sponsor reads as one wherever it's seen. */
 fun segmentColor(category: String): Color = when (category) {
@@ -61,6 +62,8 @@ fun segmentColor(category: String): Color = when (category) {
     "filler" -> Color(0xFF7300FF)
     else -> Color.White
 }
+
+private val SWIPE_UP = 48.dp
 
 /**
  * [value] and [buffered] are read while drawing, so the playing position moves the fill
@@ -128,9 +131,11 @@ fun ThinSlider(
                         onDrag(true)
                         onChange((down.position.x / size.width).coerceIn(0f, 1f))
                         down.consume()
+                        var last = down.position
                         while (true) {
                             val event = awaitPointerEvent()
                             val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                            last = pointer.position
                             if (!pointer.pressed) {
                                 pointer.consume()
                                 break
@@ -142,7 +147,9 @@ fun ThinSlider(
                         }
                         dragging = false
                         onDrag(false)
-                        onFinished?.invoke()
+                        // Lifted well above the bar having hardly moved along it: a swipe up the screen that began here, not a seek.
+                        val up = down.position.y - last.y
+                        if (up < SWIPE_UP.toPx() || abs(last.x - down.position.x) > up / 2) onFinished?.invoke()
                     }
                 },
             ),

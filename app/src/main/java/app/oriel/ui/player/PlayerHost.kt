@@ -33,6 +33,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -143,7 +144,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
     var chaptersOpen by remember { mutableStateOf(false) }
     // Fill is per video and per visit to fullscreen: the next video, or the next time in, starts fitted.
     var zoomed by remember(video.id) { mutableStateOf(false) }
-    LaunchedEffect(sheet.fullscreen) { if (!sheet.fullscreen) zoomed = false }
+    LaunchedEffect(sheet.fullscreen) { if (!sheet.fullscreen) { zoomed = false; sheet.shelf.drop() } }
 
     FullscreenEffects(app)
     BackHandler(enabled = sheet.fullscreen) { sheet.fullscreen = false }
@@ -467,11 +468,12 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
         fun releaseFullscreen(cancelled: Boolean = false) {
             val v = tracker.calculateVelocity().y
             tracker.resetTracking()
+            if (sheet.fullscreen) sheet.shelf.release(v, px(SHELF_TRAVEL), reduceMotion, cancelled)
             // Cancelled (a second finger's pinch took over, the system took the touch), it only springs back.
-            val leave = !cancelled && (dragTotal > px(72.dp) || (v > 900f && dragTotal > px(16.dp)))
+            val leave = !cancelled && fsPull.value > 0f && (dragTotal > px(72.dp) || (v > 900f && dragTotal > px(16.dp)))
             if (leave) { if (!armed) haptics.play(Haptic.Tap); sheet.fullscreen = false }
             armed = false
-            val throwV = if (cancelled) 0f else v.coerceIn(-4000f, 4000f)
+            val throwV = if (cancelled || fsPull.value == 0f) 0f else v.coerceIn(-4000f, 4000f)
             // Liquid, the picture that stays springs back with a wobble, the mock's bouncy spring.
             scope.launch { if (reduceMotion) fsPull.snapTo(0f) else fsPull.animateTo(0f, if (liquidNow && !leave) Sp.Bouncy.px else SheetSpring, initialVelocity = throwV) }
         }
@@ -503,6 +505,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
         // handler whose code changes, killing a drag in progress.
         val pictureScreen = remember { ScreenPosition() }
         val barScreen = remember { ScreenPosition() }
+        val shelfScreen = remember { ScreenPosition() }
         fun dragging(screen: ScreenPosition) = Modifier.screenPosition(screen).pointerInput(Unit) {
             var onDock = false
             var startedExpanded = false
@@ -526,6 +529,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                     panSpeedX.reset(); panSpeedY.reset()
                     startedExpanded = progress.value > 0.99f
                     startedFullscreen = sheet.fullscreen
+                    sheet.shelf.grab()
                     if (pan) scope.launch { pipDrag.stop() }
                 },
                 onEnd = {
@@ -568,9 +572,10 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                 dragTotal += dy
                 tracker.addPosition(uptime, Offset(0f, dragTotal))
                 if (startedFullscreen) {
-                    // Resists past the threshold, like a rubber band, and not at all upward.
-                    val pull = dragTotal.coerceAtLeast(0f)
-                    arm(dragTotal > px(72.dp))
+                    // Up, it draws what's next over the picture. Down, it resists past the threshold, like a rubber band.
+                    if (sheet.fullscreen) sheet.shelf.follow(-dragTotal, px(SHELF_TRAVEL))
+                    val pull = if (sheet.shelf.held) 0f else dragTotal.coerceAtLeast(0f)
+                    arm(pull > px(72.dp))
                     val limit = px(160.dp)
                     scope.launch(start = CoroutineStart.UNDISPATCHED) { fsPull.snapTo(if (pull < limit) pull else limit + (pull - limit) * 0.3f) }
                     fsSpeed.add(uptime, fsPull.value / H)
@@ -787,32 +792,7 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                             scaleY *= 1f - 0.05f * give
                         }
                     }
-                    // Held where letting go puts it away: it shrinks toward the edge it's past and
-                    // dims; liquid, it also flattens against that edge like a drop pressed on glass.
-                    val zone = pipZone.value * (1f - p)
-                    if (zone > 0.001f) {
-                        val k = 1f - 0.14f * zone
-                        scaleX *= k
-                        scaleY *= k
-                        alpha *= 1f - 0.45f * zone
-                        if (pipZoneEdge == PIP_ZONE_DOWN) {
-                            val edgeY = H - px(barsBottom)
-                            transformOrigin = TransformOrigin(0.5f, ((edgeY - (pipRest.y + drag.y)) / size.height).coerceIn(0f, 1f))
-                            if (liquid) {
-                                scaleX *= 1f + 0.06f * zone
-                                scaleY *= 1f - 0.1f * zone
-                                shape = DropletShape(pipCorner / scaleX, pipCorner / scaleY, ends = zone * px(6.dp) / scaleY)
-                            }
-                        } else {
-                            val edgeX = if (pipZoneEdge < 0) 0f else W
-                            transformOrigin = TransformOrigin(((edgeX - (pipRest.x + drag.x)) / size.width).coerceIn(0f, 1f), 0.5f)
-                            if (liquid) {
-                                scaleX *= 1f - 0.1f * zone
-                                scaleY *= 1f + 0.06f * zone
-                                shape = DropletShape(pipCorner / scaleX, pipCorner / scaleY, side = zone * px(6.dp) / scaleX)
-                            }
-                        }
-                    }
+                    pressToEdge(pipZone.value * (1f - p), pipZoneEdge, pipCorner.takeIf { liquid }, Offset(pipRest.x, pipRest.y) + drag, Size(W, H - px(barsBottom)))
                 }
                 .then(dragging(pictureScreen))
                 // Pinch to fill or fit. Only two fingers count: one finger is the swipe out of
@@ -853,6 +833,8 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                 else PipControls(app, onExpand = { haptics.play(Haptic.Expand); sheet.expand() })
             }
         }
+
+        if (fullscreen && sheet.shelf.shown) FullscreenNext(app, sheet.shelf, dragging(shelfScreen))
 
         // ---- the drop: the tapped thumbnail on its way into the picture -----------------------
         drop?.let { d ->

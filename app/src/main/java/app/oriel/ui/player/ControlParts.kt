@@ -37,24 +37,33 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.oriel.data.CaptionColor
+import app.oriel.data.CaptionLook
+import app.oriel.data.CaptionSize
+import app.oriel.ui.LocalAppState
 import app.oriel.ui.components.Glyphs
 import app.oriel.ui.components.SwapIcon
 import app.oriel.ui.components.sheetOrigin
 import app.oriel.ui.glass.videoGlass
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.screens.collectSlice
 import app.oriel.ui.theme.LiveRed
 import app.oriel.util.Format
 
@@ -232,13 +241,27 @@ fun OverlayButton(icon: ImageVector, contentDescription: String, onClick: () -> 
     }
 }
 
-/** The cue under the position, on YouTube's own black caption plate. */
+/** The cue under the position, as Settings has captions look. */
 @Composable
 fun CaptionsOverlay(captions: CaptionsState, position: MutableLongState, modifier: Modifier = Modifier, large: Boolean = false) {
     if (captions.selected == null || captions.cues.isEmpty()) return
     val now = position.longValue
     val cue = captions.cues.lastOrNull { it.startMs <= now && now < it.endMs } ?: return
-    Box(modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.66f)).padding(horizontal = 8.dp, vertical = 3.dp)) {
-        Text(cue.text, color = Color.White, fontSize = if (large) 19.sp else 14.sp, lineHeight = if (large) 25.sp else 19.sp, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+    val style by LocalAppState.current.graph.settings.state.collectSlice { Triple(it.captionSize, it.captionLook, it.captionColor) }
+    CaptionText(cue.text, style.first, style.second, style.third, modifier, large)
+}
+
+@Composable
+internal fun CaptionText(text: String, size: CaptionSize, look: CaptionLook, color: CaptionColor, modifier: Modifier = Modifier, large: Boolean = false) {
+    val plate = when (look) { CaptionLook.PLATE -> 0.66f; CaptionLook.SOLID -> 1f; CaptionLook.OUTLINE -> 0f }
+    val words = MaterialTheme.typography.bodyMedium.copy(
+        fontSize = (if (large) 19.sp else 14.sp) * size.scale, lineHeight = (if (large) 25.sp else 19.sp) * size.scale, textAlign = TextAlign.Center,
+    )
+    Box(modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = plate)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+        if (look == CaptionLook.OUTLINE) Text(
+            text, color = Color.Black, modifier = Modifier.clearAndSetSemantics {},
+            style = words.copy(drawStyle = Stroke(width = with(LocalDensity.current) { words.fontSize.toPx() } * 0.22f, join = StrokeJoin.Round)),
+        )
+        Text(text, color = Color(color.argb), style = words)
     }
 }

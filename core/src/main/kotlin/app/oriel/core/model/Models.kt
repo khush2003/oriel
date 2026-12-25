@@ -208,6 +208,8 @@ data class WatchPage(
     val related: List<Item> = emptyList(),
     val relatedContinuation: String? = null,
     val playlist: PlaylistPanel? = null,
+    /** Opens the chat of a stream that's live now. */
+    val chatToken: String? = null,
 )
 
 // ---- channels & playlists ----------------------------------------------------------------
@@ -327,6 +329,12 @@ data class Comment(
     val isReply: Boolean = false,
     /** What an answer to it is sent with; null when signed out or replies are off. */
     val replyToken: String? = null,
+    /** What a change to its words is sent with; only on what the signed-in account wrote. */
+    val editToken: String? = null,
+    /** Its words as they were typed, where YouTube gives them: [text] is how they're shown. */
+    val editText: String? = null,
+    /** What taking it down is sent with; only beside [editToken]. */
+    val deleteToken: String? = null,
 )
 
 @Serializable
@@ -341,6 +349,33 @@ data class CommentsPage(
     val disabledReason: String? = null,
     /** What a new comment is sent with; null when signed out or comments can't be written. */
     val writeToken: String? = null,
+)
+
+// ---- live chat ---------------------------------------------------------------------------
+
+/** One line of a live chat. [paid] is the sum of a Super Chat, as YouTube words it. */
+@Serializable
+data class ChatMessage(
+    val id: String,
+    val author: String,
+    val avatar: String? = null,
+    val channelId: String? = null,
+    val text: String,
+    val paid: String? = null,
+    val isOwner: Boolean = false,
+    val isModerator: Boolean = false,
+    val isMember: Boolean = false,
+)
+
+/** What a live chat did since it was last asked: lines added, and those taken down since. */
+@Serializable
+data class ChatPage(
+    val messages: List<ChatMessage> = emptyList(),
+    val removedIds: Set<String> = emptySet(),
+    val removedAuthors: Set<String> = emptySet(),
+    /** Asks for what comes next; null once the chat is over. */
+    val continuation: String? = null,
+    val waitMs: Long = 5_000,
 )
 
 // ---- search ------------------------------------------------------------------------------

@@ -98,11 +98,13 @@ fun WatchContent(app: AppState, palette: ArtworkPalette, modifier: Modifier = Mo
     if (built == 0) return
     var commentsOpen by rememberSaveable(video.id) { mutableStateOf(false) }
     var aboutOpen by rememberSaveable(video.id) { mutableStateOf(false) }
+    var transcriptOpen by rememberSaveable(video.id) { mutableStateOf(false) }
+    var chatOpen by rememberSaveable(video.id) { mutableStateOf(false) }
     val listState = rememberPageState()
     val relatedState = rememberPageState()
     LaunchedEffect(video.id) { listState.scrollToItem(0); relatedState.scrollToItem(0) }
     // The page outlives its visit; the panels over it don't.
-    LaunchedEffect(app.sheet) { snapshotFlow { app.sheet.progress.value < 0.01f }.collect { if (it) { commentsOpen = false; aboutOpen = false } } }
+    LaunchedEffect(app.sheet) { snapshotFlow { app.sheet.progress.value < 0.01f }.collect { if (it) { commentsOpen = false; aboutOpen = false; transcriptOpen = false; chatOpen = false } } }
     // The list that ends in what to watch next: the page's own, or the second pane's.
     val endList = if (split != null) relatedState else listState
     val nearEnd by remember(endList) { derivedStateOf { endList.layoutInfo.visibleItemsInfo.lastOrNull()?.index?.let { it >= endList.layoutInfo.totalItemsCount - 4 } == true } }
@@ -110,6 +112,9 @@ fun WatchContent(app: AppState, palette: ArtworkPalette, modifier: Modifier = Mo
     // Liquid, a panel grows out of the card or the button that opened it and shrinks back into it.
     val morph = remember { PanelMorph() }
     val about = remember { PanelMorph() }
+    val transcript = remember { PanelMorph() }
+    val chat = remember { PanelMorph() }
+    val panels = listOf(morph, about, chat)
     val density = LocalDensity.current
     fun PanelMorph.leave(from: String) {
         this.from = boundsOf(from)
@@ -124,7 +129,8 @@ fun WatchContent(app: AppState, palette: ArtworkPalette, modifier: Modifier = Mo
     val backdrop = rememberLayerBackdrop()
     val glass = backdropWanted()
     Box(modifier.fillMaxSize()) {
-        Box((if (split != null) Modifier.padding(top = split.videoHeight).width(split.primaryWidth).fillMaxHeight() else Modifier.fillMaxSize()).onPlaced { morph.box = it; about.box = it }) {
+        Box((if (split != null) Modifier.padding(top = split.videoHeight).width(split.primaryWidth).fillMaxHeight() else Modifier.fillMaxSize())
+            .onPlaced { at -> panels.forEach { it.box = at } }) {
             Box(Modifier.fillMaxSize().then(if (glass) Modifier.layerBackdrop(backdrop) else Modifier).background(palette.background)) {
                 // The picture's own light, running down from it over the page.
                 val meter = remember(listState) { ScrollMeter(listState) }
@@ -136,13 +142,20 @@ fun WatchContent(app: AppState, palette: ArtworkPalette, modifier: Modifier = Mo
             }
             CompositionLocalProvider(LocalAppBackdrop provides if (glass) backdrop else null) {
                 if (built > 1) WatchDock(
-                    app, video, state,
-                    Modifier.align(Alignment.BottomCenter).onPlaced { morph.cards["dock"] = it }.graphicsLayer { alpha = 1f - smoothstep(0.1f, 0.6f, maxOf(morph.progress(), about.progress())) },
-                ) { openFrom("dock") }
+                    app, video, state, onComments = { openFrom("dock") }, onChat = { chat.leave("dock"); chatOpen = true },
+                    modifier = Modifier.align(Alignment.BottomCenter).onPlaced { at -> panels.forEach { it.cards["dock"] = at } }
+                        .graphicsLayer { alpha = 1f - smoothstep(0.1f, 0.6f, panels.maxOf { it.progress() }) },
+                )
                 state.page?.let { page ->
                     val list = rememberPageState()
                     LaunchedEffect(video.id) { list.scrollToItem(0) }
-                    PagePanel("About", null, aboutOpen, about, list, onBack = { aboutOpen = false }, onClose = { aboutOpen = false }) { AboutPanel(app, video, page, list) }
+                    PagePanel("About", null, aboutOpen, about, list, onBack = { aboutOpen = false }, onClose = { aboutOpen = false }) { AboutPanel(app, video, page, list) { transcriptOpen = true } }
+                    val words = rememberPageState()
+                    PagePanel("Transcript", null, transcriptOpen, transcript, words, { transcriptOpen = false }, { transcriptOpen = false }, line = { false }) { Transcript(app, video, words) }
+                    val lines = rememberPageState()
+                    page.chatToken?.let { token ->
+                        PagePanel("Live chat", null, chatOpen, chat, lines, { chatOpen = false }, { chatOpen = false }, line = { lines.canScrollForward }) { LiveChat(app, token, lines) }
+                    }
                 }
                 CommentsPanel(app, video, commentsOpen, morph) { commentsOpen = false }
             }
@@ -253,11 +266,12 @@ private fun CommentsPanel(app: AppState, video: Video, open: Boolean, morph: Pan
 /** A panel over the page: liquid, out of the card [morph] says and back into it; otherwise up from below. */
 @Composable
 private fun PagePanel(
-    title: String, count: String?, open: Boolean, morph: PanelMorph, list: LazyListState, onBack: () -> Unit, onClose: () -> Unit, content: @Composable () -> Unit,
+    title: String, count: String?, open: Boolean, morph: PanelMorph, list: LazyListState, onBack: () -> Unit, onClose: () -> Unit,
+    line: () -> Boolean = { list.canScrollBackward }, content: @Composable () -> Unit,
 ) {
     // Not in fullscreen, where the panel is hidden and Back leaves it.
     BackHandler(enabled = open && !LocalAppState.current.sheet.fullscreen, onBack)
-    val body: @Composable (PanelMorph?) -> Unit = { m -> Panel(title, count, scrolled = { list.canScrollBackward }, onClose = onClose, morph = m, content = content) }
+    val body: @Composable (PanelMorph?) -> Unit = { m -> Panel(title, count, scrolled = line, onClose = onClose, morph = m, content = content) }
     if (LocalLiquidMotion.current && !LocalReduceAnimation.current) {
         LaunchedEffect(open) { morph.run(open) }
         if (morph.shown) {
