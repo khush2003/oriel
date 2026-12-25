@@ -48,7 +48,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -427,17 +426,17 @@ class PlaybackService : MediaLibraryService() {
                 player.seekToDefaultPosition()
                 player.prepare()
             }
-            // The loader already retried for half a minute (OrielLoadErrorPolicy). Offline, wait for
-            // the connection and carry on from the same spot; online, try again a few more times,
-            // further apart, before calling the video unplayable. A failed resolve gets one more
-            // round, not three: each is a full extraction that has just failed twice.
+            // The loader already retried for half a minute (OrielLoadErrorPolicy). With YouTube out of
+            // reach it's the connection's, not the video's: wait for it and carry on from the same spot,
+            // the queue not run through. Otherwise try again a few more times, further apart, before calling
+            // the video unplayable; a failed resolve once, as each is a full extraction that failed twice.
             error.errorCode in 2000..2999 && (error.errorCode !in UNRECOVERABLE_IO || busy) -> {
                 val playWhenReady = player.playWhenReady
                 recoverJob?.cancel()
                 recoverJob = scope.launch {
-                    if (!graph.network.online.value) {
+                    if (!graph.network.online.value || !graph.connection.reaches()) {
                         _lastError.value = "Waiting for network…"
-                        graph.network.online.first { it }
+                        graph.connection.reached()
                     } else {
                         val attempts = (stalls[mediaId] ?: 0) + 1
                         if (mediaId != null) stalls[mediaId] = attempts

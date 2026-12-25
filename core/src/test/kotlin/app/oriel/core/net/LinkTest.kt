@@ -70,4 +70,17 @@ class LinkTest {
         assertTrue(link.answering.value)
         assertEquals(Pace.FAST, link.pace)
     }
+
+    @Test fun waitsStretchOverASlowLineOnly() {
+        assertEquals(5_000, link.patient(5_000), "nothing measured yet")
+        link.answered(tookMs = 300)
+        assertEquals(5_000, link.patient(5_000))
+        link.reset()
+        link.answered(tookMs = 2_000)
+        assertEquals(10_000, link.patient(5_000))
+        link.reset()
+        link.answered(tookMs = 9_000)
+        assertEquals(15_000, link.patient(5_000))
+        assertEquals(10_000, link.patient(5_000, most = 2))
+    }
 }

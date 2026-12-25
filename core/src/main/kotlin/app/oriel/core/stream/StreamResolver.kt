@@ -189,9 +189,10 @@ class StreamResolver(
      *
      * The extraction runs in the resolver's own scope rather than the first caller's: a loader
      * that is cancelled (its item replaced, a short scrolled past) only stops waiting, and the
-     * others sharing the work still get the stream. A whole pass is held to [RESOLVE_TIMEOUT_MS];
-     * past that it fails as a network failure, which the player retries, instead of keeping the
-     * spinner up while one wedged request after another times out.
+     * others sharing the work still get the stream. A whole pass is held to [RESOLVE_TIMEOUT_MS]
+     * (up to twice that over a slow line); past that it fails as a network failure, which the
+     * player retries, instead of keeping the spinner up while one wedged request after another
+     * times out.
      */
     suspend fun resolve(request: StreamRequest): ResolvedStream {
         cached(request)?.let { return it }
@@ -205,13 +206,14 @@ class StreamResolver(
             val started = generation
             scope.async(start = CoroutineStart.LAZY) {
                 try {
+                    val limit = yt.link.patient(RESOLVE_TIMEOUT_MS, most = 2)
                     val stream = try {
-                        withTimeout(RESOLVE_TIMEOUT_MS) { extract(request) }
+                        withTimeout(limit) { extract(request) }
                     } catch (e: TimeoutCancellationException) {
                         throw StreamUnavailableException(
                             StreamResolveException.Reason.NETWORK,
                             friendlyMessage(StreamResolveException.Reason.NETWORK, null),
-                            IOException("Resolving ${request.videoId} took over ${RESOLVE_TIMEOUT_MS / 1000} s", e),
+                            IOException("Resolving ${request.videoId} took over ${limit / 1000} s", e),
                         )
                     }
                     synchronized(cache) {

@@ -134,6 +134,11 @@ internal class ShortsPlayback(context: android.content.Context, private val grap
         }
         retryScope.launch {
             when {
+                // With YouTube out of reach it's the connection's, not the short's: not counted against it.
+                network && !final && !graph.connection.reaches() -> {
+                    attempts[id] = n - 1
+                    graph.connection.reached()
+                }
                 // A fresh URL, at once.
                 refused != null && !abr -> Unit
                 network && n <= 3 && !final -> {
