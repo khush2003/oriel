@@ -12,6 +12,8 @@ Oriel is an independent project made by [khush2003](https://github.com/khush2003
 
 <sub>Rendered from Oriel's own interface code. The videos, channels, comments and pictures are invented.</sub>
 
+<p align="center"><a href="assets/film.mp4"><img src="assets/film-poster.webp" width="640" alt="A frame from the Oriel film: a tap opens a video and the player lifts off the screen."></a><br><a href="assets/film.mp4">Watch the 20-second film</a></p>
+
 ## Install
 
 1. On your phone, open the [latest release](https://github.com/khush2003/oriel/releases/latest) and download `Oriel-…-arm64-v8a.apk`. If it won't install, use the `universal` one.
