@@ -63,4 +63,63 @@ class CommentWritingTest {
         val yt = youTube("""{"actionResult":{"status":"STATUS_FAILED","feedback":{"simpleText":"Comments are paused"}}}""") { _, _ -> }
         assertEquals("Comments are paused", assertFailsWith<CommentRefused> { yt.writeComment("t", "Hi") }.message)
     }
+
+    private val like = """"likeCommand":{"innertubeCommand":{"performCommentActionEndpoint":{"action":"like-token"}}}"""
+
+    private fun asks(icon: String, action: String) = """{"menuNavigationItemRenderer":{$icon"navigationEndpoint":{"confirmDialogEndpoint":{"content":{"confirmDialogRenderer":
+        {"confirmButton":{"buttonRenderer":{"serviceEndpoint":{"performCommentActionEndpoint":{"action":"$action"}}}}}}}}}}"""
+
+    private fun menu(update: String, typed: String = "", others: String = "", marked: Boolean = true) = """"menuCommand":{"innertubeCommand":{"menuEndpoint":{"menu":{"menuRenderer":{"items":[
+        $others
+        {"menuNavigationItemRenderer":{"navigationEndpoint":{"updateCommentDialogEndpoint":{"dialog":{"commentDialogRenderer":{$typed"submitButton":{"buttonRenderer":{"serviceEndpoint":{$update}}}}}}}}},
+        ${asks(if (marked) """"icon":{"iconType":"DELETE"},""" else "", "delete-token")}
+    ]}}}}}"""
+
+    private fun commentWith(surface: String) = CommentPages.comments(
+        Json.parseToJsonElement("""{"onResponseReceivedEndpoints":[{"reloadContinuationItemsCommand":{"continuationItems":[$thread]}}],"frameworkUpdates":{"entityBatchUpdate":{"mutations":[
+          {"entityKey":"k1","payload":{"commentEntityPayload":{"properties":{"commentId":"c1","content":{"content":"Lovely roof"}},"author":{"displayName":"@tester"},"toolbar":{}}}},
+          {"entityKey":"s1","payload":{"engagementToolbarSurfaceEntityPayload":{$surface}}}
+        ]}}}"""),
+    ).comments.single()
+
+    @Test fun onlyMyOwnCommentCanBeChanged() {
+        val mine = commentWith(like + "," + menu(""""updateCommentEndpoint":{"updateCommentParams":"edit-token"}"""))
+        assertEquals("edit-token" to "delete-token", mine.editToken to mine.deleteToken)
+        val theirs = commentWith(like)
+        assertEquals(null to null, theirs.editToken to theirs.deleteToken)
+    }
+
+    @Test fun pinningIsNeverTakenForDeleting() {
+        val pin = asks(""""icon":{"iconType":"KEEP"},""", "pin-token") + ","
+        val update = """"updateCommentEndpoint":{"updateCommentParams":"edit-token"}"""
+        assertEquals("delete-token", commentWith(menu(update, others = pin)).deleteToken)
+        assertNull(commentWith(menu(update, others = pin, marked = false)).deleteToken, "two that ask, and neither says which")
+        assertEquals("delete-token", commentWith(menu(update, marked = false)).deleteToken)
+    }
+
+    @Test fun aReplyAndTheWordsAsTyped() {
+        val reply = commentWith(menu(""""updateCommentReplyEndpoint":{"updateReplyParams":"reply-edit-token"}""", typed = """"editableText":{"runs":[{"text":"*Lovely* roof"}]},"""))
+        assertEquals("reply-edit-token" to "*Lovely* roof", reply.editToken to reply.editText)
+        assertNull(commentWith(menu(""""updateCommentEndpoint":{"updateCommentParams":"t"}""")).editText)
+    }
+
+    @Test fun changesAndTakesDown() = runBlocking {
+        val sent = ArrayList<Pair<String, String>>()
+        val yt = youTube("""{"actionResults":[{"status":"STATUS_SUCCEEDED"}]}""") { path, body -> sent += path.substringAfter("comment/") to body }
+        val mine = commentWith(menu(""""updateCommentEndpoint":{"updateCommentParams":"edit-token"}"""))
+        yt.editComment(mine, "Lovelier roof")
+        yt.editComment(mine.copy(isReply = true), "Thanks")
+        yt.deleteComment(mine)
+        assertEquals(listOf("update_comment", "update_comment_reply", "perform_comment_action"), sent.map { it.first })
+        val (edit, reply, delete) = sent.map { Json.parseToJsonElement(it.second).jsonObject }
+        assertEquals("Lovelier roof" to "edit-token", edit.getValue("commentText").jsonPrimitive.content to edit.getValue("updateCommentParams").jsonPrimitive.content)
+        assertEquals("Thanks" to "edit-token", reply.getValue("replyText").jsonPrimitive.content to reply.getValue("updateReplyParams").jsonPrimitive.content)
+        assertEquals("""["delete-token"]""", delete.getValue("actions").toString())
+    }
+
+    @Test fun aRefusedDeleteIsNotADelete() = runBlocking {
+        val yt = youTube("""{"actionResults":[{"status":"STATUS_FAILED"}]}""") { _, _ -> }
+        assertFailsWith<CommentRefused> { yt.deleteComment(commentWith(menu(""""updateCommentEndpoint":{"updateCommentParams":"t"}"""))) }
+        Unit
+    }
 }

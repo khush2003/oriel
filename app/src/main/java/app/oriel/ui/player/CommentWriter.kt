@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.oriel.core.COMMENT_LIMIT
 import app.oriel.core.model.AccountInfo
+import app.oriel.core.model.Comment
 import app.oriel.ui.AppState
 import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.Avatar
@@ -89,11 +90,12 @@ private fun Writer(app: AppState, model: CommentsModel, me: AccountInfo?, modifi
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
     val answering = c.answering
-    BackHandler(enabled = answering != null) { model.answer(null) }
-    LaunchedEffect(answering?.id) { if (answering != null) focus.requestFocus() }
-    val label = if (answering != null) "Write a reply" else "Comment as ${me.shownName()}"
+    val editing = c.editing
+    BackHandler(enabled = answering != null || editing != null) { model.stop() }
+    LaunchedEffect(answering?.id, editing?.id) { if (answering != null || editing != null) focus.requestFocus() }
+    val label = if (editing != null) "Your comment" else if (answering != null) "Write a reply" else "Comment as ${me.shownName()}"
     val send = {
-        val own = answering == null
+        val own = answering == null && editing == null
         haptics.play(Haptic.Select)
         model.send(me) { failure ->
             if (failure != null) app.notice(failure) else {
@@ -103,7 +105,7 @@ private fun Writer(app: AppState, model: CommentsModel, me: AccountInfo?, modifi
         }
     }
     Column(modifier) {
-        if (answering != null) Answering(answering.author) { haptics.play(Haptic.Tap); model.answer(null) }
+        Doing(answering, editing) { haptics.play(Haptic.Tap); model.stop() }
         Row(verticalAlignment = Alignment.Bottom) {
             Avatar(me?.avatar, 32.dp, Modifier.padding(bottom = 6.dp), name = me?.name)
             Row(Modifier.padding(start = 10.dp).weight(1f).background(veil(), Field), verticalAlignment = Alignment.Bottom) {
@@ -127,14 +129,16 @@ private fun Writer(app: AppState, model: CommentsModel, me: AccountInfo?, modifi
 private fun AccountInfo?.shownName() = this?.handle ?: this?.name ?: "yourself"
 
 @Composable
-private fun Answering(author: String, onStop: () -> Unit) {
+private fun Doing(answering: Comment?, editing: Comment?, onStop: () -> Unit) {
+    val what = if (editing != null) "Editing your comment" else "Replying to ${answering?.author ?: return}"
+    val stop = if (editing != null) "Stop editing" else "Stop replying"
     Row(Modifier.fillMaxWidth().padding(start = 42.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "Replying to $author", style = MaterialTheme.typography.labelLarge, color = quietInk(), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            what, style = MaterialTheme.typography.labelLarge, color = quietInk(), maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(start = 16.dp),
         )
         Box(Modifier.size(44.dp).clickable(null, GlyphPress, role = Role.Button, onClick = onStop), contentAlignment = Alignment.Center) {
-            Icon(OrielIcons.Close, "Stop replying", tint = quietInk(), modifier = Modifier.size(13.dp))
+            Icon(OrielIcons.Close, stop, tint = quietInk(), modifier = Modifier.size(13.dp))
         }
     }
 }

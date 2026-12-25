@@ -46,6 +46,20 @@ enum class Transport(val label: String, val detail: String, val protocol: Stream
 @Serializable
 enum class FeedLayout(val label: String) { @SerialName("LARGE") LARGE("Large"), @SerialName("MIXED") MIXED("Mixed"), @SerialName("COMPACT") COMPACT("Compact") }
 
+@Serializable
+enum class CaptionSize(val label: String, val scale: Float) {
+    @SerialName("SMALL") SMALL("Small", 0.82f), @SerialName("NORMAL") NORMAL("Normal", 1f), @SerialName("LARGE") LARGE("Large", 1.3f), @SerialName("HUGE") HUGE("Huge", 1.7f),
+}
+
+/** What keeps captions readable over the picture. */
+@Serializable
+enum class CaptionLook(val label: String) { @SerialName("PLATE") PLATE("Plate"), @SerialName("SOLID") SOLID("Solid"), @SerialName("OUTLINE") OUTLINE("Outline") }
+
+@Serializable
+enum class CaptionColor(val label: String, val argb: Long) {
+    @SerialName("WHITE") WHITE("White", 0xFFFFFFFF), @SerialName("YELLOW") YELLOW("Yellow", 0xFFFFE45C), @SerialName("CYAN") CYAN("Cyan", 0xFF7DEBFF),
+}
+
 /** What the watch page collapses to: a bar on the dock, or a window that floats over the app. */
 @Serializable
 enum class MiniPlayer { @SerialName("BAR") BAR, @SerialName("WINDOW") WINDOW }
@@ -87,8 +101,13 @@ data class SettingsState(
     val defaultSpeed: Float = 1f,
     val captions: Boolean = false,
     val captionLanguage: String? = null,
+    val captionSize: CaptionSize = CaptionSize.NORMAL,
+    val captionLook: CaptionLook = CaptionLook.PLATE,
+    val captionColor: CaptionColor = CaptionColor.WHITE,
     val resumePlayback: Boolean = true,
     val doubleTapSeekSec: Int = 10,
+    // Off: the whole of the fullscreen picture then swipes up to what's next and down to leave.
+    val sideSwipes: Boolean = false,
     // Start videos in the language they were made in, not YouTube's dub (often a machine one) in the app's language.
     val preferOriginalAudio: Boolean = true,
     // Community extras

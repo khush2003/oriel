@@ -45,6 +45,8 @@ data class CaptionsState(
     val selected: CaptionTrack? = null,
     val translateTo: String? = null,
     val cues: List<Cue> = emptyList(),
+    /** Whether YouTube has said what [tracks] there are, none included. */
+    val known: Boolean = false,
 )
 
 /**
@@ -58,6 +60,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
     private val _state = MutableStateFlow(WatchState())
     val state: StateFlow<WatchState> = _state.asStateFlow()
     val talk = CommentsModel(graph.yt, scope)
+    val chat = LiveChatModel(graph.yt)
     private val _captions = MutableStateFlow(CaptionsState())
     val captions: StateFlow<CaptionsState> = _captions.asStateFlow()
     /** Scrub previews for the video on the page; null until loaded, and for live streams. */
@@ -84,7 +87,8 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
 
     /** Shows [state] as if it had loaded, for screenshots. */
     @androidx.annotation.VisibleForTesting
-    internal fun preview(state: WatchState, comments: CommentsState = CommentsState(), storyboard: Storyboard? = null) {
+    internal fun preview(state: WatchState, comments: CommentsState = CommentsState(), storyboard: Storyboard? = null, captions: CaptionsState = CaptionsState()) {
+        _captions.value = captions
         _state.value = state
         talk.clear(comments)
         _storyboard.value = storyboard
@@ -97,6 +101,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
         loadJob?.cancel()
         relatedMoreJob?.cancel()
         talk.clear()
+        chat.clear()
         _state.value = WatchState(video = video, loading = true)
         loadJob = scope.launch {
             val page = try {
@@ -190,7 +195,7 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
             wanted.await()
             val tracks = withContext(Dispatchers.IO) { runCatching { graph.yt.captionTracks(videoId) }.getOrDefault(emptyList()) }
             if (_state.value.video?.id != videoId) return@launch
-            _captions.value = CaptionsState(tracks = tracks)
+            _captions.value = CaptionsState(tracks = tracks, known = true)
             if (graph.settings.current.captions) preferredTrack(tracks)?.let { selectCaptions(it) }
         }
     }
@@ -209,6 +214,14 @@ class WatchModel(private val graph: AppGraph, private val connection: PlayerConn
             val cues = withContext(Dispatchers.IO) { runCatching { graph.yt.captionCues(track, translateTo) }.getOrDefault(emptyList()) }
             _captions.update { if (it.selected == track && it.translateTo == translateTo) it.copy(cues = cues) else it }
         }
+    }
+
+    /** The words of the captions that are on, or of those that would be; null when they couldn't be fetched. */
+    suspend fun transcript(): List<Cue>? {
+        val c = _captions.value
+        if (c.selected != null && c.cues.isNotEmpty()) return c.cues
+        val track = c.selected ?: preferredTrack(c.tracks) ?: return emptyList()
+        return withContext(Dispatchers.IO) { runCatching { graph.yt.captionCues(track, c.translateTo) }.getOrNull() }
     }
 
     fun toggleCaptions() {

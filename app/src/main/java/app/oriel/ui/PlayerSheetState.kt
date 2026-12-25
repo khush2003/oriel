@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.oriel.ui.player.FullscreenShelf
 import app.oriel.ui.theme.PlayerSpring
 import app.oriel.ui.theme.Sp
 import app.oriel.ui.theme.VideoOrigin
@@ -21,6 +22,7 @@ class PlayerSheetState(private val scope: CoroutineScope) {
     // Bounded: a hard flick lands on the dock or the top instead of carrying past it.
     val progress = Animatable(0f).apply { updateBounds(0f, 1f) }
     var fullscreen by mutableStateOf(false)
+    val shelf = FullscreenShelf(scope)
     // Derived: a drag moves the target every frame, and whoever asks only wants to know when it crosses over.
     val expanded: Boolean by derivedStateOf { progress.targetValue > 0.5f }
     /** Which corner the collapsed picture-in-picture window rests in: 0 top-start, 1 top-end, 2 bottom-start, 3 bottom-end. */

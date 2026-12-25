@@ -79,6 +79,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import app.oriel.core.extras.SponsorBlock
@@ -87,9 +88,11 @@ import app.oriel.ui.AppState
 import app.oriel.ui.components.ActivityIndicator
 import app.oriel.ui.components.Glyphs
 import app.oriel.ui.components.OrielIcons
+import app.oriel.ui.components.popIn
 import app.oriel.ui.glass.videoGlass
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.rememberHaptics
+import app.oriel.ui.screens.collectSlice
 import app.oriel.ui.theme.EaseOutCubic
 import app.oriel.ui.theme.LocalReduceAnimation
 import app.oriel.ui.theme.motion
@@ -194,6 +197,35 @@ fun VideoControls(
     val reduceMotion by rememberUpdatedState(LocalReduceAnimation.current)
     var seekAt by remember { mutableStateOf(Offset.Zero) }
 
+    // Fullscreen: sideways seeks, with the scrubber's own preview; the sides can set brightness and volume.
+    val shelf = app.sheet.shelf
+    val fullscreen = mode == ControlsMode.Fullscreen
+    val inFullscreen by rememberUpdatedState(fullscreen)
+    val levels = remember { ScreenLevels(app.activity) }
+    val sideSwipes by app.graph.settings.state.collectSlice { it.sideSwipes }
+    if (fullscreen) DisposableEffect(Unit) { onDispose { levels.letGo() } }
+    var dragFrom by remember { mutableLongStateOf(0L) }
+    // The length of the video the drag began on: another one's by the time it ends isn't seeked.
+    var dragOf by remember { mutableLongStateOf(0L) }
+    val onScreenDrag by rememberUpdatedState { drag: ScreenDrag, moved: Offset, size: IntSize ->
+        if (drag == ScreenDrag.Seek) {
+            if (!scrubbing) { dragFrom = connection.position(); dragOf = duration; scrubbing = true; visible = true; hideJob?.cancel(); haptics.play(Haptic.Tick) }
+            scrubValue = dragSeek(dragFrom, moved.x / size.width, dragOf)
+        } else {
+            if (levels.showing == null) { levels.begin(drag); haptics.play(Haptic.Tick) }
+            levels.move(-moved.y / size.height)
+        }
+    }
+    val onScreenDragEnd by rememberUpdatedState { drag: ScreenDrag, cancelled: Boolean ->
+        if (drag == ScreenDrag.Seek) {
+            val moved = duration == dragOf && scrubValue != dragSeek(dragFrom, 0f, dragOf)
+            if (!cancelled && moved) { connection.seekTo((scrubValue * duration).toLong()); haptics.play(Haptic.Select) }
+            scrubbing = false
+            scheduleHide()
+        } else levels.end()
+    }
+    val seekable by rememberUpdatedState(!isLive && duration > 0 && error == null)
+
     // Press and hold plays at 2x until the finger lifts, as YouTube's player does.
     var boosting by remember { mutableStateOf(false) }
     var speedBefore by remember { mutableFloatStateOf(1f) }
@@ -208,6 +240,14 @@ fun VideoControls(
                 if (!isLive) customActions = listOf(
                     CustomAccessibilityAction("Back $step seconds") { connection.seekBy(-step * 1000L); true },
                     CustomAccessibilityAction("Forward $step seconds") { connection.seekBy(step * 1000L); true },
+                )
+            }
+            // Always there, and only picking a drag in fullscreen: added or removed, it would restart the handler below it.
+            .pointerInput(Unit) {
+                detectScreenDrag(
+                    pick = { moved, from -> if (!inFullscreen || scrubbing) null else screenDrag(moved, from.x, size.width.toFloat(), seekable, sideSwipes) },
+                    onDrag = { drag, moved -> onScreenDrag(drag, moved, size) },
+                    onEnd = { drag, cancelled -> onScreenDragEnd(drag, cancelled) },
                 )
             }
             // Not keyed on anything that changes mid-video: a restart would cancel a hold at 2x.
@@ -313,7 +353,7 @@ fun VideoControls(
             SeekIndicator(lastSide, seekAmount, { seekPulse.value }, { seekAt }, Modifier.fillMaxSize())
         }
 
-        AnimatedVisibility(landed && (visible || error != null || ended), enter = enterMotion(fadeIn(spring(stiffness = 700f))), exit = exitMotion(fadeOut(spring(stiffness = 500f))), modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(landed && !(fullscreen && shelf.shown) && (visible || error != null || ended), enter = enterMotion(fadeIn(spring(stiffness = 700f))), exit = exitMotion(fadeOut(spring(stiffness = 500f))), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().background(CONTROLS_SHADE)) {
                 val insets = if (mode == ControlsMode.Fullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier
                 Box(Modifier.fillMaxSize().then(insets)) {
@@ -437,6 +477,7 @@ fun VideoControls(
                                     haptics.play(Haptic.Select); connection.toggleLoop(); scheduleHide()
                                 })
                             }
+                            if (fullscreen) OverlayButton(OrielIcons.Playlist, "What's next", onClick = { haptics.play(Haptic.Expand); shelf.move(true, reduceMotion) })
                             OverlayButton(
                                 if (mode == ControlsMode.Fullscreen) OrielIcons.FullscreenExit else OrielIcons.Fullscreen,
                                 if (mode == ControlsMode.Fullscreen) "Exit full screen" else "Full screen",
@@ -499,6 +540,11 @@ fun VideoControls(
                 }
             }
         }
+        levels.showing?.let { kind ->
+            // Across from the hand, which would cover it.
+            LevelGauge(kind, { levels.level }, Modifier.align(if (kind == ScreenDrag.Volume) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 56.dp).popIn())
+        }
+
         if (locked) LockLayer { locked = false; visible = true; scheduleHide() }
     }
 }

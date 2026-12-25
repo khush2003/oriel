@@ -87,4 +87,64 @@ class CommentsModelTest {
         assertEquals(2, model.state.value.comments.size)
         assertFalse(model.state.value.sending)
     }
+
+    private val mine = Comment("c3", "@tester", text = "Nice rof", editToken = "e", deleteToken = "d")
+
+    private fun CommentsModel.deleted(comment: Comment): String? = runBlocking {
+        var said: String? = null
+        var done = false
+        delete(comment) { said = it; done = true }
+        withTimeout(5_000) { while (!done) delay(10) }
+        said
+    }
+
+    @Test fun anEditReplacesTheWordsWhereTheyAre() {
+        val model = model { "{}" }
+        model.clear(model.state.value.copy(comments = listOf(first, mine)))
+        model.edit(mine)
+        assertEquals("Nice rof", model.draft.text)
+        model.draft = TextFieldValue("Nice roof")
+        assertNull(model.sent())
+        assertEquals(listOf("First", "Nice roof"), model.state.value.comments.map { it.text })
+        assertNull(model.state.value.editing)
+        assertEquals("", model.draft.text)
+    }
+
+    @Test fun anEditGivesBackWhatWasBeingWritten() {
+        val model = model { "{}" }
+        model.answer(second)
+        model.draft = TextFieldValue("Half a thought")
+        model.edit(mine.copy(editText = "*Nice* rof"))
+        assertEquals("as it was typed, not as it's shown", "*Nice* rof", model.draft.text)
+        assertNull(model.state.value.answering)
+        model.stop()
+        assertEquals("Half a thought", model.draft.text)
+        assertEquals(second, model.state.value.answering)
+    }
+
+    @Test fun anEditThatFailsKeepsTheWords() {
+        val model = model { throw IOException("offline") }
+        model.clear(model.state.value.copy(comments = listOf(mine)))
+        model.edit(mine)
+        model.draft = TextFieldValue("Nice roof")
+        assertEquals("Couldn't change your comment", model.sent())
+        assertEquals("Nice roof", model.draft.text)
+        assertEquals("Nice rof", model.state.value.comments.single().text)
+    }
+
+    @Test fun aDeletedReplyLeavesItsThread() {
+        val model = model { "{}" }
+        val reply = mine.copy(isReply = true)
+        model.clear(model.state.value.copy(thread = second, replies = listOf(reply)))
+        assertNull(model.deleted(reply))
+        assertEquals(emptyList<Comment>(), model.state.value.replies)
+        assertEquals(2, model.state.value.comments.last().replyCount)
+    }
+
+    @Test fun whatCantBeDeletedStays() {
+        val model = model { throw IOException("offline") }
+        model.clear(model.state.value.copy(comments = listOf(first, mine)))
+        assertEquals("Couldn't delete your comment", model.deleted(mine))
+        assertEquals(2, model.state.value.comments.size)
+    }
 }

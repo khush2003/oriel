@@ -34,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -49,6 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.oriel.core.model.Comment
 import app.oriel.core.model.SortOption
+import app.oriel.ui.AlertAction
+import app.oriel.ui.AlertSpec
 import app.oriel.ui.AppState
 import app.oriel.ui.components.Avatar
 import app.oriel.ui.components.LoadingRow
@@ -80,7 +83,7 @@ private fun orderName(title: String): String = when {
 
 /** What a comment's taps do; [onTime] is null where there's no video to seek (a Short loops). */
 @Stable
-internal class CommentTaps(val text: TextTaps, val onAuthor: (String) -> Unit, val onReplies: (Comment) -> Unit, val onAnswer: (Comment) -> Unit)
+internal class CommentTaps(val text: TextTaps, val onAuthor: (String) -> Unit, val onReplies: (Comment) -> Unit, val onAnswer: (Comment) -> Unit, val onOwn: (Comment) -> Unit)
 
 /**
  * The comments under a video or a Short: their order, then each beside its author's face. Replies open in place, under their comment. [clock] adds Timed: the comments
@@ -102,6 +105,7 @@ internal fun CommentList(app: AppState, model: CommentsModel, list: LazyListStat
             onAuthor = { app.openChannel(it) },
             onReplies = { if (model.state.value.thread?.id == it.id) model.closeReplies() else model.openReplies(it) },
             onAnswer = model::answer,
+            onOwn = { changeOwn(app, model, it) },
         )
     }
     Column(Modifier.fillMaxSize()) {
@@ -116,6 +120,19 @@ internal fun CommentList(app: AppState, model: CommentsModel, list: LazyListStat
         }
         CommentWriter(app, model) { byTime = false; list.animateScrollToItem(0) }
     }
+}
+
+/** What the account can do with a comment it wrote. Deleting can't be undone, so it's asked about by itself. */
+private fun changeOwn(app: AppState, model: CommentsModel, comment: Comment) {
+    val delete = AlertSpec("Delete this comment?", comment.text.take(120), listOf(
+        AlertAction("Delete", destructive = true) { model.delete(comment) { failure -> app.notice(failure ?: "Comment deleted") } },
+        AlertAction("Cancel", emphasized = true),
+    ))
+    app.alert = AlertSpec("Your comment", comment.text.take(120), listOf(
+        AlertAction("Edit") { model.edit(comment) },
+        AlertAction("Delete", destructive = true) { app.alert = delete },
+        AlertAction("Cancel", emphasized = true),
+    ))
 }
 
 /** Those of [comments] that name a moment in the video, in its order. */
@@ -240,16 +257,16 @@ private fun Reception(comment: Comment, creator: String?, open: Boolean, taps: C
     val quiet = quietInk()
     val replies = comment.replyCount > 0 && comment.repliesToken != null
     val answerable = comment.replyToken != null
+    val own = comment.editToken != null
     val received = comment.likes != null || comment.hearted
-    if (!received && !replies && !answerable) return Spacer(Modifier.height(10.dp))
-    Row(Modifier.heightIn(min = if (replies || answerable) 44.dp else 34.dp), verticalAlignment = Alignment.CenterVertically) {
-        comment.likes?.let {
-            Icon(OrielIcons.Like, "Likes", tint = quiet, modifier = Modifier.size(16.dp))
-            Text(it, style = MaterialTheme.typography.labelLarge, color = quiet, modifier = Modifier.padding(start = 6.dp, end = 18.dp))
-        }
+    val tappable = replies || answerable || own
+    if (!received && !tappable) return Spacer(Modifier.height(10.dp))
+    Row(Modifier.heightIn(min = if (tappable) 44.dp else 34.dp), verticalAlignment = Alignment.CenterVertically) {
+        comment.likes?.let { Likes(it, quiet) }
         if (comment.hearted) Icon(OrielIcons.Heart, "${creator ?: "The creator"} liked this", tint = HeartRed, modifier = Modifier.padding(end = 18.dp).size(15.dp))
         if (answerable) AnswerButton(comment) { taps.onAnswer(comment) }
         if (replies) RepliesButton(comment, open) { taps.onReplies(comment) }
+        if (own) OwnButton { taps.onOwn(comment) }
     }
 }
 
@@ -260,6 +277,21 @@ private fun AnswerButton(comment: Comment, onClick: () -> Unit) {
         Modifier.heightIn(min = 44.dp).clickable(null, TilePress, role = Role.Button, onClickLabel = "Reply to ${comment.author}") { haptics.play(Haptic.Tap); onClick() }.padding(end = 18.dp),
         contentAlignment = Alignment.CenterStart,
     ) { Text("Reply", style = MaterialTheme.typography.labelLarge, color = quietInk()) }
+}
+
+@Composable
+private fun Likes(count: String, quiet: Color) {
+    Icon(OrielIcons.Like, "Likes", tint = quiet, modifier = Modifier.size(16.dp))
+    Text(count, style = MaterialTheme.typography.labelLarge, color = quiet, modifier = Modifier.padding(start = 6.dp, end = 18.dp))
+}
+
+@Composable
+private fun OwnButton(onClick: () -> Unit) {
+    val haptics = rememberHaptics()
+    Box(
+        Modifier.size(44.dp).clickable(null, TilePress, role = Role.Button) { haptics.play(Haptic.Tap); onClick() },
+        contentAlignment = Alignment.CenterStart,
+    ) { Icon(OrielIcons.More, "Edit or delete your comment", tint = quietInk(), modifier = Modifier.size(20.dp)) }
 }
 
 @Composable

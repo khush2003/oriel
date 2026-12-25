@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import app.oriel.core.YouTube
+import app.oriel.core.deleteComment
+import app.oriel.core.editComment
 import app.oriel.core.model.AccountInfo
 import app.oriel.core.model.Comment
 import app.oriel.core.model.CommentsPage
@@ -45,6 +47,8 @@ data class CommentsState(
     val repliesFailed: Boolean = false,
     /** The comment being answered; null while what's written is a comment of its own. */
     val answering: Comment? = null,
+    /** The comment of the account's own being changed; what's written then replaces it. */
+    val editing: Comment? = null,
     val sending: Boolean = false,
 )
 
@@ -63,12 +67,16 @@ class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) 
     /** What's being written. Kept while the panel is closed, gone with the video. */
     var draft by mutableStateOf(TextFieldValue())
 
+    /** What was being written, and to whom, when an edit began: back once the edit is over. */
+    private var aside: Pair<TextFieldValue, Comment?>? = null
+
     fun clear(to: CommentsState = CommentsState()) {
         job?.cancel()
         moreJob?.cancel()
         repliesJob?.cancel()
         firstToken = null
         draft = TextFieldValue()
+        aside = null
         _state.value = to
     }
 
@@ -92,7 +100,7 @@ class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) 
             } else {
                 _state.update {
                     CommentsState(page = p, comments = p.comments, continuation = p.continuation,
-                        sort = p.sort.ifEmpty { it.sort }.ifEmpty { sort }, error = p.disabledReason, answering = it.answering, sending = it.sending)
+                        sort = p.sort.ifEmpty { it.sort }.ifEmpty { sort }, error = p.disabledReason, answering = it.answering, editing = it.editing, sending = it.sending)
                 }
             }
         }
@@ -163,11 +171,62 @@ class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) 
 
     /** Turns what's written into an answer to [comment], or with null back into a comment. */
     fun answer(comment: Comment?) {
+        if (_state.value.editing != null) edit(null)
         val before = _state.value.answering?.let(::mention).orEmpty()
         val mention = comment?.let(::mention).orEmpty()
         val text = mention + draft.text.removePrefix(before)
         draft = TextFieldValue(text, TextRange(text.length))
         _state.update { it.copy(answering = comment) }
+    }
+
+    /** Puts [comment]'s own words up to be changed, or with null puts them away. */
+    fun edit(comment: Comment?) {
+        val now = _state.value
+        if (comment != null && now.editing == null) aside = draft to now.answering
+        val back = aside.takeIf { comment == null }
+        if (comment == null) aside = null
+        val text = comment?.let { it.editText ?: it.text }
+        draft = if (text != null) TextFieldValue(text, TextRange(text.length)) else back?.first ?: TextFieldValue()
+        _state.update { it.copy(editing = comment, answering = back?.second) }
+    }
+
+    /** Back to a comment of one's own, from an answer or an edit. */
+    fun stop() = if (_state.value.editing != null) edit(null) else answer(null)
+
+    private fun change(comment: Comment, text: String, onDone: (String?) -> Unit) = ask(onDone, "Couldn't change your comment", { yt.editComment(comment, text) }) {
+        _state.update { s ->
+            fun Comment.changed() = if (id == comment.id) copy(text = text, editText = editText?.let { text }) else this
+            s.copy(comments = s.comments.map { it.changed() }, replies = s.replies.map { it.changed() }, thread = s.thread?.changed())
+        }
+        edit(null)
+    }
+
+    /** Takes down [comment], the account's own. [onDone] hears null once it's gone, or why it isn't. */
+    fun delete(comment: Comment, onDone: (String?) -> Unit) = ask(onDone, "Couldn't delete your comment", { yt.deleteComment(comment) }) {
+        if (_state.value.editing?.id == comment.id) edit(null)
+        if (_state.value.answering?.id == comment.id) answer(null)
+        if (_state.value.thread?.id == comment.id) closeReplies()
+        _state.update { s ->
+            val parent = s.thread?.id.takeIf { s.replies.any { it.id == comment.id } }
+            s.copy(
+                comments = s.comments.mapNotNull { if (it.id == comment.id) null else if (it.id == parent) it.copy(replyCount = (it.replyCount - 1).coerceAtLeast(0)) else it },
+                replies = s.replies.filter { it.id != comment.id },
+            )
+        }
+    }
+
+    /** Has YouTube do [what], seen through once asked; [then] shows it, if these are still the same comments. */
+    private fun ask(onDone: (String?) -> Unit, failure: String, what: suspend () -> Unit, then: () -> Unit) {
+        if (_state.value.sending) return onDone("Still sending the last one")
+        val page = firstToken
+        _state.update { it.copy(sending = true) }
+        scope.launch {
+            val done = withContext(Dispatchers.IO + NonCancellable) { runCatching { what() } }
+            if (firstToken != page) return@launch
+            if (done.isSuccess) then()
+            _state.update { it.copy(sending = false) }
+            onDone(done.exceptionOrNull()?.let { (it as? CommentRefused)?.message ?: failure })
+        }
     }
 
     /** An answer to a reply sits in the same thread, so it names who it's for. */
@@ -177,6 +236,7 @@ class CommentsModel(private val yt: YouTube, private val scope: CoroutineScope) 
     fun send(me: AccountInfo?, onDone: (String?) -> Unit) {
         val now = _state.value
         val text = draft.text.trim()
+        if (now.editing != null) return if (text.isEmpty()) Unit else change(now.editing, text, onDone)
         val to = now.answering
         val token = (if (to != null) to.replyToken else now.page?.writeToken) ?: return
         if (text.isEmpty() || now.sending) return

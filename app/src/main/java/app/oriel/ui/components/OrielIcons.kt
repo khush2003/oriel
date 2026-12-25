@@ -43,6 +43,10 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -144,4 +148,8 @@ object OrielIcons {
     val Fill = Icons.Rounded.NorthWest
     val Liquid = Icons.Rounded.WaterDrop
     val Person = Icons.Rounded.Person
+    val Volume = Icons.AutoMirrored.Rounded.VolumeUp
+    val Brightness = Icons.Rounded.BrightnessMedium
+    val Chat = Icons.Rounded.Forum
+    val Transcript = Icons.AutoMirrored.Rounded.Notes
 }

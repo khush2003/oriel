@@ -21,11 +21,11 @@ Oriel offers newer versions itself. [Obtainium](https://github.com/ImranR98/Obta
 
 ## Features
 
-- **Player.** One video surface moves between the watch page, fullscreen and a floating picture-in-picture window, following the finger. Double-tap to seek, hold for 2×, and scrub with frame previews, chapters and SponsorBlock segments.
+- **Player.** One video surface moves between the watch page, fullscreen and a floating picture-in-picture window, following the finger. In fullscreen, swipe up for what's next, drag sideways to seek and, if you like, swipe the sides for brightness and volume. Double-tap to seek, hold for 2×, and scrub with frame previews, chapters and SponsorBlock segments.
 - **Background play.** Sound carries on with the screen off, from the notification, Bluetooth and Android Auto, or in Android's picture-in-picture.
-- **Quality.** 144p to 2160p, set per network, with a data saver. Auto adapts as it plays. Audio tracks (original language preferred), captions with auto-translate, speed, loop and a sleep timer.
+- **Quality.** 144p to 2160p, set per network, with a data saver. Auto adapts as it plays. Audio tracks (original language preferred), captions with auto-translate and a style of your own, speed, loop and a sleep timer.
 - **No ad breaks.**
-- **Watch page.** Description, chapters you can tap, comments with replies and sorting (signed in, you can write them too), the playlist panel, related videos and Autoplay.
+- **Watch page.** Description, chapters you can tap, a transcript to search and jump around by, live chat to read, comments with replies and sorting (signed in, you can write, edit and delete your own), the playlist panel, related videos and Autoplay.
 - **Shorts.** A vertical pager with comments, sounds and scrubbing.
 - **Search.** Suggestions, recent searches, voice, and all of YouTube's filters.
 - **Home and Following.** YouTube's own feeds when signed in, and feeds that work signed out. Videos you've watched stay out of them.
@@ -39,7 +39,7 @@ Oriel offers newer versions itself. [Obtainium](https://github.com/ImranR98/Obta
 ## What it doesn't do
 
 - Downloads, Premium unlocking and getting around YouTube's bot checks or region locks: never ([`docs/SCOPE.md`](docs/SCOPE.md)).
-- Casting, push notifications, live chat, uploading: not supported.
+- Casting, push notifications, writing in live chat, chat replays, uploading: not supported.
 - Google can block sign-in inside apps at any time; Oriel works signed out.
 
 ## Building

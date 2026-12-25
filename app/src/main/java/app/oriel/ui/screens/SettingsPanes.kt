@@ -104,9 +104,11 @@ internal fun PlaybackSettings(p: SettingsPage) {
     SheetSwitch("Resume where I left off", s.resumePlayback, { v -> p.set { it.copy(resumePlayback = v) } })
     SheetChoice("Normal speed is", SPEEDS, s.defaultSpeed, { if (it == 1f) "1×" else it.toString().removeSuffix(".0") + "×" }) { v -> p.set { it.copy(defaultSpeed = v) } }
     SheetChoice("Double tap skips", listOf(5, 10, 15, 20, 30), s.doubleTapSeekSec, { "$it s" }) { v -> p.set { it.copy(doubleTapSeekSec = v) } }
+    SheetSwitch("Swipe the sides in full screen", s.sideSwipes, { v -> p.set { it.copy(sideSwipes = v) } }, detail = "Brightness on the left, volume on the right")
     // Changing it outranks a track picked in the player earlier this session.
     SheetSwitch("Original sound over dubs", s.preferOriginalAudio, { v -> p.graph.sessionAudio = null; p.set { it.copy(preferOriginalAudio = v) } })
     SheetSwitch("Captions", s.captions, { v -> p.set { it.copy(captions = v) } })
+    CaptionStyle(p)
     SheetSwitch("Keep playing in background", s.backgroundPlay, { v -> p.set { it.copy(backgroundPlay = v) } })
     SheetSwitch("Float when I leave Oriel", s.autoPip, { v -> p.set { it.copy(autoPip = v) } })
     SheetSwitch(

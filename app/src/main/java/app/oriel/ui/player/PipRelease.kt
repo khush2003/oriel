@@ -1,6 +1,11 @@
 package app.oriel.ui.player
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.dp
+import app.oriel.ui.theme.DropletShape
 import kotlin.math.abs
 
 /**
@@ -59,5 +64,34 @@ internal fun pipRelease(
         sideways && vx >= flingPx && centre > screenW / 2f -> PipRelease.AwayRight
         downward && vy >= flingPx && y + h / 2f > screenH / 2f -> PipRelease.AwayDown
         else -> PipRelease.Land
+    }
+}
+
+/**
+ * Held by [zone] (0 to 1) where letting go puts it away, the window shrinks toward the [edge] it's
+ * past and dims; liquid, with its [corner] radius in px, it also flattens against that edge like a
+ * drop pressed on glass. [at] is its top left in the [area] it's put away from.
+ */
+internal fun GraphicsLayerScope.pressToEdge(zone: Float, edge: Int, corner: Float?, at: Offset, area: Size) {
+    if (zone <= 0.001f) return
+    val k = 1f - 0.14f * zone
+    scaleX *= k
+    scaleY *= k
+    alpha *= 1f - 0.45f * zone
+    val along = 1f + 0.06f * zone
+    val against = 1f - 0.1f * zone
+    if (edge == PIP_ZONE_DOWN) {
+        transformOrigin = TransformOrigin(0.5f, ((area.height - at.y) / size.height).coerceIn(0f, 1f))
+        if (corner == null) return
+        scaleX *= along
+        scaleY *= against
+        shape = DropletShape(corner / scaleX, corner / scaleY, ends = zone * 6.dp.toPx() / scaleY)
+    } else {
+        val edgeX = if (edge < 0) 0f else area.width
+        transformOrigin = TransformOrigin(((edgeX - at.x) / size.width).coerceIn(0f, 1f), 0.5f)
+        if (corner == null) return
+        scaleX *= against
+        scaleY *= along
+        shape = DropletShape(corner / scaleX, corner / scaleY, side = zone * 6.dp.toPx() / scaleX)
     }
 }

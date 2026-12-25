@@ -1,0 +1,50 @@
+package app.oriel.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.oriel.TestApp
+import app.oriel.ui.player.ThinSlider
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** What counts as a seek on the scrubber. */
+@RunWith(AndroidJUnit4::class)
+@Config(application = TestApp::class, sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
+class SeekBarTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private fun seeksAfter(move: Offset): Int {
+        var seeks = 0
+        rule.setContent {
+            Box(Modifier.size(400.dp, 300.dp), contentAlignment = Alignment.BottomCenter) {
+                ThinSlider(value = { 0f }, onValueChange = {}, onValueChangeFinished = { seeks++ })
+            }
+        }
+        rule.onNodeWithContentDescription("Seek").performTouchInput {
+            down(center)
+            moveBy(move / 2f)
+            moveBy(move / 2f)
+            up()
+        }
+        rule.waitForIdle()
+        return seeks
+    }
+
+    @Test fun aTapSeeks() = assertEquals(1, seeksAfter(Offset.Zero))
+
+    @Test fun aDragAlongItSeeksHoweverFarTheFingerDriftsUp() = assertEquals(1, seeksAfter(Offset(240f, -160f)))
+
+    @Test fun aSwipeUpThatBeganOnItDoesnt() = assertEquals(0, seeksAfter(Offset(8f, -220f)))
+}

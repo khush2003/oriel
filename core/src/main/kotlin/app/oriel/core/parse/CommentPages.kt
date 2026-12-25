@@ -3,6 +3,7 @@ package app.oriel.core.parse
 import app.oriel.core.json.arr
 import app.oriel.core.json.at
 import app.oriel.core.json.bool
+import app.oriel.core.json.findAll
 import app.oriel.core.json.findFirst
 import app.oriel.core.json.get
 import app.oriel.core.json.long
@@ -70,10 +71,15 @@ object CommentPages {
 
     /** The comment or reply YouTube says it took; null when it took it without showing it. */
     fun written(root: JsonElement): Comment? {
-        val result = root["actionResult"]
+        checkTaken(root)
+        return root.findFirst("commentViewModel")?.let { it["commentViewModel"] ?: it }?.let { commentFrom(it, entities(root), null, isReply = false) }
+    }
+
+    /** Throws [CommentRefused] unless YouTube did what was asked, for a comment as a whole or for the one action. */
+    fun checkTaken(root: JsonElement) {
+        val result = root["actionResult"] ?: root["actionResults"][0]
         val status = result["status"].string
         if (status != null && status != "STATUS_SUCCEEDED") throw CommentRefused(result["feedback"].text ?: root.findFirst("errorMessage").text)
-        return root.findFirst("commentViewModel")?.let { it["commentViewModel"] ?: it }?.let { commentFrom(it, entities(root), null, isReply = false) }
     }
 
     private fun entities(root: JsonElement): Map<String, JsonElement> {
@@ -93,6 +99,7 @@ object CommentPages {
         val toolbar = entity["toolbar"]
         val toolbarState = vm["toolbarStateKey"].string?.let { entities[it]?.get("engagementToolbarStateEntityPayload") }
         val surface = vm["toolbarSurfaceKey"].string?.let { entities[it]?.get("engagementToolbarSurfaceEntityPayload") }
+        val own = Own(surface)
         return Comment(
             id = props["commentId"].string ?: key,
             author = author["displayName"].string ?: "",
@@ -110,6 +117,23 @@ object CommentPages {
             isCreator = author["isCreator"].bool == true,
             isReply = isReply || (props["replyLevel"].long ?: 0L) > 0L,
             replyToken = surface?.findFirst("createCommentReplyEndpoint")?.get("createReplyParams").string,
+            editToken = own.edit,
+            editText = own.typed,
+            deleteToken = own.delete.takeIf { own.edit != null },
         )
+    }
+
+    /** What the menu on [surface] offers whoever wrote the comment. */
+    private class Own(surface: JsonElement?) {
+        private val dialog = surface?.findFirst("commentDialogRenderer")
+        val edit = (dialog?.findFirst("updateCommentEndpoint")?.get("updateCommentParams") ?: dialog?.findFirst("updateCommentReplyEndpoint")?.get("updateReplyParams")).string
+        val typed = dialog?.get("editableText").text
+
+        // Liking is the same endpoint without the question first, and pinning asks first too: only the entry
+        // marked as deleting is taken, or the one that asks when nothing in the menu is marked.
+        private val asking = surface?.findAll("items").orEmpty().flatMap { it.arr }.filter { it.findAll("confirmDialogRenderer").size == 1 }
+        private val unmarked = surface?.findFirst("iconType") == null && surface?.findAll("confirmDialogRenderer")?.size == 1
+        private val deleting = asking.lastOrNull { item -> item.findAll("iconType").any { it.string == "DELETE" } } ?: asking.lastOrNull().takeIf { unmarked }
+        val delete = deleting?.findFirst("performCommentActionEndpoint")?.get("action").string
     }
 }

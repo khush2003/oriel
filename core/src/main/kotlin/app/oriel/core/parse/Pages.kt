@@ -333,6 +333,7 @@ object Pages {
             related = related,
             relatedContinuation = relatedContinuation,
             playlist = watchNext.at("playlist", "playlist")?.let(::playlistPanel),
+            chatToken = ChatPages.token(watchNext.at("conversationBar", "liveChatRenderer")),
         )
     }
 
