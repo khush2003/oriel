@@ -36,7 +36,7 @@ The film in the README is not part of the app and is not under the GPL. All righ
 
 | What | Source | Terms |
 |---|---|---|
-| Music | Made with [ElevenLabs](https://elevenlabs.io) Music on its free plan | ElevenLabs' terms for free-plan output: non-commercial use |
+| Music | Original track generated with [ACE-Step 1.5](https://huggingface.co/ACE-Music/Ace-Step1.5) | Model is MIT; its model card permits commercial use of generated music |
 | Dancer's head and body model | Google GNM v4.0, Copyright 2026 Google LLC, modified | Apache-2.0 (`LICENSES/Apache-2.0.txt`) |
 | Backflip motion | [CMU Graphics Lab Motion Capture Database](http://mocap.cs.cmu.edu) | Free to use; created with funding from NSF EIA-0196217 |
 | Kick and clap samples | [Versilian Community Sample Library](https://github.com/sgossner/VCSL) | CC0-1.0 |
