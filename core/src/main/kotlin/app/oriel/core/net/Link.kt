@@ -56,6 +56,13 @@ class Link(
             else -> usual.let { if (it == null) Pace.FAIR else if (it < FAST_MS) Pace.FAST else if (it > SLOW_MS) Pace.SLOW else Pace.FAIR }
         }
 
+    /**
+     * [ms] made longer over a slow line, up to [most] times: a wait that's enough on a fast one
+     * cuts off an answer that's only slow in coming, and asking another client meanwhile makes
+     * both slower still.
+     */
+    fun patient(ms: Long, most: Int = 3): Long = usual?.let { (ms * it / FAST_MS).toLong().coerceIn(ms, ms * most) } ?: ms
+
     /** Forgets how the last network did. */
     fun reset() { usual = null }
 

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
@@ -34,11 +35,15 @@ class Connection(private val network: NetworkMonitor, private val yt: () -> YouT
     private val shown = MutableStateFlow(true)
     private val nudge = Channel<Unit>(Channel.CONFLATED)
 
+    /** How many are in [reached]: for them it's tried with the app out of sight too. */
+    private val waiting = MutableStateFlow(0)
+
     @Volatile
     private var started: YouTube? = null
     private var hiddenAt = 0L
     private var resumes = 0
     private var resumedAt = 0L
+    private var doubtedAt = 0L
 
     /** Time enough for more than what's asked for: a fast answer lately, on a network that isn't counted by the byte. */
     val roomy: Boolean get() = started?.link?.pace == Pace.FAST && !network.metered.value
@@ -62,7 +67,7 @@ class Connection(private val network: NetworkMonitor, private val yt: () -> YouT
                 link.answering.first { !it }
                 var tries = 0
                 while (!link.answering.value) {
-                    shown.first { it }
+                    combine(shown, waiting) { front, waiters -> front || waiters > 0 }.first { it }
                     // Android can be wrong about being offline, so it's tried even then, only less often.
                     val wait = WAITS[tries.coerceAtMost(WAITS.lastIndex)] * if (network.online.value) 1 else 2
                     if (withTimeoutOrNull(jittered(wait)) { nudge.receive() } != null) tries = 0 else tries++
@@ -118,6 +123,40 @@ class Connection(private val network: NetworkMonitor, private val yt: () -> YouT
         delay(jittered(RESUMES[(resumes - 1).coerceIn(0, RESUMES.lastIndex)]))
     }
 
+    /** Whether YouTube answers right now. */
+    suspend fun reaches(): Boolean = started?.reach() ?: true
+
+    /**
+     * Returns once there's a network and YouTube answers on it. For playback, which goes on with
+     * the app out of sight: while something waits here, it's tried for even then.
+     */
+    suspend fun reached() {
+        val link = started?.link
+        if (link == null) {
+            network.online.first { it }
+            return
+        }
+        waiting.update { it + 1 }
+        try {
+            combine(network.online, link.answering) { online, answering -> online && answering }.first { it }
+        } finally {
+            waiting.update { it - 1 }
+        }
+    }
+
+    /**
+     * Returns when a picture that didn't arrive is worth asking for again, for the [tries]th time:
+     * a little later each time, and not before YouTube answers.
+     */
+    suspend fun pictureAgain(tries: Int) {
+        // Pictures aren't asked for through the link, so it's asked whether that's what went.
+        val now = System.nanoTime() / 1_000_000
+        if (now - doubtedAt > DOUBT_MS) { doubtedAt = now; recheck() }
+        delay(jittered(PICTURES_AGAIN[tries.coerceIn(0, PICTURES_AGAIN.lastIndex)]))
+        shown.first { it }
+        started?.link?.answering?.first { it }
+    }
+
     private fun jittered(ms: Long) = ms * 3 / 4 + Random.nextLong(ms / 2 + 1)
 
     private companion object {
@@ -126,7 +165,9 @@ class Connection(private val network: NetworkMonitor, private val yt: () -> YouT
         const val RECENT_MS = 12_000L
         const val CALM_MS = 90_000L
         const val TOGETHER_MS = 1_000L
+        const val DOUBT_MS = 10_000L
         val WAITS = longArrayOf(1_000, 2_000, 4_000, 8_000, 16_000, 30_000)
         val RESUMES = longArrayOf(200, 3_000, 8_000, 20_000, 45_000)
+        val PICTURES_AGAIN = longArrayOf(1_500, 6_000, 20_000)
     }
 }

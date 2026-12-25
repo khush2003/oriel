@@ -73,21 +73,51 @@ class Abr(context: Context) {
         private val CELL_TYPES = intArrayOf(C.NETWORK_TYPE_5G_SA, C.NETWORK_TYPE_5G_NSA, C.NETWORK_TYPE_4G, C.NETWORK_TYPE_3G, C.NETWORK_TYPE_2G, C.NETWORK_TYPE_CELLULAR_UNKNOWN)
 
         /**
-         * Starts on 1.5 s (less when [quick]), resumes after a stall on 3 s, buffers a minute and a half ahead bounded by bytes
-         * too (1440p+ heap), keeps 15 s behind for skip-back.
+         * Starts on 1.5 s (less when [quick]), resumes after a stall on 3 s (more when it keeps stalling), buffers a minute
+         * and a half ahead bounded by bytes too (1440p+ heap), keeps 15 s behind for skip-back.
          */
         fun loadControl(quick: () -> Boolean = { false }): LoadControl = QuickStart(quick)
     }
 }
 
-/** Over a fast line ([quick]) half a second is enough to start on: the rest arrives faster than it plays. */
+/**
+ * Over a fast line ([quick]) half a second is enough to start on: the rest arrives faster than it plays.
+ * Over one that keeps running dry, going on with three seconds each time only stutters, so each stall
+ * soon after another waits for more ([Refill]). A live stream doesn't: it would fall behind.
+ */
 @UnstableApi
 private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
     45_000, 45_000, 90_000, 90_000, 1_500, 1_500, 3_000, 3_000, C.LENGTH_UNSET, false, false, 15_000, true,
 ) {
+    private val refill = Refill()
+
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
-        val first = !parameters.rebuffering && parameters.targetLiveOffsetUs == C.TIME_UNSET
-        return (first && parameters.bufferedDurationUs >= 500_000 * parameters.playbackSpeed && quick()) || super.shouldStartPlayback(parameters)
+        val onDemand = parameters.targetLiveOffsetUs == C.TIME_UNSET
+        val first = !parameters.rebuffering && onDemand
+        if (first && parameters.bufferedDurationUs >= 500_000 * parameters.playbackSpeed && quick()) return true
+        if (!super.shouldStartPlayback(parameters)) return false
+        return !parameters.rebuffering || !onDemand ||
+            parameters.bufferedDurationUs >= refill.needUs(parameters.lastRebufferRealtimeMs) * parameters.playbackSpeed
+    }
+}
+
+/** How much must be in hand to go on after running dry: more each time it does so within [MEMORY_MS] of the last. */
+internal class Refill {
+    private var at = C.TIME_UNSET
+    private var count = 0
+
+    /** [stalledAtMs] is when the stall being waited out began. */
+    fun needUs(stalledAtMs: Long): Long {
+        if (stalledAtMs != at) {
+            count = if (at != C.TIME_UNSET && stalledAtMs - at < MEMORY_MS) count + 1 else 1
+            at = stalledAtMs
+        }
+        return NEED_US[(count - 1).coerceIn(0, NEED_US.lastIndex)]
+    }
+
+    private companion object {
+        const val MEMORY_MS = 90_000L
+        val NEED_US = longArrayOf(3_000_000, 6_000_000, 10_000_000)
     }
 }

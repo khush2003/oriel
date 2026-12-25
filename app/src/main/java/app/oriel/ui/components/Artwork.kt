@@ -18,7 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.oriel.OrielApp
 import app.oriel.core.model.Video
 import app.oriel.ui.theme.LiveRed
 import app.oriel.ui.theme.LocalIsDark
@@ -40,6 +47,9 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import app.oriel.ui.theme.OriginCapture
+import java.io.IOException
+
+private const val PICTURE_TRIES = 3
 
 /** The Apple "sticker edge" every artwork gets: 1dp of white (dark) or black (light) at 15%. */
 @Composable
@@ -59,6 +69,15 @@ fun RemoteImage(
     val context = LocalContext.current
     val fade = !app.oriel.ui.theme.LocalReduceAnimation.current
     val request = remember(url, fade) { ImageRequest.Builder(context).data(url).crossfade(if (fade) 180 else 0).build() }
+    // One that the connection lost is asked for again; one YouTube doesn't have isn't.
+    val connection = remember(context) { (context.applicationContext as? OrielApp)?.graph?.connection }
+    var tries by remember(url) { mutableIntStateOf(0) }
+    var lost by remember(url) { mutableStateOf(false) }
+    if (lost && connection != null) LaunchedEffect(url, tries) {
+        connection.pictureAgain(tries)
+        lost = false
+        tries++
+    }
     val variant = MaterialTheme.colorScheme.surfaceVariant
     val ink = MaterialTheme.colorScheme.onSurface
     // One placeholder brush per colour pair, not one per image per recomposition: feeds draw hundreds.
@@ -69,7 +88,13 @@ fun RemoteImage(
             .background(placeholder)
             .then(if (border) Modifier.thumbnailBorder(shape) else Modifier),
     ) {
-        if (url != null) AsyncImage(request, null, contentScale = contentScale, modifier = Modifier.fillMaxSize(), onSuccess = onLoaded?.let { done -> { done() } })
+        if (url != null) key(tries) {
+            AsyncImage(
+                request, null, contentScale = contentScale, modifier = Modifier.fillMaxSize(),
+                onSuccess = onLoaded?.let { done -> { done() } },
+                onError = { if (tries < PICTURE_TRIES && it.result.throwable is IOException) lost = true },
+            )
+        }
     }
 }
 

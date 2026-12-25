@@ -37,8 +37,9 @@ nothing of one account is written to, or sent as, another.
 
 Parsed page caching lives in `core`'s `PageCache`; disk pages live in `data/PageDiskCache.kt`.
 Every page request goes through `core`'s `net/Link.kt`, which asks again on a spare connection when
-one goes silent and measures how soon YouTube answers. `data/Connection.kt` is the only thing that
-retries while YouTube can't be reached; anything that failed waits on it. Fetching ahead of the
+one goes silent and measures how soon YouTube answers; waits meant for a fast line stretch with that
+(`Link.patient`). `data/Connection.kt` is the only thing that retries while YouTube can't be reached;
+anything that failed (a page, a picture, a video in either player) waits on it. Fetching ahead of the
 reader (`data/Ahead.kt`, `PlayerConnection.warmAhead`) happens only while it says there's room.
 The opening of a video likely to be tapped is loaded by `playback/ReadyVideos.kt`, in the main player's own
 pipeline; the Shorts player is made ahead by `ui/screens/ShortsStandby.kt`.

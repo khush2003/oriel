@@ -21,6 +21,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,6 +70,27 @@ class ConnectionTest {
         val before = asked.get()
         Thread.sleep(2_500)
         assertTrue("asked ${asked.get() - before} times", asked.get() == before)
+    }
+
+    @Test fun playbackIsWaitedForEvenWithTheAppAway() = runBlocking {
+        connection.start()
+        connection.onShown(false)
+        up = false
+        assertFalse(connection.reaches())
+        val back = async(Dispatchers.Default) { connection.reached() }
+        assertNull("not while it's still down", withTimeoutOrNull(300) { back.await() })
+        up = true
+        withTimeout(10_000) { back.await() }
+        assertTrue(connection.reaches())
+    }
+
+    @Test fun aLostPictureWaitsForYouTubeToAnswer() = runBlocking {
+        connection.start()
+        fail()
+        val again = async(Dispatchers.Default) { connection.pictureAgain(0) }
+        assertNull("not while it's still down", withTimeoutOrNull(2_500) { again.await() })
+        up = true
+        withTimeout(10_000) { again.await() }
     }
 
     @Test fun aFailureThatWasntTheConnectionsWaits() = runBlocking {

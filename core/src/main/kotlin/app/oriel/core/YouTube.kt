@@ -502,8 +502,8 @@ class YouTube(
      * The WEB player is bot-checked without a PO token, so this asks the
      * clients InnerTubeX keeps working for playback, in turn, until one
      * answers with the video playable (its captions are then the real list).
-     * Each gets [PLAYER_CLIENT_TIMEOUT_MS]. When none answers at all this
-     * throws, so the empty result of a network outage isn't kept for an hour.
+     * Each gets [PLAYER_CLIENT_TIMEOUT_MS], more over a slow line. When none answers at
+     * all this throws, so the empty result of a network outage isn't kept for an hour.
      */
     private suspend fun playerExtras(videoId: String): PlayerExtras = cache.get("player:$videoId", ttlMs = 60 * MINUTE) {
         ensureVisitorData()
@@ -511,7 +511,7 @@ class YouTube(
         var storyboard: Storyboard? = null
         var answered = false
         for (client in PLAYER_CLIENTS) {
-            val root = withTimeoutOrNull(PLAYER_CLIENT_TIMEOUT_MS) {
+            val root = withTimeoutOrNull(link.patient(PLAYER_CLIENT_TIMEOUT_MS)) {
                 runCatching { innerTube.player(client, videoId).json() }.getOrNull()
             } ?: continue
             answered = true
@@ -568,7 +568,7 @@ class YouTube(
             // Hedged: the first client alone, the next joining if it hasn't answered in a moment
             // (or answered nothing), and the first manifest from either wins.
             // Boxed, so "every client answered, none with a ladder" isn't mistaken for running out of time.
-            val outcome = kotlinx.coroutines.withTimeoutOrNull(HLS_TIMEOUT_MS) {
+            val outcome = kotlinx.coroutines.withTimeoutOrNull(link.patient(HLS_TIMEOUT_MS)) {
                 kotlinx.coroutines.coroutineScope {
                     val pending = ArrayList<kotlinx.coroutines.Deferred<AdaptiveManifest?>>()
                     var result: AdaptiveManifest? = null
@@ -577,7 +577,7 @@ class YouTube(
                         pending += ask(client, if (i == 0) innerTube else spareTube())
                         val last = i == HLS_CLIENTS.lastIndex
                         // Wait for an answer from those asked so far: briefly, unless no one else is left to ask.
-                        val deadline = if (last) Long.MAX_VALUE else HLS_HEDGE_MS
+                        val deadline = if (last) Long.MAX_VALUE else link.patient(HLS_HEDGE_MS)
                         result = kotlinx.coroutines.withTimeoutOrNull(deadline) {
                             while (pending.isNotEmpty()) {
                                 val (done, value) = kotlinx.coroutines.selects.select { pending.forEach { d -> d.onAwait { d to it } } }
@@ -595,7 +595,7 @@ class YouTube(
             outcome?.first()?.let { return@get it }
             // Not reaching YouTube (or not in time) says nothing about the video; that's for the caller to retry.
             offline?.let { throw it }
-            if (outcome == null) throw java.io.IOException("No manifest answer for $videoId within ${HLS_TIMEOUT_MS / 1000} s")
+            if (outcome == null) throw java.io.IOException("No manifest answer for $videoId in time")
             throw YTException(0, "no adaptive manifest")
         }
     } catch (e: YTException) {
