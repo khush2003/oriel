@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -322,7 +324,12 @@ class TabletScreenshotTest {
             }
         }
         settle()
-        fun y(title: String) = rule.onNodeWithText(title).fetchSemanticsNode().boundsInRoot.top
+        fun y(title: String): Float {
+            val shown = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)).fetchSemanticsNodes()
+                .flatMap { it.config[SemanticsProperties.Text] }.map { it.text }
+            assertTrue("$title isn't among $shown; watched here: ${graph.library.watchedIds()}", title in shown)
+            return rule.onNodeWithText(title).fetchSemanticsNode().boundsInRoot.top
+        }
         val first = "Restoring a rusted bicycle back to new"
         val third = "Learning the piano in one year: progress diary"
         assertTrue("three across in landscape", y(third) == y(first))
