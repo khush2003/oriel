@@ -10,6 +10,8 @@ import app.oriel.core.model.Shelf
 import app.oriel.core.model.ShelfKind
 import app.oriel.core.model.Video
 import app.oriel.core.model.Chip
+import app.oriel.data.AccountManager
+import app.oriel.data.ProfileStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -421,23 +423,30 @@ class FeedModelTest {
         assertEquals(listOf("All", "Music"), m.baseChips.map { it.title })
     }
 
-    @Test fun anAnswerHeldForTheDiskIsAskedAgainForTheNextAccount() {
-        val cookie = "SAPISID=fake1; PREF=hl=en"
-        val first = CoroutineScope(Dispatchers.IO).async { graph.account.signIn(cookie, null) }
-        settle { first.isCompleted }
+    @Test fun nothingLandsOnAFeedWhoseProfileIsBeingLeft() {
+        val signIn = CoroutineScope(Dispatchers.IO).async { graph.account.signIn("SAPISID=fake1; PREF=hl=en", null) }
+        settle { signIn.isCompleted }
         val profile = graph.account.active.value.id
+        val held = CompletableDeferred<Unit>()
+        val listener = object : AccountManager.SwitchListener { override suspend fun leaving() = held.await() }
         try {
-            save("held", slowToRead())
-            var asked = 0
-            val m = FeedModel(graph, "held", load = { if (++asked == 1) Feed() else feed("theirs") })
-            // The empty answer is in and waits for the disk copy.
-            settle { asked == 1 }
-            idleFor(50)
-            val done = CoroutineScope(Dispatchers.IO).async { graph.account.signIn(cookie, "another-held", profile) }
-            repeat(400) { if (!done.isCompleted) Thread.sleep(5) }
-            assertTrue(done.isCompleted)
-            settle { shown(m) == "theirs" }
+            save("leaving", feed("saved"))
+            graph.account.addSwitchListener(listener)
+            val switch = CoroutineScope(Dispatchers.IO).async { graph.account.switchTo(ProfileStore.GUEST) }
+            settle { graph.account.switching.value }
+            var asked = false
+            val m = FeedModel(graph, "leaving", load = { asked = true; Feed() })
+            settle { asked }
+            // The empty answer and the disk copy are both in, waiting for the switch.
+            idleFor(200)
+            assertNull(m.state.value.feed)
+            held.complete(Unit)
+            settle { switch.isCompleted }
+            idleFor(200)
+            assertNull(m.state.value.feed)
         } finally {
+            held.complete(Unit)
+            graph.account.removeSwitchListener(listener)
             val out = CoroutineScope(Dispatchers.IO).async { graph.account.signOut(profile, keepLibrary = false) }
             settle { out.isCompleted }
         }
@@ -469,7 +478,8 @@ class FeedModelTest {
         settle { first.isCompleted }
         val profile = graph.account.active.value.id
         try {
-            save("reauth", feed("saved"))
+            // Not read before the model has begun waiting for it, so it's held back with the looper.
+            save("reauth", slowToRead())
             val m = FeedModel(graph, "reauth", load = { offline() })
             Thread.sleep(200)
             // Held back from the model until the next account is in place.
