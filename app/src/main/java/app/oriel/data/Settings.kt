@@ -98,7 +98,12 @@ data class SettingsState(
     val autoPip: Boolean = true,
     val miniPlayer: MiniPlayer = MiniPlayer.BAR,
     val autoplay: Boolean = true,
+    /** The speed videos play at: the last one picked in the player. */
     val defaultSpeed: Float = 1f,
+    /** What holding the picture plays at: the speed the last hold was let go at. */
+    val holdSpeed: Float = 2f,
+    /** The player's clock counts what's left rather than the whole length. */
+    val timeLeft: Boolean = false,
     val captions: Boolean = false,
     val captionLanguage: String? = null,
     val captionSize: CaptionSize = CaptionSize.NORMAL,

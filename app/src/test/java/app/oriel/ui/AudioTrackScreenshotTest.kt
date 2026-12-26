@@ -14,6 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.media3.common.C
@@ -93,15 +95,16 @@ class AudioTrackScreenshotTest {
         captureScreenRoboImage("build/screenshots/${name}_settings.png")
         rule.onNodeWithText("Sound").performClick()
         settle()
-        rule.onNodeWithText("English (original)").assertIsDisplayed()
-        rule.onNodeWithText("Spanish (auto-dubbed)").assertIsDisplayed()
+        // The row names the one playing as well.
+        rule.onNode(hasText("English (original)") and isSelectable()).assertIsDisplayed()
+        rule.onNode(hasText("Spanish (auto-dubbed)") and isSelectable()).assertIsDisplayed()
         captureScreenRoboImage("build/screenshots/${name}_choices.png")
         rule.onNodeWithText("Sound").performClick()
         settle()
         rule.onNodeWithText("Sleep timer").assertIsDisplayed()
         rule.onNodeWithText("Sound").performClick()
         settle()
-        rule.onNodeWithText("Spanish (auto-dubbed)").performClick()
+        rule.onNode(hasText("Spanish (auto-dubbed)") and isSelectable()).performClick()
         settle()
         assertEquals("es", graph.audioPreference().language)
         rule.onNodeWithText("Sleep timer").assertIsDisplayed()

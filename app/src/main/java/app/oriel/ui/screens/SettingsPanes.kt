@@ -83,8 +83,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
-
 @Composable
 internal fun QualitySettings(p: SettingsPage) {
     val s = p.s
@@ -102,7 +100,6 @@ internal fun PlaybackSettings(p: SettingsPage) {
     val s = p.s
     SheetSwitch("Autoplay next", s.autoplay, { v -> p.set { it.copy(autoplay = v) } }, line = false)
     SheetSwitch("Resume where I left off", s.resumePlayback, { v -> p.set { it.copy(resumePlayback = v) } })
-    SheetChoice("Normal speed is", SPEEDS, s.defaultSpeed, { if (it == 1f) "1×" else it.toString().removeSuffix(".0") + "×" }) { v -> p.set { it.copy(defaultSpeed = v) } }
     SheetChoice("Double tap skips", listOf(5, 10, 15, 20, 30), s.doubleTapSeekSec, { "$it s" }) { v -> p.set { it.copy(doubleTapSeekSec = v) } }
     SheetSwitch("Swipe the sides in full screen", s.sideSwipes, { v -> p.set { it.copy(sideSwipes = v) } }, detail = "Brightness on the left, volume on the right")
     // Changing it outranks a track picked in the player earlier this session.

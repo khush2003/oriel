@@ -250,8 +250,9 @@ class AppState(
         menuHeld = null
     }
 
-    fun share(item: Item) {
-        val url = YouTube.shareUrl(item)
+    /** [atMs] past the start, the link opens there. */
+    fun share(item: Item, atMs: Long = 0) {
+        val url = YouTube.shareUrl(item) + if (atMs >= 1000) "?t=${atMs / 1000}" else ""
         val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url).putExtra(Intent.EXTRA_SUBJECT, item.title)
         activity.startActivity(Intent.createChooser(intent, "Share"))
     }

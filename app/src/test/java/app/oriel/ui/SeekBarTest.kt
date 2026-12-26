@@ -13,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.TestApp
 import app.oriel.ui.player.ThinSlider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,4 +48,35 @@ class SeekBarTest {
     @Test fun aDragAlongItSeeksHoweverFarTheFingerDriftsUp() = assertEquals(1, seeksAfter(Offset(240f, -160f)))
 
     @Test fun aSwipeUpThatBeganOnItDoesnt() = assertEquals(0, seeksAfter(Offset(8f, -220f)))
+
+    @Test fun aTouchTheSystemTakesIsNoSeek() {
+        var seeks = 0
+        rule.setContent { ThinSlider(value = { 0f }, onValueChange = {}, onValueChangeFinished = { seeks++ }) }
+        rule.onNodeWithContentDescription("Seek").performTouchInput { down(center); moveBy(Offset(60f, 0f)); cancel() }
+        rule.waitForIdle()
+        assertEquals(0, seeks)
+    }
+
+    @Test fun pastTheEndAndBackItMovesAtOnce() {
+        var at = 0.5f
+        rule.setContent {
+            Box(Modifier.size(400.dp, 400.dp), contentAlignment = Alignment.BottomCenter) { ThinSlider(value = { at }, onValueChange = { at = it }) }
+        }
+        rule.onNodeWithContentDescription("Seek").performTouchInput {
+            down(Offset(60f, centerY))
+            moveBy(Offset(-300f, 0f))
+            moveBy(Offset(0f, -600f))
+            moveBy(Offset(200f, 0f))
+        }
+        rule.waitForIdle()
+        assertTrue("$at", at > 0f)
+    }
+
+    @Test fun withNothingToSeekInItTakesNoTouches() {
+        var moves = 0
+        rule.setContent { ThinSlider(value = { 0f }, onValueChange = { moves++ }, enabled = false) }
+        rule.onNodeWithContentDescription("Seek").performTouchInput { down(center); moveBy(Offset(60f, 0f)); up() }
+        rule.waitForIdle()
+        assertEquals(0, moves)
+    }
 }

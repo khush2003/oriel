@@ -55,7 +55,6 @@
     <ID>CyclomaticComplexMethod:PictureGestures.kt$internal suspend fun PointerInputScope.detectPictureDrag( screen: ScreenPosition, pansFreely: () -&gt; Boolean, onStart: (mode: PictureDrag) -&gt; Unit, onEnd: () -&gt; Unit, onCancel: () -&gt; Unit, onDrag: (uptimeMillis: Long, delta: Offset, zoom: Float) -&gt; Unit, )</ID>
     <ID>CyclomaticComplexMethod:PlaybackService.kt$PlaybackService$private fun handleError(error: PlaybackException)</ID>
     <ID>CyclomaticComplexMethod:PlayerHost.kt$@Composable fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boolean)</ID>
-    <ID>CyclomaticComplexMethod:PlayerSettingsSheet.kt$@Composable fun PlayerSettingsSheet(app: AppState, onDismiss: () -&gt; Unit, onPip: () -&gt; Unit, onChapters: () -&gt; Unit = {})</ID>
     <ID>CyclomaticComplexMethod:PlaylistScreen.kt$@Composable fun LocalPlaylistScreen(id: String)</ID>
     <ID>CyclomaticComplexMethod:PlaylistScreen.kt$@Composable fun PlaylistScreen(id: String)</ID>
     <ID>CyclomaticComplexMethod:PressHighlight.kt$SquishNode$private fun collect()</ID>
@@ -77,7 +76,6 @@
     <ID>CyclomaticComplexMethod:StreamResolver.kt$StreamResolver$private suspend fun extract(request: StreamRequest): ResolvedStream</ID>
     <ID>CyclomaticComplexMethod:SubscriptionsScreen.kt$@Composable fun SubscriptionsScreen()</ID>
     <ID>CyclomaticComplexMethod:SwipeToRemove.kt$@Composable fun SwipeToRemove(onRemove: (() -&gt; Unit)?, modifier: Modifier = Modifier, label: String = "Remove", content: @Composable () -&gt; Unit)</ID>
-    <ID>CyclomaticComplexMethod:ThinSlider.kt$@Composable fun ThinSlider( value: () -&gt; Float, onValueChange: (Float) -&gt; Unit, modifier: Modifier = Modifier, onDragStateChange: (Boolean) -&gt; Unit = {}, onValueChangeFinished: (() -&gt; Unit)? = null, buffered: () -&gt; Float = { 0f }, loading: Boolean = false, durationMs: Long = 0, chapterStartsMs: List&lt;Long&gt; = emptyList(), segments: List&lt;Segment&gt; = emptyList(), idleHeight: Dp = 5.dp, activeHeight: Dp = 11.dp, activeColor: Color = Color.White.copy(alpha = 0.92f), bufferedColor: Color = Color.White.copy(alpha = 0.40f), inactiveColor: Color = Color.White.copy(alpha = 0.22f), enabled: Boolean = true, )</ID>
     <ID>CyclomaticComplexMethod:UpdateChecker.kt$UpdateChecker$suspend fun download(asset: ReleaseAsset, into: File, onProgress: (read: Long, total: Long) -&gt; Unit): String</ID>
     <ID>CyclomaticComplexMethod:Updates.kt$Updates$fun update()</ID>
     <ID>CyclomaticComplexMethod:Updates.kt$Updates$private suspend fun check(manual: Boolean)</ID>
@@ -94,7 +92,6 @@
     <ID>LongMethod:HeldContextMenu.kt$@Composable fun &lt;T : Any&gt; HeldContextMenu( item: T?, held: HeldItem?, onDismiss: () -&gt; Unit, onPreviewClick: ((T) -&gt; Unit)?, actions: @Composable ColumnScope.(T) -&gt; Unit, )</ID>
     <ID>LongMethod:OrielRoot.kt$@Composable fun OrielRoot(app: AppState, inPip: Boolean)</ID>
     <ID>LongMethod:PlayerHost.kt$@Composable fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boolean)</ID>
-    <ID>LongMethod:PlayerSettingsSheet.kt$@Composable fun PlayerSettingsSheet(app: AppState, onDismiss: () -&gt; Unit, onPip: () -&gt; Unit, onChapters: () -&gt; Unit = {})</ID>
     <ID>LongMethod:SearchScreen.kt$@Composable fun SearchScreen(initial: String?)</ID>
     <ID>LongMethod:ShortPage.kt$@OptIn(UnstableApi::class) @Composable internal fun ShortPage(app: AppState, id: String, info: ShortInfo?, playback: ShortsPlayback, active: Boolean, fit: Boolean, onComments: (ShortInfo) -&gt; Unit, onSound: (ShortSound) -&gt; Unit)</ID>
     <ID>LongMethod:VideoPlayer.kt$@Composable fun VideoControls( app: AppState, mode: ControlsMode, onCollapse: () -&gt; Unit, onFullscreen: () -&gt; Unit, onSettings: () -&gt; Unit, modifier: Modifier = Modifier, onChapters: () -&gt; Unit = {}, /** A sheet the controls opened (chapters, settings) is up: they stay while it is, and hide again after. */ sheetOpen: Boolean = false, )</ID>
@@ -169,8 +166,6 @@
     <ID>MaxLineLength:PageTransitions.kt$PushStyle$internal</ID>
     <ID>MaxLineLength:Pages.kt$Pages$Chip(o.at("title", "content").string ?: return@mapNotNull null, o.findAll("continuationCommand").firstNotNullOfOrNull { it["token"].string }, selected = o["isSelected"].bool == true)</ID>
     <ID>MaxLineLength:PlaybackService.kt$PlaybackService$.</ID>
-    <ID>MaxLineLength:PlayerSettingsSheet.kt$Page.Audio</ID>
-    <ID>MaxLineLength:PlayerSettingsSheet.kt$SettingsRow("Captions", OrielIcons.Captions, value = captions.selected?.let { it.name + (captions.translateTo?.let { t -&gt; " → ${Locale.forLanguageTag(t).displayLanguage}" } ?: "") } ?: if (captions.tracks.isEmpty()) "None" else "Off", chevron = true, enabled = captions.tracks.isNotEmpty(), onClick = { page = Page.Captions })</ID>
     <ID>MaxLineLength:PlaylistPanel.kt$Text(listOfNotNull(if (panel.isMix) "Mix" else panel.owner, "${index + 1} / ${panel.videos.size}").joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = palette.onBackgroundVariant)</ID>
     <ID>MaxLineLength:PlaylistScreen.kt$Text(title, style = MaterialTheme.typography.headlineMedium, color = palette.onBackground, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))</ID>
     <ID>MaxLineLength:PlaylistScreen.kt$meta?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = palette.onBackgroundVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp, start = 24.dp, end = 24.dp)) }</ID>

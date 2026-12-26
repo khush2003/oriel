@@ -9,7 +9,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -32,7 +32,6 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.unit.dp
 import app.oriel.ui.components.OrielIcons
-import app.oriel.ui.glass.videoGlass
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -151,7 +150,7 @@ internal class ScreenLevels(private val activity: Activity) {
 @Composable
 internal fun LevelGauge(kind: ScreenDrag, level: () -> Float, modifier: Modifier = Modifier) {
     Box(
-        modifier.size(46.dp, 156.dp).videoGlass(RoundedCornerShape(50), 0.55f)
+        modifier.size(46.dp, 156.dp).playerGlass(CircleShape)
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
         contentAlignment = Alignment.BottomCenter,
     ) {

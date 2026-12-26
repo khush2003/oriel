@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
@@ -84,7 +85,15 @@ private fun RowText(title: String, detail: String?, color: Color, modifier: Modi
     detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp), color = quietInk(), modifier = Modifier.padding(top = 2.dp)) }
 }
 
-private fun Modifier.sheetRow(): Modifier = fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = SHEET_GUTTER, vertical = 9.dp)
+@Composable
+private fun RowIcon(icon: ImageVector) =
+    Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(end = 14.dp).size(20.dp))
+
+/** How tall a sheet's rows stand: less where the whole screen is short. */
+internal val LocalRowHeight = compositionLocalOf { 54.dp }
+
+@Composable
+private fun Modifier.sheetRow(): Modifier = fillMaxWidth().heightIn(min = LocalRowHeight.current).padding(horizontal = SHEET_GUTTER, vertical = LocalRowHeight.current / 6)
 
 @Composable
 fun SheetSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit, detail: String? = null, line: Boolean = true, enabled: Boolean = true) {
@@ -104,13 +113,14 @@ fun SheetSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit, de
 @Composable
 fun SheetRow(
     title: String, onClick: () -> Unit, modifier: Modifier = Modifier, detail: String? = null, value: String? = null,
-    line: Boolean = true, destructive: Boolean = false, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null,
+    line: Boolean = true, destructive: Boolean = false, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, icon: ImageVector? = null,
 ) {
     val haptics = rememberHaptics()
     Row(
         modifier.rowLine(line).clickable(enabled = enabled, role = Role.Button) { haptics.play(Haptic.Tap); onClick() }.graphicsLayer { alpha = if (enabled) 1f else 0.45f }.sheetRow(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        icon?.let { RowIcon(it) }
         RowText(title, detail, if (destructive) DestructiveRed else MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
         value?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = quietInk(), maxLines = 1, modifier = Modifier.padding(start = 12.dp)) }
         trailing?.let { Spacer(Modifier.width(12.dp)); it() }
@@ -119,7 +129,7 @@ fun SheetRow(
 
 /** A row that shows its [value] and opens [content] under itself when tapped. */
 @Composable
-fun SheetUnfold(title: String, value: String, detail: String? = null, line: Boolean = true, content: @Composable () -> Unit) {
+fun SheetUnfold(title: String, value: String, detail: String? = null, line: Boolean = true, icon: ImageVector? = null, content: @Composable () -> Unit) {
     val haptics = rememberHaptics()
     val open = LocalUnfolded.current
     val here = open.value == title
@@ -131,6 +141,7 @@ fun SheetUnfold(title: String, value: String, detail: String? = null, line: Bool
                 .semantics { stateDescription = if (here) "Open" else "Closed" }.sheetRow(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            icon?.let { RowIcon(it) }
             RowText(title, detail, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
             Text(value, style = MaterialTheme.typography.bodyLarge, color = quietInk(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
             Icon(OrielIcons.Chevron, null, tint = quietInk(), modifier = Modifier.padding(start = 6.dp).size(13.dp).graphicsLayer { rotationZ = turn.value })
