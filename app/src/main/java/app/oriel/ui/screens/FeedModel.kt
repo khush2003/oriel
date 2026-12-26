@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -73,6 +74,10 @@ class FeedModel(
     private var shownLoader: (suspend (Boolean) -> Feed)? = null
     /** Which page [shownLoader] is (a chip's title): a fresh lambda for the same chip isn't a switch. */
     private var shownKey: String? = null
+    /** Nothing of [shownKey]'s page has arrived: a feed still in [state] is the page left for it. */
+    private var blank = true
+    /** [shownKey]'s copy being read from disk. */
+    private var saved: Job? = null
 
     /**
      * For a feed with chips: the feed's own chips (a chip's page has none of its own) and the
@@ -96,6 +101,8 @@ class FeedModel(
 
     /** The profile this feed is for: a model kept for another one doesn't load as the profile in use. */
     private val profileId = graph.account.active.value.id
+    /** The account it was made for: signing in to the profile again can bring another one. */
+    private val dataSyncId = graph.account.active.value.dataSyncId
 
     /** Whether the reader is at the top of the list, as the screen last said. */
     private var readerAtTop = true
@@ -114,7 +121,7 @@ class FeedModel(
     /** Puts the shown page by, to go back to. */
     private fun keepLeft() {
         val shown = _state.value
-        val feed = shown.feed?.takeIf { !shown.loading && !it.isEmpty } ?: return
+        val feed = shown.feed?.takeIf { !shown.loading && !shown.stale && !it.isEmpty } ?: return
         loadedAt?.let { left[shownKey] = feed to it }
     }
 
@@ -125,18 +132,29 @@ class FeedModel(
     /** The history read from disk, before anything is filtered by it: a feed that beats it there keeps everything. */
     private suspend fun awaitHistory() { if (hideWatched) graph.library.awaitLoaded() }
 
+    /**
+     * Stands [key]'s copy from disk in until its network one lands. Reloading the page doesn't
+     * drop it: only a newer copy, another page, another account or a cleared cache does.
+     */
+    private fun showSaved(key: String?, diskKey: String?) = viewModelScope.launch {
+        val generation = graph.pages.generation
+        val epoch = graph.account.epoch
+        // Read off the main thread: the model is made during composition.
+        val copy = savedCopy(diskKey) ?: return@launch
+        awaitHistory()
+        // Part-way through a switch the pages are already the next profile's, and [active] isn't yet.
+        graph.account.switching.first { !it }
+        if (graph.account.epoch != epoch) return@launch
+        val now = graph.account.active.value
+        val sameAccount = now.id == profileId && now.dataSyncId == dataSyncId
+        if (!sameAccount || graph.pages.generation != generation) return@launch
+        if (!blank || shownKey != key) return@launch
+        blank = false
+        _state.update { it.copy(feed = tidy(copy.first), stale = true, updatedAt = copy.second, loading = false) }
+        if (key == null && baseChips.isEmpty()) baseChips = copy.first.chips
+    }
+
     init {
-        // The disk copy is read off the main thread (the model is made during composition);
-        // if the network wins the race, the older copy is never shown.
-        cacheKey?.let { key ->
-            val initialVersion = requestVersion + 1
-            val generation = graph.pages.generation
-            viewModelScope.launch {
-                val cached = savedCopy(key)
-                awaitHistory()
-                if (cached != null && requestVersion == initialVersion && graph.pages.generation == generation) _state.update { if (it.feed == null) it.copy(feed = tidy(cached.first), stale = true, updatedAt = cached.second, loading = false) else it }
-            }
-        }
         reload(fresh = false, whenAtTop = true)
         // A new content country or language: what's shown was for the old one.
         viewModelScope.launch {
@@ -163,6 +181,11 @@ class FeedModel(
         val switching = turned && back == null
         shownLoader = replace
         shownKey = key
+        if (turned) {
+            blank = back == null
+            saved?.cancel()
+            saved = null
+        }
         if (back != null) {
             _state.value = FeedState(feed = back.first, updatedAt = back.second, refreshVersion = _state.value.refreshVersion)
             loadedAt = back.second
@@ -170,22 +193,18 @@ class FeedModel(
         }
         _state.update {
             it.copy(
-                loading = it.feed == null || switching,
-                refreshing = !quiet && fresh && it.feed != null && !switching,
+                loading = it.feed == null || blank,
+                refreshing = !quiet && fresh && it.feed != null && !blank,
                 error = null,
                 loadingMore = false,
                 moreFailed = false,
             )
         }
-        // Switched to with nothing to show: its copy from disk stands in until it lands.
-        var blank = switching
         val waits = whenAtTop || switching
         val diskKey = if (replace == null) cacheKey else cacheKey?.let { "$it/$key" }
-        if (blank && !fresh && replace != null) viewModelScope.launch {
-            val copy = savedCopy(diskKey) ?: return@launch
-            if (version != requestVersion || !_state.value.loading) return@launch
-            blank = false
-            _state.update { it.copy(feed = tidy(copy.first), stale = true, updatedAt = copy.second, loading = false) }
+        if (blank && !fresh) {
+            saved?.cancel()
+            saved = showSaved(key, diskKey)
         }
         // A cache cleared while this loads (signing out, a new country) mustn't get the old page back.
         val generation = graph.pages.generation
@@ -194,6 +213,8 @@ class FeedModel(
         job = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { (replace ?: load)(fresh) } }
             awaitHistory()
+            // With nothing new to show, the copy on disk is let in first.
+            if (result.getOrNull()?.let(::tidy)?.takeIf { !it.isEmpty || it.message != null } == null) saved?.join()
             if (version != requestVersion) return@launch
             if (graph.account.epoch != epoch) {
                 // Still this profile's feed to show (it was made as the switch finished): asked again, as it is now.
@@ -216,6 +237,7 @@ class FeedModel(
                     held = loaded to now
                     _state.update { it.copy(loading = false, refreshing = false) }
                 } else {
+                    blank = false
                     _state.value = FeedState(feed = feed, updatedAt = now, refreshVersion = _state.value.refreshVersion + if (fresh && !quiet) 1 else 0)
                     if (replace == null || feed.chips.isNotEmpty()) baseChips = feed.chips
                 }
