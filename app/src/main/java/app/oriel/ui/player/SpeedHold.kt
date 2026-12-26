@@ -100,19 +100,20 @@ internal class SpeedHold {
 /** How far up the lock is, in dp, from a finger [y] below the picture's top: within reach however high it holds. */
 internal fun lockReach(y: Float): Float = (y * 0.6f).coerceIn(32f, 64f)
 
-/** Every move of the finger until it lifts, consumed: no swipe or drag starts under a hold. Returns whether it lifted. */
+/** Every move until the finger that holds lifts, consumed: no swipe or drag starts under a hold. Returns whether it lifted. */
 internal suspend fun AwaitPointerEventScope.trackHold(down: PointerInputChange, onMove: (by: Float, up: Float) -> Unit): Boolean {
     var x = down.position.x
     while (true) {
         val event = awaitPointerEvent()
-        event.changes.firstOrNull { it.id == down.id }?.takeIf { it.pressed }?.let {
+        val finger = event.changes.firstOrNull { it.id == down.id }?.takeIf { it.pressed }
+        finger?.let {
             onMove(it.position.x - x, down.position.y - it.position.y)
             x = it.position.x
         }
         // A cancelled gesture ends in an event made up for it, already consumed.
         val lifted = event.changes.none { it.isConsumed }
         event.changes.forEach { it.consume() }
-        if (event.changes.none { it.pressed }) return lifted
+        if (finger == null) return lifted
     }
 }
 

@@ -82,8 +82,8 @@ Every visual change needs screenshots in the pull request, dark and light (see "
 
 - **Player controls** share one set of margins (`ControlSpace`) and one surface, `playerGlass()`, tinted from the
   video's picture. Speed is a ruler wherever it's set (`SpeedRuler.kt`); a hold turns the same one. What a gesture
-  already does gets a button only while TalkBack explores by touch. Settings and chapters open beside a fullscreen
-  picture or under it, never over it (`PlayerPanel.kt`), and anything that can be undone says so in one place
+  already does gets a button only while TalkBack explores by touch. Settings and chapters open beside a wide fullscreen
+  picture, and from below everywhere else (`PlayerPanel.kt`), and anything that can be undone says so in one place
   (`ControlNotice.kt`). Time runs left to right in every language.
 
 ## Motion

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.haptics.Haptics
@@ -64,6 +65,9 @@ import kotlinx.coroutines.launch
 
 /** From one named speed to the next on the ruler. */
 internal val SPEED_STEP = 58.dp
+
+/** The font scale the ruler's labels stop growing at. */
+private const val LARGEST_LABELS = 1.6f
 
 /** The player takes a new speed this often while the ruler turns: each one restarts its resampler. */
 private const val APPLY_EVERY_MS = 80L
@@ -117,10 +121,11 @@ internal class RulerState(start: Float, private val scope: CoroutineScope, priva
         }
     }
 
-    /** Leaves the player's speed to whoever took it over. */
+    /** Stops, and leaves the player's speed to whoever took it over. */
     fun drop() {
         turning = false
         pending.tryReceive()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { place.stop() }
     }
 
     suspend fun follow(to: Float) {
@@ -163,10 +168,12 @@ internal fun rememberRulerState(speed: Float, apply: (Float) -> Unit, onRest: (F
 internal fun SpeedRuler(state: RulerState, modifier: Modifier = Modifier, touch: Boolean = true, onMedia: Boolean = true) {
     val measurer = rememberTextMeasurer(SPEED_STOPS.size)
     val style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
-    val labels = remember(measurer, style) { SPEED_STOPS.map { measurer.measure(speedLabel(it), style) } }
+    val density = LocalDensity.current
+    // No larger than fits between two stops; the speed itself is written above at any size.
+    val fitting = Density(density.density, density.fontScale.coerceAtMost(LARGEST_LABELS))
+    val labels = remember(measurer, style, fitting) { SPEED_STOPS.map { measurer.measure(speedLabel(it), style, density = fitting) } }
     val ink = MaterialTheme.colorScheme.onSurface.takeUnless { onMedia } ?: Color.White
     val needle = if (onMedia) accentOnMedia() else accent()
-    val density = LocalDensity.current
     val step = with(density) { SPEED_STEP.toPx() }
     val height = with(density) { labels.maxOf { it.size.height }.toDp() } + 19.dp
     Canvas(

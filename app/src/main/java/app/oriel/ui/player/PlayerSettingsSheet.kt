@@ -1,5 +1,6 @@
 package app.oriel.ui.player
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -73,7 +74,7 @@ fun PlayerSettingsSheet(app: AppState, onDismiss: () -> Unit, onPip: () -> Unit)
         val isLive by app.connection.isLive.collectAsState()
         val picture = rememberPicture(app)
         // Beside a fullscreen picture there's only a phone's short side to fit in.
-        val short = app.sheet.fullscreen
+        val short = opensBeside(app)
         if (!isLive) {
             SpeedSetting(app.connection, short)
             QualitySetting(app.connection, picture, short)
@@ -150,8 +151,10 @@ private fun CaptionsRow(app: AppState, line: Boolean) {
     SheetUnfold("Captions", language ?: captions.selected?.name ?: "Off", line = line, icon = OrielIcons.Captions) {
         var translating by remember { mutableStateOf(false) }
         fun pick(change: () -> Unit) { change(); open.value = null }
+        BackHandler(translating) { translating = false }
         if (translating) Column {
             ChipFlow {
+                ChoiceChip("Back to captions", false) { translating = false }
                 TRANSLATE_TO.forEach { lang ->
                     ChoiceChip(Locale.forLanguageTag(lang).displayLanguage, captions.translateTo == lang) {
                         pick { (captions.selected ?: captions.tracks.firstOrNull { !it.isAuto } ?: captions.tracks.first()).let { app.watch.selectCaptions(it, lang) } }

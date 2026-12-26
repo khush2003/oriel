@@ -28,6 +28,7 @@ import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +70,7 @@ import app.oriel.ui.haptics.Haptic
 import app.oriel.ui.screens.collectSlice
 import app.oriel.ui.theme.LiveRed
 import app.oriel.util.Format
+import kotlinx.coroutines.delay
 
 /**
  * The finger's lift, as a tap's, or null once it isn't one: another gesture took it, it strayed
@@ -91,14 +93,13 @@ internal suspend fun AwaitPointerEventScope.awaitTapUp(down: PointerInputChange)
 internal fun TimeAndChapter(
     app: AppState,
     position: MutableLongState,
-    scrubMs: () -> Long?,
     duration: Long,
     chapters: List<Chapter>,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onChapters: () -> Unit,
 ) {
-    val shown by remember(scrubMs()) { derivedStateOf { (scrubMs() ?: position.longValue) / 1000 * 1000 } }
+    val shown by remember(position) { derivedStateOf { position.longValue / 1000 * 1000 } }
     val left by app.graph.settings.state.collectSlice { it.timeLeft }
     val speed by app.connection.speed.collectAsState()
     val now = Format.durationMs(shown)
@@ -113,12 +114,13 @@ internal fun TimeAndChapter(
             Text(now, style = style, color = Color.White, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics {})
             Text(rest, style = style, color = Color.White.copy(alpha = 0.7f), maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 9.dp).clearAndSetSemantics {})
         }
-        chapterAt(chapters, shown)?.let { ch ->
+        // Before the first one there's still the way to them.
+        if (chapters.isNotEmpty()) {
             Row(
                 Modifier.weight(1f, fill = false).heightIn(min = 44.dp).sheetOrigin(16.dp).pressClickable("Show the chapters", enabled, onClick = onChapters).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(ch.title, style = style, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(chapterAt(chapters, shown)?.title ?: "Chapters", style = style, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 Icon(OrielIcons.Chevron, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(start = 5.dp).size(10.dp))
             }
         }
@@ -132,9 +134,11 @@ private const val BEHIND_MS = 10_000L
 
 /** Live, or how far behind it and the way back to it. */
 @Composable
-internal fun LiveBadge(connection: PlayerConnection, position: MutableLongState, enabled: Boolean, modifier: Modifier = Modifier) {
-    // The position's ticks are when it's asked again.
-    val behind by remember(connection) { derivedStateOf { position.longValue.let { connection.behindLive() } / 1000 * 1000 } }
+internal fun LiveBadge(connection: PlayerConnection, enabled: Boolean, modifier: Modifier = Modifier) {
+    // Asked by the clock: paused, the position stands still while the edge moves on.
+    val behind by produceState(connection.behindLive() / 1000 * 1000, connection) {
+        while (true) { value = connection.behindLive() / 1000 * 1000; delay(500) }
+    }
     val style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
     Row(modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
         val late = behind >= BEHIND_MS

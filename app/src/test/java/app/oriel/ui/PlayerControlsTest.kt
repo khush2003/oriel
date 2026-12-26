@@ -207,11 +207,165 @@ class PlayerControlsTest {
         assertEquals(3f, connection.speed.value, 0f)
     }
 
-    @Test fun pausedOrLiveAHoldDoesNothing() {
+    /** What's playing changes under the controls. */
+    private fun turnTo(playing: Boolean, behindLiveMs: Long? = null) {
+        rule.runOnUiThread { connection.preview(listOf(Fixtures.watch.video!!), 0, playing, positionMs = 300_000, state = PreviewState(behindLiveMs = behindLiveMs)) }
+        settle()
+    }
+
+    @Test fun liveAHoldDoesNothing() {
         start(Setup(state = PreviewState(behindLiveMs = 0)))
         hold()
         assertEquals(1f, connection.speed.value, 0f)
         lift()
+    }
+
+    @Test fun pausedAHoldDoesNothing() {
+        start()
+        turnTo(playing = false)
+        hold()
+        assertEquals(1f, connection.speed.value, 0f)
+        lift()
+    }
+
+    @Test fun aHoldEndsWithItsOwnFinger() {
+        start()
+        hold()
+        rule.onRoot().performTouchInput { down(1, Offset(600f, 300f)) }
+        settle(2)
+        rule.onRoot().performTouchInput { up(0) }
+        settle(2)
+        assertEquals(1f, connection.speed.value, 0f)
+        rule.onRoot().performTouchInput { up(1) }
+    }
+
+    @Test fun aLiveStreamComingOnEndsAHold() {
+        start()
+        hold()
+        turnTo(playing = true, behindLiveMs = 0)
+        assertEquals(0, count("Slide up to keep"))
+        slide(Offset(120f, 0f))
+        assertEquals(1f, connection.speed.value, 0f)
+        lift()
+        assertEquals(1f, connection.speed.value, 0f)
+    }
+
+    @Test fun aLiveStreamComingOnPutsTheRulerAndTheWayBackAway() {
+        start()
+        hold()
+        slide(Offset(0f, -140f))
+        lift()
+        assertEquals(1, described("Back to 1×"))
+        rule.onNodeWithContentDescription("Speed 2×").performClick()
+        settle(4)
+        turnTo(playing = true, behindLiveMs = 0)
+        assertEquals("the ruler", 0, count("Normal"))
+        assertEquals("the way back", 0, described("Back to 1×"))
+        rule.runOnUiThread { connection.setSpeed(1f); connection.setSpeed(2f) }
+        assertEquals("nothing sets it", 1f, connection.speed.value, 0f)
+    }
+
+    @Test fun aHoldTakesOverFromARulerStillTurning() {
+        start(Setup(still = false))
+        rule.onNodeWithContentDescription("Speed 1×").performClick()
+        settle(4)
+        rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress).and(hasContentDescription("Speed")))
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(8f) }
+        rule.onRoot().performTouchInput { down(Offset(200f, 150f)); advanceEventTime(600) }
+        settle(20)
+        rule.onNodeWithText("Slide up to keep").assertIsDisplayed()
+        assertEquals("not chosen", 1f, settings.defaultSpeed, 0f)
+        lift()
+        assertEquals(1f, settings.defaultSpeed, 0f)
+        assertEquals("back to the one last chosen", 1f, connection.speed.value, 0f)
+    }
+
+    @Test fun aTapInTheMiddlePutsTheRulerAway() {
+        start()
+        val middle = rule.onNodeWithContentDescription("Pause").fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithContentDescription("Speed 1×").performClick()
+        settle()
+        rule.onRoot().performTouchInput { down(Offset(middle.center.x, middle.top + 8f)); up() }
+        settle()
+        assertEquals(0, rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress).and(hasContentDescription("Speed"))).fetchSemanticsNodes().size)
+        assertEquals("playing still", 1, described("Pause"))
+    }
+
+    @Test fun behindTheRulerThereIsNothingToFind() {
+        start()
+        rule.onNodeWithContentDescription("Speed 1×").performClick()
+        settle()
+        assertEquals(0, described("Full screen"))
+    }
+
+    @Test fun theWayBackIsSaidOnce() {
+        start()
+        rule.runOnUiThread { connection.seekTo(900_000) }
+        settle()
+        assertEquals(1, described("Back to 5:00"))
+        assertEquals(0, count("Back to 5:00"))
+    }
+
+    @Test fun talkBackSwitchedOnKeepsTheControls() {
+        start()
+        val manager = ApplicationProvider.getApplicationContext<TestApp>().getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        rule.runOnUiThread { shadowOf(manager).setEnabled(true); shadowOf(manager).setTouchExplorationEnabled(true) }
+        settle()
+        assertEquals("it's noticed", 1, described("Forward ${settings.doubleTapSeekSec} seconds"))
+        fun tap() { rule.onRoot().performTouchInput { down(Offset(412f, 90f)); up() }; settle() }
+        tap()
+        assertEquals("a tap still hides them", 0, described("Pause"))
+        tap()
+        assertEquals(1, described("Pause"))
+        settle(80)
+        assertEquals("they stay", 1, described("Pause"))
+    }
+
+    @Test fun pausedALiveStreamFallsBehind() {
+        start(Setup(state = PreviewState(behindLiveMs = 0)))
+        turnTo(playing = false, behindLiveMs = 0)
+        turnTo(playing = false, behindLiveMs = 80_000)
+        settle(20)
+        rule.onNodeWithText("1:20 behind").assertIsDisplayed()
+    }
+
+    @Test fun beforeTheFirstChapterTheyreStillThere() {
+        start()
+        val page = Fixtures.watch.page!!
+        rule.runOnUiThread { state.watch.preview(Fixtures.watch.copy(page = page.copy(chapters = page.chapters.map { it.copy(startMs = it.startMs + 400_000) })), Fixtures.comments, Fixtures.storyboard) }
+        settle()
+        assertTrue(rule.onAllNodes(hasText("Chapters").and(androidx.compose.ui.test.hasClickAction())).fetchSemanticsNodes().isNotEmpty())
+        shoot("p_before_chapters")
+    }
+
+    @Test fun translationsLeadBackToTheCaptions() {
+        start()
+        rule.onNodeWithContentDescription("Settings").performClick()
+        settle(20)
+        rule.onAllNodes(hasText("Captions"))[0].performClick()
+        settle(12)
+        rule.onNodeWithText("Translate…").performClick()
+        settle()
+        rule.runOnUiThread { state.activity.let { it as androidx.activity.ComponentActivity }.onBackPressedDispatcher.onBackPressed() }
+        settle(12)
+        rule.onNodeWithText("Translate…").assertExists()
+        rule.onNodeWithText("Translate…").performClick()
+        settle()
+        shoot("p_translate")
+        rule.onNodeWithText("Back to captions").performClick()
+        settle()
+        rule.onNodeWithText("Translate…").assertExists()
+    }
+
+    @Test fun uprightInFullscreenTheSettingsRiseFromBelow() {
+        start(Setup(full = true))
+        shoot("t_rest")
+        rule.onNodeWithContentDescription("Settings").performClick()
+        settle(20)
+        rule.onNodeWithText("Sleep timer").assertExists()
+        shoot("t_settings")
+        val sheet = rule.onNodeWithText("Quality").fetchSemanticsNode().boundsInRoot
+        assertTrue("across the whole width, from the left: $sheet", sheet.left < 60f)
     }
 
     @Test fun theSpeedOpensItsRuler() {

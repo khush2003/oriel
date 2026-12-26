@@ -453,7 +453,9 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     }
 
     /** [remember] keeps it for the videos after this one and the next launch; a held speed isn't. */
+    /** A live stream keeps its own speed, whatever was still setting another as it came on. */
     fun setSpeed(speed: Float, remember: Boolean = true) {
+        if (_isLive.value && speed != 1f) return
         if (remember && graph.settings.current.defaultSpeed != speed) graph.settings.update { it.copy(defaultSpeed = speed) }
         // Ahead of the player's own word, so what's drawn never trails the finger.
         _speed.value = speed

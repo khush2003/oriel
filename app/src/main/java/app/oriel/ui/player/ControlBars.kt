@@ -39,8 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -115,14 +113,10 @@ internal fun Transport(app: AppState, position: MutableLongState, space: Control
     val at = animateFloatAsState(if (shown) 1f else 0f, motion(spring(stiffness = 600f)), label = "transport")
     val touchable by remember { derivedStateOf { at.value > 0.01f } }
     val canRestart by remember { derivedStateOf { position.longValue > 4000 } }
+    // Gone, not only unseen: a tap there is the picture's.
+    if (!touchable) return
     Row(
-        modifier
-            .graphicsLayer { val t = at.value; alpha = t; scaleX = 0.92f + 0.08f * t; scaleY = scaleX }
-            .then(
-                if (touchable) Modifier else Modifier.clearAndSetSemantics { }.pointerInput(Unit) {
-                    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
-                },
-            ),
+        modifier.graphicsLayer { val t = at.value; alpha = t; scaleX = 0.92f + 0.08f * t; scaleY = scaleX },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (space.fullscreen) 44.dp else if (steps == null) 30.dp else 10.dp),
     ) {
         val queued = queue.size > 1
@@ -213,11 +207,12 @@ internal fun BottomBar(
         val row = animateFloatAsState(if (rowShown) 1f else 0f, motion(spring(stiffness = 900f)), label = "bottomRow")
         Row(
             // Over the scrubber, whose touch area reaches up under it.
-            Modifier.zIndex(1f).align(Alignment.BottomStart).padding(bottom = space.rowFoot).fillMaxWidth().heightIn(min = 44.dp).graphicsLayer { alpha = row.value },
+            Modifier.zIndex(1f).align(Alignment.BottomStart).padding(bottom = space.rowFoot).fillMaxWidth().heightIn(min = 44.dp).graphicsLayer { alpha = row.value }
+                .then(if (rowShown) Modifier else Modifier.clearAndSetSemantics {}),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (isLive) LiveBadge(connection, position, rowShown, Modifier.weight(1f))
-            else TimeAndChapter(app, position, { if (scrub.on) scrub.moment() else null }, duration, chapters, rowShown, Modifier.weight(1f)) { does.keep(); does.onChapters() }
+            if (isLive) LiveBadge(connection, rowShown, Modifier.weight(1f))
+            else TimeAndChapter(app, position, duration, chapters, rowShown, Modifier.weight(1f)) { does.keep(); does.onChapters() }
             if (!isLive) SpeedPill(ruler, rowShown, does.keep, setRail)
             if (space.fullscreen) OverlayButton(
                 OrielIcons.Playlist, "What's next", does.onNext,
@@ -230,7 +225,7 @@ internal fun BottomBar(
         }
         if (scrub.on) ScrubRise(app, scrub, chapters, Modifier.align(Alignment.BottomStart).padding(bottom = space.barMiddle + 14.dp), if (space.fullscreen) 208.dp else 148.dp)
         androidx.compose.animation.AnimatedVisibility(
-            rail, Modifier.zIndex(2f).align(Alignment.BottomCenter).padding(bottom = space.barMiddle + 14.dp).widthIn(max = 460.dp),
+            rail && !isLive, Modifier.zIndex(2f).align(Alignment.BottomCenter).padding(bottom = space.barMiddle + 14.dp).widthIn(max = 460.dp),
             enter = enterMotion(fadeIn(tween(120)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 700f), initialScale = 0.94f)), exit = exitMotion(fadeOut(tween(120))),
         ) { SpeedCapsule(ruler, Modifier.fillMaxWidth()) { ruler.goTo(1f) } }
         if (!isLive) Scrubber(connection, position, scrub, duration, chapters, space, does, Modifier.align(Alignment.BottomStart))
@@ -279,6 +274,7 @@ private fun Scrubber(
         value = { if (scrub.on) scrub.value else if (duration > 0) position.longValue.toFloat() / duration else 0f },
         onValueChange = { begin(); if (scrub.move(it)) haptics.play(Haptic.Tick) },
         modifier = modifier,
+        enabled = duration > 0,
         onDragStateChange = { dragging -> if (dragging) { begin(); does.keep() } else { scrub.cancel(); does.stay() } },
         onValueChangeFinished = { scrub.end(duration)?.let { position.longValue = it; connection.seekTo(it) }; haptics.play(Haptic.Select) },
         onFine = { if (it != scrub.fine) { scrub.fine = it; haptics.play(Haptic.Tick) } },

@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -71,7 +72,7 @@ private fun UndoPill(undo: Undo, tight: Boolean) {
             .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite; contentDescription = undo.said },
         contentAlignment = Alignment.Center,
     ) {
-        Row(Modifier.playerGlass(CircleShape).heightIn(min = 38.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clearAndSetSemantics {}.playerGlass(CircleShape).heightIn(min = 38.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (undo.dot != null) Box(Modifier.size(8.dp).background(undo.dot, CircleShape))
             else Icon(Glyphs.SeekBack, null, tint = Color.White, modifier = Modifier.size(18.dp))
             Text(short ?: undo.said, style = style, color = Color.White, maxLines = 1, modifier = Modifier.padding(start = 8.dp))

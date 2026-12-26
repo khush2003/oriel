@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.oriel.ui.AppState
+import app.oriel.ui.LocalWindowLayout
 import app.oriel.ui.components.LocalRowHeight
 import app.oriel.ui.components.LocalSheetClose
 import app.oriel.ui.components.LocalUnfolded
@@ -60,15 +61,27 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
- * A panel the player opens, made of the video's own colour. The picture stays in full view: in
- * fullscreen it slides in beside it, elsewhere it rises under it as a sheet.
+ * A panel the player opens, made of the video's own colour. In a wide fullscreen it slides in
+ * beside the picture; elsewhere, a tall video's fullscreen too, it rises from below as a sheet.
  */
 @Composable
 internal fun PlayerPanel(app: AppState, title: String, onDismiss: () -> Unit, scrollable: Boolean = true, maxHeight: Dp = 680.dp, content: @Composable ColumnScope.() -> Unit) {
     val video by app.watch.state.collectSlice { it.video?.id }
-    if (app.sheet.fullscreen) DarkIsland {
-        CompositionLocalProvider(LocalPlayerTint provides rememberPlayerTint(video)) { SidePanel(title, onDismiss, scrollable, content) }
-    } else OrielSheet(onDismiss, scrollable, maxHeight, tint = rememberPlayerTint(video, LocalIsDark.current), content = content)
+    val sheet = @Composable { OrielSheet(onDismiss, scrollable, maxHeight, tint = rememberPlayerTint(video, LocalIsDark.current), content = content) }
+    when {
+        opensBeside(app) -> DarkIsland {
+            CompositionLocalProvider(LocalPlayerTint provides rememberPlayerTint(video)) { SidePanel(title, onDismiss, scrollable, content) }
+        }
+        app.sheet.fullscreen -> DarkIsland(sheet)
+        else -> sheet()
+    }
+}
+
+/** Whether there's room beside the picture: fullscreen, and not held upright on a phone. */
+@Composable
+internal fun opensBeside(app: AppState): Boolean {
+    val window = LocalWindowLayout.current
+    return app.sheet.fullscreen && (window.landscape || window.width >= SIDE_WIDTH * 2)
 }
 
 private val SIDE_WIDTH = 348.dp

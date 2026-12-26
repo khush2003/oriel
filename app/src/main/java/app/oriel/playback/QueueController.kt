@@ -84,7 +84,7 @@ class QueueController(
      */
     private var extendTried: Pair<String, Long>? = null
     /** Playing at the live edge, where any other speed only runs into it or falls behind. */
-    private var liveSpeed = false
+    private var liveSpeed: Boolean? = null
     private var saveJob: Job? = null
     /** The active profile's saved queue: each profile comes back to what it was playing. */
     @Volatile
@@ -152,11 +152,12 @@ class QueueController(
 
     /** The speed the player was last left at, or normal for a live stream. */
     private fun applySpeed() {
-        liveSpeed = MediaItems.kind(player.currentMediaItem) == MediaItems.KIND_HLS
-        player.setPlaybackSpeed(if (liveSpeed) 1f else graph.settings.current.defaultSpeed)
+        val live = MediaItems.kind(player.currentMediaItem) == MediaItems.KIND_HLS
+        liveSpeed = live
+        player.setPlaybackSpeed(if (live) 1f else graph.settings.current.defaultSpeed)
     }
 
-    /** Only into or out of a live stream: otherwise the speed carries on by itself, a held one too. */
+    /** Only for the first video, and into or out of a live stream: otherwise the speed carries on by itself, a held one too. */
     private fun followLive() {
         if (liveSpeed != (MediaItems.kind(player.currentMediaItem) == MediaItems.KIND_HLS)) applySpeed()
     }

@@ -30,6 +30,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -101,7 +102,7 @@ enum class ControlsMode { Expanded, Fullscreen }
 /**
  * The controls over the video. A tap shows or hides them, a double tap at a side seeks, a hold
  * plays faster ([SpeedHold]), and in fullscreen a sideways drag seeks. Laid out left to right in
- * any language, as time runs; only the top bar turns with the page.
+ * any language, as time runs; only the top bar and what's written turn with the page.
  */
 @Composable
 fun VideoControls(
@@ -129,7 +130,7 @@ fun VideoControls(
     val captions by app.watch.captions.collectAsState()
     val watch by app.watch.state.collectAsState()
     val chapters = watch.page?.chapters.orEmpty()
-    val exploring = rememberTouchExploration(app.activity)
+    val exploring by rememberTouchExploration(app.activity)
 
     var visible by remember { mutableStateOf(true) }
     // Built the frame after the page lands, not in it, and faded in.
@@ -212,10 +213,13 @@ fun VideoControls(
     val holdable by rememberUpdatedState(playing && !isLive && !ended)
     fun beginHold() {
         rail = false
+        // From a ruler still turning it goes back to the speed last chosen, not one it was passing.
+        val from = if (ruler.turning) app.graph.settings.current.defaultSpeed else connection.speed.value
+        ruler.drop()
         visible = false
         hideJob?.cancel()
         haptics.play(Haptic.Tick)
-        val to = hold.begin(connection.speed.value, app.graph.settings.current.holdSpeed)
+        val to = hold.begin(from, app.graph.settings.current.holdSpeed)
         connection.setSpeed(to, remember = false)
         scope.launch(start = CoroutineStart.UNDISPATCHED) { held.jumpTo(to) }
     }
@@ -244,6 +248,8 @@ fun VideoControls(
         }
     }
     DisposableEffect(Unit) { onDispose { endHold(lifted = false) } }
+    // A live stream has only its own speed: whatever was setting another is over.
+    LaunchedEffect(isLive) { if (isLive) { endHold(lifted = false); ruler.drop(); ruler.jumpTo(connection.speed.value); rail = false; kept = null } }
 
     var stalled by remember { mutableStateOf(false) }
     val waiting = buffering && playing && !ended && error == null
@@ -350,7 +356,9 @@ fun VideoControls(
         val insets = if (fullscreen) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.exclude(WindowInsets(left = space.gutter, right = space.gutter))) else Modifier
         // Captions sit above the bottom row when the controls show, near the bottom when they don't.
         val cueBottom = if (shown) space.overBars + 2.dp else 14.dp
-        CaptionsOverlay(captions, position, Modifier.align(Alignment.BottomCenter).padding(bottom = cueBottom, start = 24.dp, end = 24.dp), large = fullscreen)
+        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+            CaptionsOverlay(captions, position, Modifier.align(Alignment.BottomCenter).padding(bottom = cueBottom, start = 24.dp, end = 24.dp), large = fullscreen)
+        }
 
         var lastSide by remember { mutableIntStateOf(1) }
         if (seekSide != 0) lastSide = seekSide
@@ -379,11 +387,13 @@ fun VideoControls(
                         Modifier.align(Alignment.BottomCenter),
                     )
                     error?.let { message ->
-                        ErrorOverlay(
-                            message, Modifier.align(Alignment.Center),
-                            onRetry = { haptics.play(Haptic.Tap); connection.retry() },
-                            onReport = { haptics.play(Haptic.Tap); app.reportProblem(ReportKind.PLAYBACK, watch.video?.id ?: connection.current.value?.id) },
-                        )
+                        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                            ErrorOverlay(
+                                message, Modifier.align(Alignment.Center),
+                                onRetry = { haptics.play(Haptic.Tap); connection.retry() },
+                                onReport = { haptics.play(Haptic.Tap); app.reportProblem(ReportKind.PLAYBACK, watch.video?.id ?: connection.current.value?.id) },
+                            )
+                        }
                     }
                 }
             }
@@ -411,11 +421,11 @@ fun VideoControls(
 
 /** Whether TalkBack, or anything else that explores by touch, is on, as it's switched. */
 @Composable
-private fun rememberTouchExploration(activity: Activity): Boolean {
+private fun rememberTouchExploration(activity: Activity): State<Boolean> {
     val manager = remember { activity.getSystemService(AccessibilityManager::class.java) }
-    var on by remember { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+    val on = remember { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
     DisposableEffect(manager) {
-        val listener = AccessibilityManager.TouchExplorationStateChangeListener { on = it }
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { on.value = it }
         manager?.addTouchExplorationStateChangeListener(listener)
         onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
     }

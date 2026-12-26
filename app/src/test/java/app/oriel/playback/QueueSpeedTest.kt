@@ -72,6 +72,13 @@ class QueueSpeedTest {
         assertEquals(1.5f, speed, 0f)
     }
 
+    /** As a headset's button resumes it, past the queue's own start. */
+    @Test fun whatTheSystemStartsHasItToo() {
+        player.setMediaItems(listOf(queue.item(first)))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1.5f, speed, 0f)
+    }
+
     @Test fun aRestoredQueueHasItToo() {
         app.graph.settings.update { it.copy(persistQueue = true) }
         queue.play(listOf(first, second))

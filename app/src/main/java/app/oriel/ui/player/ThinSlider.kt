@@ -70,6 +70,8 @@ fun ThinSlider(
     value: () -> Float,
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    /** Off, it lets touches through to what's under it. */
+    enabled: Boolean = true,
     onDragStateChange: (Boolean) -> Unit = {},
     onValueChangeFinished: (() -> Unit)? = null,
     onFine: (Boolean) -> Unit = {},
@@ -111,14 +113,14 @@ fun ThinSlider(
             .semantics {
                 contentDescription = "Seek"
                 progressBarRangeInfo = ProgressBarRangeInfo(currentValue().coerceIn(0f, 1f), 0f..1f)
-                setProgress { target ->
+                if (enabled) setProgress { target ->
                     onChange(target.coerceIn(0f, 1f))
                     onFinished?.invoke()
                     true
                 }
             }
-            .pointerInput(middle) {
-                detectScrub(
+            .pointerInput(middle, enabled) {
+                if (enabled) detectScrub(
                     middle = { size.height - middle.toPx() }, points = { catches() },
                     on = ScrubTouches(drag = { dragging = it; onDrag(it) }, fine = { onFineChange(it) }, move = { onChange(it) }, finished = { onFinished?.invoke() }),
                 )

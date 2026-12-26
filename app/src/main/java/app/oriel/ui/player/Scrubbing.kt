@@ -134,17 +134,19 @@ internal suspend fun PointerInputScope.detectScrub(middle: () -> Float, points: 
         while (true) {
             val pointer = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
             last = pointer
-            lifted = !pointer.pressed
+            // A cancelled gesture ends in an event made up for it, already consumed.
+            val ended = !pointer.pressed
+            lifted = ended && !pointer.isConsumed
             val moved = pointer.positionChange()
             pointer.consume()
-            if (lifted) break
+            if (ended) break
             if (moved == Offset.Zero) continue
             along += abs(moved.x)
             strayed = strayed || (pointer.position - down.position).getDistance() > viewConfiguration.touchSlop
             val gain = scrubGain(abs(pointer.position.y - middle()) / density)
             on.fine(gain < FINE_BELOW)
-            at = follow(at, moved.x, pointer.position.x, gain)
-            val to = (at / width).coerceIn(0f, 1f)
+            at = follow(at, moved.x, pointer.position.x, gain).coerceIn(0f, width)
+            val to = at / width
             on.move(if (strayed && gain > 0.99f) magnet(to, points(), magnetReach(width)) else to)
         }
         if (lifted && !swipedUp(down, last, along)) on.finished()
