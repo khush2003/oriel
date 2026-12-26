@@ -344,6 +344,13 @@ class FeedModelTest {
 
     private fun shown(m: FeedModel) = m.state.value.feed?.items?.firstOrNull()?.id
 
+    /** Long enough to decode that the network's answer is in first. */
+    private fun slowToRead() =
+        Feed(shelves = listOf(Shelf(items = (0..40_000).map { Video("saved$it", "Saved $it") }, kind = ShelfKind.FEED)))
+
+    /** Lets whatever is still on its way land. */
+    private fun idleFor(ms: Long) = repeat((ms / 5).toInt()) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(5) }
+
     private fun offline(): Feed = throw java.net.UnknownHostException("offline test")
 
     // The paused main looper holds the disk copy back until the test settles.
@@ -358,18 +365,17 @@ class FeedModelTest {
     }
 
     @Test fun theSavedCopyNeverReplacesTheNetworks() {
-        save("network-first", feed("saved"))
+        save("network-first", slowToRead())
         val m = FeedModel(graph, "network-first", load = { feed("new") })
         m.reload(true)
         settle { shown(m) == "new" }
-        repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(5) }
+        idleFor(1_500)
         assertEquals("new", shown(m))
         assertFalse(m.state.value.stale)
     }
 
     @Test fun anEmptyAnswerBeforeTheDiskAnswersKeepsTheSavedCopy() {
-        // Long enough to decode that the network's answer is in first.
-        save("empty-first", Feed(shelves = listOf(Shelf(items = (0..40_000).map { Video("saved$it", "Saved $it") }, kind = ShelfKind.FEED))))
+        save("empty-first", slowToRead())
         val m = FeedModel(graph, "empty-first", load = { Feed() })
         settle { !m.state.value.loading && (m.state.value.error != null || m.state.value.feed != null) }
         assertEquals("saved0", shown(m))
@@ -385,6 +391,56 @@ class FeedModelTest {
         m.reload(false)
         settle { m.state.value.error != null }
         assertEquals("saved", shown(m))
+    }
+
+    @Test fun aSavedCopyLeftForAChipDoesNotLandOnAFreshLoad() {
+        save("left-behind", slowToRead())
+        val m = FeedModel(graph, "left-behind", load = { offline() })
+        m.reload(false, replace = { offline() }, key = "Music")
+        m.reload(true)
+        settle { m.state.value.error != null }
+        idleFor(1_500)
+        assertNull(m.state.value.feed)
+    }
+
+    @Test fun aWatchedOutAnswerBeforeTheDiskAnswersKeepsTheSavedCopy() {
+        save("watched-first", slowToRead())
+        graph.library.addHistory(Video("seen", "Seen"))
+        val m = FeedModel(graph, "watched-first", load = { feed("seen") }, hideWatched = true)
+        settle { !m.state.value.loading && (m.state.value.error != null || m.state.value.feed != null) }
+        assertEquals("saved0", shown(m))
+        assertEquals("Couldn't refresh.", m.state.value.error)
+    }
+
+    @Test fun theSavedFeedBringsItsChipsForWhenOneIsPicked() {
+        save("chips", feed("saved").copy(chips = listOf(Chip("All", "all"), Chip("Music", "music"))))
+        val m = FeedModel(graph, "chips", load = { offline() })
+        settle { m.state.value.error != null }
+        m.reload(false, replace = { offline() }, key = "Music")
+        settle { m.state.value.error != null }
+        assertEquals(listOf("All", "Music"), m.baseChips.map { it.title })
+    }
+
+    @Test fun anAnswerHeldForTheDiskIsAskedAgainForTheNextAccount() {
+        val cookie = "SAPISID=fake1; PREF=hl=en"
+        val first = CoroutineScope(Dispatchers.IO).async { graph.account.signIn(cookie, null) }
+        settle { first.isCompleted }
+        val profile = graph.account.active.value.id
+        try {
+            save("held", slowToRead())
+            var asked = 0
+            val m = FeedModel(graph, "held", load = { if (++asked == 1) Feed() else feed("theirs") })
+            // The empty answer is in and waits for the disk copy.
+            settle { asked == 1 }
+            idleFor(50)
+            val done = CoroutineScope(Dispatchers.IO).async { graph.account.signIn(cookie, "another-held", profile) }
+            repeat(400) { if (!done.isCompleted) Thread.sleep(5) }
+            assertTrue(done.isCompleted)
+            settle { shown(m) == "theirs" }
+        } finally {
+            val out = CoroutineScope(Dispatchers.IO).async { graph.account.signOut(profile, keepLibrary = false) }
+            settle { out.isCompleted }
+        }
     }
 
     @Test fun aRetriedChipDoesNotShowTheFeedItReplaced() {

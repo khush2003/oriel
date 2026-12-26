@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -137,15 +138,20 @@ class FeedModel(
      */
     private fun showSaved(key: String?, diskKey: String?) = viewModelScope.launch {
         val generation = graph.pages.generation
+        val epoch = graph.account.epoch
         // Read off the main thread: the model is made during composition.
         val copy = savedCopy(diskKey) ?: return@launch
         awaitHistory()
+        // Part-way through a switch the pages are already the next profile's, and [active] isn't yet.
+        graph.account.switching.first { !it }
+        if (graph.account.epoch != epoch) return@launch
         val now = graph.account.active.value
         val sameAccount = now.id == profileId && now.dataSyncId == dataSyncId
         if (!sameAccount || graph.pages.generation != generation) return@launch
         if (!blank || shownKey != key) return@launch
         blank = false
         _state.update { it.copy(feed = tidy(copy.first), stale = true, updatedAt = copy.second, loading = false) }
+        if (key == null && baseChips.isEmpty()) baseChips = copy.first.chips
     }
 
     init {
@@ -177,6 +183,7 @@ class FeedModel(
         shownKey = key
         if (turned) {
             blank = back == null
+            saved?.cancel()
             saved = null
         }
         if (back != null) {
@@ -195,7 +202,10 @@ class FeedModel(
         }
         val waits = whenAtTop || switching
         val diskKey = if (replace == null) cacheKey else cacheKey?.let { "$it/$key" }
-        if (blank && !fresh) saved = showSaved(key, diskKey)
+        if (blank && !fresh) {
+            saved?.cancel()
+            saved = showSaved(key, diskKey)
+        }
         // A cache cleared while this loads (signing out, a new country) mustn't get the old page back.
         val generation = graph.pages.generation
         // And an account switched or signed in or out meanwhile: the answer may be the next one's.
@@ -203,6 +213,8 @@ class FeedModel(
         job = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { (replace ?: load)(fresh) } }
             awaitHistory()
+            // With nothing new to show, the copy on disk is let in first.
+            if (result.getOrNull()?.let(::tidy)?.takeIf { !it.isEmpty || it.message != null } == null) saved?.join()
             if (version != requestVersion) return@launch
             if (graph.account.epoch != epoch) {
                 // Still this profile's feed to show (it was made as the switch finished): asked again, as it is now.
@@ -210,8 +222,6 @@ class FeedModel(
                 else _state.update { it.copy(refreshing = false) }
                 return@launch
             }
-            // With nothing new to show, the copy on disk is let in first.
-            if (result.getOrNull()?.takeIf { !it.isEmpty || it.message != null } == null) saved?.join()
             result.onSuccess { loaded ->
                 val feed = tidy(loaded)
                 // An empty answer (offline, everything failed) never replaces something to show.
