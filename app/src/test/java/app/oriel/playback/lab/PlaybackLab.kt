@@ -29,6 +29,7 @@ import app.oriel.playback.MediaItems
 import app.oriel.playback.OrielMediaSourceFactory
 import app.oriel.playback.Rescue
 import app.oriel.playback.RungStreams
+import app.oriel.playback.Rungs
 import app.oriel.playback.mediaClient
 import okhttp3.OkHttpClient
 import org.robolectric.Shadows.shadowOf
@@ -120,11 +121,11 @@ class LabRun(private val context: Context, val scenario: Scenario) {
         val h = spec.uri.getQueryParameter("h")
         when {
             spec.uri.scheme != "oriel" -> spec
-            spec.uri.host == "video" -> spec.buildUpon().setUri("$base/av/$h.mp4".toUri()).setKey("v:${server.port}:$h").build()
-            else -> {
-                if (spec.position == 0L) h?.toIntOrNull()?.let { rungs.warmOpening(spec.uri.lastPathSegment!!, it, scenario.speed) }
-                spec.buildUpon().setUri("$base/audio.mp4".toUri()).setKey("a:${server.port}").build()
+            spec.uri.host == "video" -> {
+                if (spec.customData === Rungs.OpeningIndex) rungs.warmOpening(spec.uri.lastPathSegment!!, h!!.toInt(), scenario.speed)
+                spec.buildUpon().setUri("$base/av/$h.mp4".toUri()).setKey("v:${server.port}:$h").build()
             }
+            else -> spec.buildUpon().setUri("$base/audio.mp4".toUri()).setKey("a:${server.port}").build()
         }
     }
 

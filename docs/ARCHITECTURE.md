@@ -52,13 +52,18 @@ reads on a low-latency connection, the next request times out after 1.2 s of sil
 it gets 5 s. A manual pick sets a target. The player can drop below it to avoid a stall and
 climb back when the line recovers. Changing the target on the same HLS ladder keeps the current item.
 
+On both video paths, `Opening` measures how fast the playable buffer grows at the chosen speed.
+At twice the rate playback needs, 0.6 seconds of playout can be enough to start. A shorter
+playout time per segment also allows a one-second start with a smaller margin.
+
 Above the HLS ladder or without one, `RungsMediaSource` switches between indexed files at aligned
 segment boundaries. Each height needs its own resolve. On a cold start, a smaller stream warms up
-alongside the first one. On marginal connections `Opening` gives the first segment up to three
-extra seconds to arrive before the renderer starts reading it. `Rescue` can replace a segment
-already being played by restarting at the same position once a lower height is ready. This
-continues the same viewing. SABR and unindexed files play progressively and require a restart
-to step down. `Refill` controls resumes after a stall.
+while the first video index loads. If delivery is marginal or slows to a trickle mid-segment,
+`Opening` allows up to three extra seconds for the segment or the smaller stream to arrive.
+While a completed segment covers the playhead, the selector can replace the next segment
+without losing the first. For a slow segment already being played, `Rescue` can restart at
+the same position once a lower height is ready. This continues the same viewing.
+SABR and unindexed files play progressively and require a restart to step down. `Refill` controls resumes after a stall.
 Measure any change to these with the playback lab ([QA.md](QA.md#playback-lab)). Persisted user data
 has migration rules in CONTRIBUTING; disposable cached pages use a cache version instead.
 

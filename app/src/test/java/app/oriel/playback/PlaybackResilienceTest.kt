@@ -33,6 +33,12 @@ class PlaybackResilienceTest {
     @Test
     fun badNetworksLowerTheQualityRatherThanFreeze() {
         val collapse = Net("collapse", { if (it < COLLAPSE_AT_MS) 12_000_000 else 400_000 })
+        // The first segment needs 3.3 s of transfer, independent of how long the test JVM takes to start.
+        var slowAtMs = 0L
+        val slowSecond = Net("slowSecond", { now ->
+            if (slowAtMs == 0L) slowAtMs = now + 4_000
+            if (now < slowAtMs) 6_800_000 else 600_000
+        })
         val results = LabRun.run(
             ApplicationProvider.getApplicationContext(),
             listOf(
@@ -42,6 +48,7 @@ class PlaybackResilienceTest {
                 Scenario(Nets.BURSTY, 1f, MediaItems.KIND_AV),
                 Scenario(Nets.LOSSY, 1f, MediaItems.KIND_ABR, auto = false),
                 Scenario(Nets.BURSTY, 2f, MediaItems.KIND_AV),
+                Scenario(slowSecond, 3f, MediaItems.KIND_AV, auto = false),
                 Scenario(Nets.LATENCY, 2f, MediaItems.KIND_AV),
                 Scenario(Nets.LATENCY, 3f, MediaItems.KIND_AV, auto = false),
                 Scenario(Nets.FAST, 4f, MediaItems.KIND_AV, auto = false),
@@ -90,13 +97,16 @@ class PlaybackResilienceTest {
     }
 
     private fun checkOpenings(results: Map<String, Result>) {
-        for (name in listOf("av/bursty/1.0x", "pick/lossy/1.0x")) {
+        for (name in listOf("av/bursty/1.0x", "av/bursty/2.0x", "pick/lossy/1.0x")) {
             val result = results.getValue(name)
             assertTrue(result.row(), result.errors == 0 && result.playedMs > 20_000 && result.stalls == 0)
         }
+        val second = results.getValue("pick-av/slowSecond/3.0x")
+        assertEquals("a slow second segment discarded the opening: ${second.row()}", 0, second.restarts)
+        assertTrue(second.row(), second.errors == 0 && second.stalls == 0 && second.playedMs > 30_000)
         val fast = results.getValue("pick-av/fast/4.0x")
         assertTrue("4× on a fast line: ${fast.row()}", fast.heights().firstOrNull() == 1080 && fast.stallMs == 0L)
-        for (name in listOf("av/latency/2.0x", "pick-av/latency/3.0x", "av/bursty/2.0x")) {
+        for (name in listOf("av/latency/2.0x", "pick-av/latency/3.0x")) {
             val result = results.getValue(name)
             assertTrue(result.row(), result.errors == 0 && result.playedMs > 30_000 && result.stallMs < 5_000)
         }

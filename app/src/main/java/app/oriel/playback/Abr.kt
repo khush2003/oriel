@@ -90,21 +90,24 @@ class Abr(context: Context) {
         private val CELL_TYPES = intArrayOf(C.NETWORK_TYPE_5G_SA, C.NETWORK_TYPE_5G_NSA, C.NETWORK_TYPE_4G, C.NETWORK_TYPE_3G, C.NETWORK_TYPE_2G, C.NETWORK_TYPE_CELLULAR_UNKNOWN)
 
         /**
-         * Starts on 1.5 s (less when [quick]), resumes after a stall as [Refill] says, buffers a minute
+         * Starts on 1.5 s (less when [quick] or delivery is fast), resumes after a stall as [Refill] says, buffers a minute
          * and a half ahead bounded by bytes too (1440p+ heap), keeps 15 s behind for skip-back.
          */
         fun loadControl(quick: () -> Boolean = { false }): LoadControl = QuickStart(quick)
     }
 }
 
+private const val START_MS = 1_500
+private const val START_US = START_MS * 1_000L
+
 /**
- * Over a fast line ([quick]) half a second is enough to start on: the rest arrives faster than it plays.
+ * On demand, [Opening] can also recognise a fast line while the first segment loads.
  * After running dry it waits for what [Refill] asks. A live stream doesn't: it would fall behind.
  */
 @UnstableApi
 private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
-    45_000, 45_000, 90_000, 90_000, 1_500, 1_500, 1_500, 1_500, C.LENGTH_UNSET, false, false, 15_000, true,
+    45_000, 45_000, 90_000, 90_000, START_MS, START_MS, 1_500, 1_500, C.LENGTH_UNSET, false, false, 15_000, true,
 ) {
     private val refill = Refill()
     private val opening = Opening()
@@ -125,17 +128,23 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
     private fun start(parameters: LoadControl.Parameters, enough: Boolean): Boolean {
         val speed = parameters.playbackSpeed
         val bufferedUs = parameters.bufferedDurationUs
+        // Media3 can also start below its time threshold when the allocator is full.
+        if (enough && bufferedUs < START_US * speed) return true
         val canStart = enough || bufferedUs >= 500_000 * speed && quick()
-        if (!separateFiles(parameters)) return canStart
-        return opening.ready(parameters.mediaPeriodId, SystemClock.elapsedRealtime(), bufferedUs, speed, canStart)
+        val separate = when (kind(parameters)) {
+            MediaItems.KIND_AV -> true
+            MediaItems.KIND_ABR -> false
+            else -> return canStart
+        }
+        return opening.ready(parameters.mediaPeriodId, SystemClock.elapsedRealtime(), bufferedUs, speed, canStart, separate)
     }
 
-    private fun separateFiles(parameters: LoadControl.Parameters): Boolean {
+    private fun kind(parameters: LoadControl.Parameters): String? {
         val timeline = parameters.timeline
         val index = timeline.getIndexOfPeriod(parameters.mediaPeriodId.periodUid)
-        if (index == C.INDEX_UNSET) return false
+        if (index == C.INDEX_UNSET) return null
         val item = timeline.getWindow(timeline.getPeriod(index, period).windowIndex, window).mediaItem
-        return MediaItems.kind(item) == MediaItems.KIND_AV
+        return MediaItems.kind(item)
     }
 
     private companion object {
@@ -155,31 +164,46 @@ internal class Opening {
     private var passedAtMs = 0L
     private var sampledAtMs = 0L
     private var sampledUs = 0L
+    private var trickling = false
 
-    fun ready(id: Any, nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean): Boolean {
+    fun ready(id: Any, nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean, separate: Boolean = true): Boolean {
         if (id != item || bufferedUs < lastUs || lastUs == 0L) {
             item = id
             sinceMs = nowMs
             sinceUs = bufferedUs
             passedAtMs = 0L
+            trickling = false
         }
         lastUs = bufferedUs
-        if (!canStart) return false
-        val reserveUs = (RESERVE_US * speed).toLong()
-        if (bufferedUs >= maxOf(SEGMENT_US, reserveUs)) return true
         val elapsedMs = nowMs - sinceMs
-        val playoutUs = elapsedMs * 1_000 * speed
-        val keepsUp = bufferedUs - sinceUs >= playoutUs
-        if (keepsUp && SEGMENT_US <= reserveUs) return true
-        if (bufferedUs - sinceUs >= playoutUs * HEADROOM) return true
+        val pace = (bufferedUs - sinceUs) / (elapsedMs.coerceAtLeast(1) * 1_000 * speed)
+        val short = SEGMENT_US <= RESERVE_US * speed
+        if (!canStart) return early(elapsedMs, bufferedUs / speed, pace, short)
+        if (!separate || elapsedMs == 0L || pace >= HEADROOM) return true
+        if (short && pace >= 1f) return true
+        // A quick page response doesn't justify starting the fallback timer on a slow file.
+        if (bufferedUs < START_US * speed) return false
+        return waitForFile(nowMs, bufferedUs, speed, pace)
+    }
+
+    private fun early(elapsedMs: Long, playoutUs: Float, pace: Float, short: Boolean): Boolean {
+        if (elapsedMs < OBSERVE_MS) return false
+        if (pace >= HEADROOM) return playoutUs >= EARLY_US
+        return short && pace >= MARGIN && playoutUs >= SHORT_US
+    }
+
+    private fun waitForFile(nowMs: Long, bufferedUs: Long, speed: Float, pace: Float): Boolean {
+        if (bufferedUs >= maxOf(SEGMENT_US, (RESERVE_US * speed).toLong())) return true
         if (passedAtMs == 0L) {
             passedAtMs = nowMs
             sampledAtMs = nowMs
             sampledUs = bufferedUs
         }
-        val hasLead = elapsedMs >= STABLE_MS && bufferedUs >= reserveUs
+        val hasLead = nowMs - sinceMs >= STABLE_MS && bufferedUs >= RESERVE_US * speed
         if (catchingUp(nowMs, bufferedUs, speed, hasLead)) return true
-        return nowMs - passedAtMs >= if (keepsUp) SEGMENT_WAIT_MS else PATIENCE_MS
+        // A burst can leave most of the first segment stranded just as the wait expires.
+        val partial = bufferedUs < SEGMENT_US && trickling
+        return nowMs - passedAtMs >= if (pace >= 1f || partial) SEGMENT_WAIT_MS else PATIENCE_MS
     }
 
     /** The opening burst can hide a slowdown in the average for the whole file. */
@@ -190,10 +214,16 @@ internal class Opening {
         sampledAtMs = nowMs
         sampledUs = bufferedUs
         val playoutUs = windowMs * 1_000 * speed
+        trickling = gainedUs < playoutUs * TRICKLE
         return gainedUs >= playoutUs * (if (hasLead) 1f else HEADROOM)
     }
 
     private companion object {
+        const val OBSERVE_MS = 180L
+        const val EARLY_US = 600_000L
+        const val SHORT_US = 1_000_000L
+        const val MARGIN = 1.08f
+        const val TRICKLE = 0.1f
         const val SAMPLE_MS = 500L
         const val HEADROOM = 2f
         const val SEGMENT_US = 5_000_000L

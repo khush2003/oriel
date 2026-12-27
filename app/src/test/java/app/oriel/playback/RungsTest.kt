@@ -40,6 +40,17 @@ class RungsTest {
     }
 
     @Test
+    fun onlyTheOpeningIndexTriggersBackupPreparation() {
+        val bytes = bytes(Rungs.HEAD_BYTES.toInt())
+        val first = head(bytes)
+        assertSame(Rungs.OpeningIndex, first.dataSpec.customData)
+        val lower = Rung(360, Format.Builder().setHeight(360).build(), Rungs.uri("invented", 360))
+        val next = RungHead(ByteArrayDataSource(bytes), lower, lower.uri, lower.headBytes, lower.format)
+        assertNull(next.dataSpec.customData)
+        assertNull(lower.segment(first.index!!, 0).customData)
+    }
+
+    @Test
     fun anOpeningCutShortOfItsIndexAsksForMore() {
         val head = head(bytes(700))
         assertNull(head.index)

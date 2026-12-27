@@ -91,6 +91,9 @@ internal class Ladder(private val videoId: String, private val streams: RungStre
 
 @OptIn(UnstableApi::class)
 internal object Rungs {
+    /** Only the first index may trigger another resolve. */
+    object OpeningIndex
+
     const val HEAD_BYTES = 48L * 1024
     const val MOST_HEAD_BYTES = 4L * 1024 * 1024
     const val ASK_AGAIN_MS = 30_000L
@@ -148,7 +151,10 @@ internal object Rungs {
  */
 @OptIn(UnstableApi::class)
 internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private val bytes: Long, format: Format, reason: Int = C.SELECTION_REASON_UNKNOWN, data: Any? = null) :
-    Chunk(source, DataSpec.Builder().setUri(uri).setLength(bytes).build(), C.DATA_TYPE_MEDIA_INITIALIZATION, format, reason, data, C.TIME_UNSET, C.TIME_UNSET, null) {
+    Chunk(
+        source, DataSpec.Builder().setUri(uri).setLength(bytes).setCustomData(if (rung == null) Rungs.OpeningIndex else null).build(),
+        C.DATA_TYPE_MEDIA_INITIALIZATION, format, reason, data, C.TIME_UNSET, C.TIME_UNSET, null,
+    ) {
     @Volatile private var canceled = false
     @Volatile var extractor: ChunkExtractor? = null
         private set

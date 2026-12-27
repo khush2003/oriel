@@ -113,6 +113,7 @@ class StreamDataSources(private val graph: AppGraph) {
                     val stream = resolve(StreamRequest(id, quality(), height))
                     if (stream.isHls) throw LiveStreamIOException(id)
                     val video = stream.video ?: throw UnplayableIOException("No picture for this video")
+                    if (dataSpec.customData === Rungs.OpeningIndex) rungs.warmOpening(id, height, graph.settings.current.defaultSpeed)
                     dataSpec.to(video.url, "v:$id:${video.itag}", stream)
                 }
                 else -> audio(dataSpec, id)
@@ -125,7 +126,6 @@ class StreamDataSources(private val graph: AppGraph) {
             if (height == null) completeCachedKey("a:$id:")?.let { return dataSpec.buildUpon().setKey(it).build() }
             val stream = resolve(StreamRequest(id, quality(), height))
             if (stream.isHls) throw LiveStreamIOException(id)
-            if (height != null && dataSpec.position == 0L) rungs.warmOpening(id, height, graph.settings.current.defaultSpeed)
             return dataSpec.to(stream.url, "a:$id:${stream.itag}", stream)
         }
     }

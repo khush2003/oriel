@@ -8,6 +8,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +43,7 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     /** Where the buffer stood at each look since video first arrived in the stretch being watched: before that it's the request, not the line. */
     private val samples = ArrayDeque<LongArray>()
     private var lastBufferedMs = C.TIME_UNSET
+    private var completeUntilMs = C.TIME_UNSET
     private var actedAt = -AGAIN_MS
     private var watching = false
     /** Media3 reports a playlist change synchronously while replacing the item, within the same viewing. */
@@ -51,9 +55,20 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     private val check = Runnable { check() }
 
     init {
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
+                if (eventTime.mediaPeriodId == null || eventTime.mediaPeriodId != eventTime.currentMediaPeriodId) return
+                if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA && mediaLoadData.trackType == C.TRACK_TYPE_VIDEO) {
+                    completeUntilMs = mediaLoadData.mediaEndTimeMs
+                }
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
-                if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION)) forget()
+                if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    completeUntilMs = C.TIME_UNSET
+                    forget()
+                }
                 if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) tell()
                 if (!watching && active()) {
                     watching = true
@@ -127,9 +142,16 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
         if (pace == null || pace >= KEEPS_UP) return
         if (!ladder) {
             if (waiting || player.totalBufferedDuration < SOON_MS * player.playbackParameters.speed) lower(item, pace, now)
-        } else if (waiting && lowerRung(item)) {
+        } else if (waiting && shouldRestart(item)) {
             rebuild(MediaItems.again(item), now)
         }
+    }
+
+    /** While the playhead is inside a complete segment, the selector can still replace the next one. */
+    private fun shouldRestart(item: MediaItem): Boolean {
+        val untilNextCheckMs = (STEP_MS * player.playbackParameters.speed).toLong()
+        if (player.totalBufferedDuration >= untilNextCheckMs && completeUntilMs >= player.currentPosition + untilNextCheckMs) return false
+        return lowerRung(item)
     }
 
     private fun lower(item: MediaItem, pace: Double, now: Long) {
