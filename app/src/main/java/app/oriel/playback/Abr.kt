@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.SystemClock
 import androidx.media3.common.C
+import androidx.media3.common.Timeline
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.upstream.BandwidthMeter
@@ -46,11 +47,11 @@ class Abr(context: Context) {
     /**
      * What every pick goes by: what the line is carrying ([throughput]), which knows of a collapse
      * while Media3's meter still waits for a transfer to end, and that meter's remembered estimate
-     * until a second of this network has been seen.
+     * until a second of this network has been seen. [RungSelection] budgets latency itself, so
+     * the meter leaves time to first byte unset to keep Media3 from subtracting it twice.
      */
     val meter: BandwidthMeter = object : BandwidthMeter {
         override fun getBitrateEstimate(): Long = throughput.steady() ?: finished.bitrateEstimate
-        override fun getTimeToFirstByteEstimateUs(): Long = throughput.latencyMs()?.let { it * 1_000 } ?: finished.timeToFirstByteEstimateUs
         override fun getTransferListener(): TransferListener? = finished.transferListener
         override fun addEventListener(eventHandler: Handler, eventListener: BandwidthMeter.EventListener) = finished.addEventListener(eventHandler, eventListener)
         override fun removeEventListener(eventListener: BandwidthMeter.EventListener) = finished.removeEventListener(eventListener)
@@ -106,20 +107,73 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
     45_000, 45_000, 90_000, 90_000, 1_500, 1_500, 1_500, 1_500, C.LENGTH_UNSET, false, false, 15_000, true,
 ) {
     private val refill = Refill()
+    private val opening = Opening()
+    private val period = Timeline.Period()
+    private val window = Timeline.Window()
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
         val onDemand = parameters.targetLiveOffsetUs == C.TIME_UNSET
-        val first = !parameters.rebuffering && onDemand
-        if (first && parameters.bufferedDurationUs >= 500_000 * parameters.playbackSpeed && quick()) return true
-        if (!super.shouldStartPlayback(parameters)) return false
-        if (!parameters.rebuffering || !onDemand) return true
+        val enough = super.shouldStartPlayback(parameters)
+        if (!onDemand) return enough
+        if (!parameters.rebuffering) return start(parameters, enough)
+        if (!enough) return false
         val need = refill.needUs(parameters.lastRebufferRealtimeMs, SystemClock.elapsedRealtime(), parameters.bufferedDurationUs, parameters.playbackSpeed)
         // In media time, and never more than the buffer may hold at any speed.
         return parameters.bufferedDurationUs >= minOf((need * parameters.playbackSpeed).toLong(), MOST_US)
     }
 
+    private fun start(parameters: LoadControl.Parameters, enough: Boolean): Boolean {
+        val speed = parameters.playbackSpeed
+        val bufferedUs = parameters.bufferedDurationUs
+        val canStart = enough || bufferedUs >= 500_000 * speed && quick()
+        if (!separateFiles(parameters)) return canStart
+        return opening.ready(parameters.mediaPeriodId, SystemClock.elapsedRealtime(), bufferedUs, speed, canStart)
+    }
+
+    private fun separateFiles(parameters: LoadControl.Parameters): Boolean {
+        val timeline = parameters.timeline
+        val index = timeline.getIndexOfPeriod(parameters.mediaPeriodId.periodUid)
+        if (index == C.INDEX_UNSET) return false
+        val item = timeline.getWindow(timeline.getPeriod(index, period).windowIndex, window).mediaItem
+        return MediaItems.kind(item) == MediaItems.KIND_AV
+    }
+
     private companion object {
         const val MOST_US = 30_000_000L
+    }
+}
+
+/**
+ * The first file may be the only one ready. If its picture arrives slower than playout, give
+ * the lower file a chance to take over before entering the segment. Never wait on it indefinitely.
+ */
+internal class Opening {
+    private var item: Any? = null
+    private var sinceMs = 0L
+    private var sinceUs = 0L
+    private var lastUs = 0L
+    private var passedAtMs = 0L
+
+    fun ready(id: Any, nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean): Boolean {
+        if (id != item || bufferedUs < lastUs || lastUs == 0L) {
+            item = id
+            sinceMs = nowMs
+            sinceUs = bufferedUs
+            passedAtMs = 0L
+        }
+        lastUs = bufferedUs
+        if (!canStart) return false
+        if (bufferedUs >= RESERVE_US * speed) return true
+        val elapsedMs = nowMs - sinceMs
+        if (elapsedMs < SAMPLE_MS || (bufferedUs - sinceUs) >= elapsedMs * 1_000 * speed) return true
+        if (passedAtMs == 0L) passedAtMs = nowMs
+        return nowMs - passedAtMs >= PATIENCE_MS
+    }
+
+    private companion object {
+        const val SAMPLE_MS = 400L
+        const val RESERVE_US = 3_000_000L
+        const val PATIENCE_MS = 2_000L
     }
 }
 

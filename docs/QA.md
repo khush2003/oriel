@@ -84,17 +84,18 @@ Live tests and probes are opt-in Gradle properties:
 shaped as eight networks (fast, slow, a collapse mid-segment, bursty, high latency, dead connections,
 an outage, Wi-Fi giving way to mobile data) at 1×, 2× and 3×, on Auto's ladder (`abr`), on the
 fixed-quality streams that play when no ladder is offered (`av`) and at a height picked by hand on each
-(`pick`, `pick-av`). It takes about fifteen minutes of real time and writes time to first frame, stalls, recovery, quality over time
-and wasted bytes to `app/build/lab/<label>.tsv`. Run it before and after a change to buffering, rung
+(`pick`, `pick-av`). It takes about fifteen minutes of real time and writes time to first playback,
+stalls, recovery, quality over time and estimates of wasted bytes to `app/build/lab/<label>.tsv`. Run it before and after a change to buffering, rung
 selection or recovery, and compare:
 
 ```sh
 ./gradlew '-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8' :app:testDebugUnitTest --tests 'app.oriel.playback.lab.PlaybackLabTest' -Plab=before
 ```
 
-Sound is off in it (Robolectric's audio track doesn't advance), the server speaks HTTP/1.1, and
-nothing is decoded: it can't stand in for a phone on a bad connection. `PlaybackResilienceTest` runs
-six of its cases in every build.
+The first-frame column measures when the player starts playing. Sound is off, the server speaks
+HTTP/1.1 and nothing is decoded. A timer models the 4.5 s wait for another file to become usable.
+The waste estimate counts canceled loads retried at a different height and can miss restarts.
+`PlaybackResilienceTest` runs ten shorter cases in every build, including a fast line at 4×.
 
 ## Device smoke test
 

@@ -222,8 +222,8 @@ class PlaybackService : MediaLibraryService() {
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (queue.recovering) return
             val graph = applicationContext.graph
-            // Recovery and the automatic skip were for the video that failed.
             recoverJob?.cancel()
             skipJob?.cancel()
             // Moving off a failed video (Next, a tap in the queue) leaves the player idle with the old
@@ -460,7 +460,7 @@ class PlaybackService : MediaLibraryService() {
                 val item = player.currentMediaItem
                 // Heights here are the short edge, as the quality menu's are, so a portrait video steps down too.
                 val playing = player.videoFormat?.let { minOf(it.width, it.height) }?.takeIf { it > 0 }
-                val current = minOf(playing ?: 2160, MediaItems.height(item) ?: 2160)
+                val current = minOf(playing ?: 2160, queue.height() ?: 2160)
                 val lower = listOf(1440, 1080, 720, 480).firstOrNull { it < current } ?: 360
                 val video = MediaItems.video(item)
                 if (MediaItems.kind(item) == MediaItems.KIND_AV && video != null) {

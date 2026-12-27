@@ -90,6 +90,9 @@ class RungsTest {
     fun aWayOutIsKeptReadyWellUnderWhatPlays() {
         val rungs = rungs(1440, 1080, 720, 480, 360, 240, 144)
         assertEquals(360, Rungs.escape(rungs, rungs[0])!!.height)
+        assertEquals(240, Rungs.escape(rungs, rungs[1], 1f)!!.height)
+        assertEquals(144, Rungs.escape(rungs, rungs[1], 2f)!!.height)
+        assertEquals(144, Rungs.escape(rungs, rungs[0], 4f)!!.height)
         assertEquals(144, Rungs.escape(rungs, rungs[4])!!.height)
         assertNull(Rungs.escape(rungs, rungs.last()))
     }

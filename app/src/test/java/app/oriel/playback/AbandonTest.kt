@@ -51,6 +51,12 @@ class AbandonTest {
         assertTrue(should(loaded = 0, slackS = 10.0, bps = 3_000_000, speed = 2f))
     }
 
+    @Test fun allowTheUsualResponseTimeOnlyBeforeTheFirstByte() {
+        assertFalse(Abandon.dead(0, Abandon.overdueMs(1_100, 0, 800)))
+        assertTrue(Abandon.dead(0, Abandon.overdueMs(1_100, 100, 800)))
+        assertTrue(Abandon.dead(0, Abandon.overdueMs(1_800, 0, 800)))
+    }
+
     @Test fun aDeadConnectionIsAskedAgainOnlyWhenTimeIsShort() {
         assertTrue(should(slackS = 4.0, bps = 0, silentMs = 2_000))
         assertFalse("the read's own timeout will do", should(slackS = 30.0, bps = 0, silentMs = 3_000))

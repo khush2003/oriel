@@ -73,7 +73,9 @@ internal class RungChunkSource(
                 if (!ladder.ready(ladder.rungs[selection.getIndexInTrackGroup(i)])) selection.excludeTrack(i, NOT_READY_MS)
             }
         }
-        val carries = (meter.bitrateEstimate * RungSelection.FRACTION / speed).toLong()
+        val index = ladder.opening.index ?: return
+        val share = RungSelection.transferShare(index.durationUs / index.length, speed, ladder.throughput.latencyMs() ?: 0, thin = false)
+        val carries = (meter.bitrateEstimate * RungSelection.FRACTION * share / speed).toLong()
         Rungs.worth(picked(), carries, ladder::ready)?.let(ladder::warm)
     }
 
@@ -110,7 +112,7 @@ internal class RungChunkSource(
         }
         // A second segment is asked for by a video being watched, not one only made ready. On a line
         // not yet measured the first may already be too much for it.
-        if (previous != null || ladder.cold()) Rungs.escape(picked(), rung)?.let(ladder::warm)
+        if (previous != null || !ladder.throughput.proven()) Rungs.escape(picked(), rung, speed)?.let(ladder::warm)
         val startUs = index.timesUs[i]
         out.chunk = ContainerMediaChunk(
             dataSource, rung.segment(index, i), rung.format, selection.selectionReason, selection.selectionData,

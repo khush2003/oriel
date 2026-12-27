@@ -30,7 +30,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * Main thread only.
  */
 @OptIn(UnstableApi::class)
-class Rescue(private val player: ExoPlayer, private val throughput: Throughput, private val auto: () -> Boolean) {
+class Rescue(private val player: ExoPlayer, private val streams: RungStreams, private val auto: () -> Boolean) {
+    private val throughput = streams.throughput
     private val handler = Handler(player.applicationLooper)
     private val _struggling = MutableStateFlow(false)
     /** The line can't carry the height picked by hand, and the playing video shows less for now. */
@@ -41,6 +42,9 @@ class Rescue(private val player: ExoPlayer, private val throughput: Throughput, 
     private var lastBufferedMs = C.TIME_UNSET
     private var actedAt = -AGAIN_MS
     private var watching = false
+    /** Media3 reports a playlist change synchronously while replacing the item, within the same viewing. */
+    var replacing = false
+        private set
     /** The video whose picked height was lowered on the fixed-quality streams. */
     private var lowered: String? = null
 
@@ -123,7 +127,7 @@ class Rescue(private val player: ExoPlayer, private val throughput: Throughput, 
         if (pace == null || pace >= KEEPS_UP) return
         if (!ladder) {
             if (waiting || player.totalBufferedDuration < SOON_MS * player.playbackParameters.speed) lower(item, pace, now)
-        } else if (waiting && lowerRung()) {
+        } else if (waiting && lowerRung(item)) {
             rebuild(MediaItems.again(item), now)
         }
     }
@@ -141,18 +145,34 @@ class Rescue(private val player: ExoPlayer, private val throughput: Throughput, 
         if (slow) throughput.lately()?.takeIf { it > 0 }?.let(throughput::doubt)
         val index = player.currentMediaItemIndex
         val position = player.currentPosition
-        player.replaceMediaItem(index, item)
-        player.seekTo(index, position)
+        replacing = true
+        try {
+            player.replaceMediaItem(index, item)
+            player.seekTo(index, position)
+        } finally {
+            replacing = false
+        }
     }
 
     /** How many heights the picture playing can step between. */
     private fun rungs(): Int = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.length ?: 0
 
-    /** Whether the ladder has a rung under the one being loaded. */
-    private fun lowerRung(): Boolean {
+    /** A restart before another file is ready just loads the same bytes and delays the next attempt. */
+    private fun lowerRung(item: MediaItem): Boolean {
         val group = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return false
-        val playing = player.videoFormat?.bitrate?.takeIf { it > 0 } ?: return group.length > 1
-        return (0 until group.length).any { group.isTrackSupported(it) && group.getTrackFormat(it).bitrate in 1 until playing }
+        val playing = player.videoFormat?.bitrate?.takeIf { it > 0 } ?: Int.MAX_VALUE
+        if (group.length < 2) return false
+        return (0 until group.length).any {
+            val format = group.getTrackFormat(it)
+            group.isTrackSelected(it) && format.bitrate in 1 until playing && ready(item, format.id)
+        }
+    }
+
+    private fun ready(item: MediaItem, formatId: String?): Boolean {
+        if (MediaItems.kind(item) == MediaItems.KIND_ABR) return true
+        // MergingMediaPeriod prefixes the height with the child index.
+        val height = formatId?.substringAfterLast(':')?.toIntOrNull() ?: return false
+        return streams.ready(item.mediaId, height)
     }
 
     companion object {

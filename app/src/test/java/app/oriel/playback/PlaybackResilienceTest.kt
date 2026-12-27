@@ -39,12 +39,18 @@ class PlaybackResilienceTest {
                 Scenario(collapse, 2f, MediaItems.KIND_ABR),
                 Scenario(Nets.SLOW, 1f, MediaItems.KIND_ABR),
                 Scenario(Nets.SLOW, 1f, MediaItems.KIND_AV),
+                Scenario(Nets.BURSTY, 2f, MediaItems.KIND_AV),
+                Scenario(Nets.LATENCY, 2f, MediaItems.KIND_AV),
+                Scenario(Nets.LATENCY, 3f, MediaItems.KIND_AV, auto = false),
+                Scenario(Nets.FAST, 4f, MediaItems.KIND_AV, auto = false),
                 Scenario(collapse, 1f, MediaItems.KIND_ABR, auto = false),
                 Scenario(Nets.FAST, 1f, MediaItems.KIND_ABR),
                 Scenario(collapse, 2f, MediaItems.KIND_AV, auto = false),
             ),
             WALL_MS,
         ).associateBy { it.scenario.name }
+
+        checkOpenings(results)
 
         // A segment begun on the fast line was caught by the slow one: given up for a lower rung, not waited out for a minute.
         val caught = results.getValue("abr/collapse/2.0x")
@@ -56,11 +62,11 @@ class PlaybackResilienceTest {
         assertTrue("a slow line took ${slow.firstFrameMs} ms to start", (slow.firstFrameMs ?: Long.MAX_VALUE) < 6_000)
         assertTrue("and stalled ${slow.stallMs} ms: ${slow.timeline}", slow.stallMs < 3_000)
 
-        // Auto with no ladder offered plays the fixed-quality streams: a lower one is made ready, and taken with no reload.
         val fallback = results.getValue("av/slow/1.0x")
         assertTrue("Auto without a ladder took ${fallback.firstFrameMs} ms to start", (fallback.firstFrameMs ?: Long.MAX_VALUE) < 12_000)
         assertTrue("and stalled ${fallback.stallMs} ms: ${fallback.timeline}", fallback.stallMs < 3_000)
         assertTrue("and stepped down: ${fallback.timeline}", fallback.lastHeight() in 1 until 1080)
+        assertEquals("a single restart when the lower file is ready", 1, fallback.restarts)
 
         // A height above the ladder's, picked by hand, plays them too, and steps down the same way.
         val above = results.getValue("pick-av/collapse/2.0x")
@@ -79,6 +85,15 @@ class PlaybackResilienceTest {
         val fast = results.getValue("abr/fast/1.0x")
         assertTrue("a fast line took ${fast.firstFrameMs} ms to start", (fast.firstFrameMs ?: Long.MAX_VALUE) < 3_000)
         assertTrue("and showed ${fast.timeline}", fast.heights().first() >= 720 && fast.heights().drop(1).all { it == 1080 })
+    }
+
+    private fun checkOpenings(results: Map<String, Result>) {
+        val fast = results.getValue("pick-av/fast/4.0x")
+        assertTrue("4× on a fast line: ${fast.row()}", fast.heights().firstOrNull() == 1080 && fast.stallMs == 0L)
+        for (name in listOf("av/latency/2.0x", "pick-av/latency/3.0x", "av/bursty/2.0x")) {
+            val result = results.getValue(name)
+            assertTrue(result.row(), result.errors == 0 && result.playedMs > 30_000 && result.stallMs < 5_000)
+        }
     }
 
     private fun Result.heights() = timeline.split(' ').mapNotNull { it.toIntOrNull() }

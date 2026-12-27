@@ -338,7 +338,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastQuietWarm < if (graph.connection.roomy) ROOMY_WARM_INTERVAL_MS else QUIET_WARM_INTERVAL_MS) return false
         val playing = PlaybackService.instance.value?.exoPlayer
-        if (playing != null && playing.isPlaying && playing.totalBufferedDuration < 30_000) return false
+        if (playing != null && playing.isPlaying && playing.totalBufferedDuration < 30_000 * playing.playbackParameters.speed) return false
         lastQuietWarm = now
         return true
     }
@@ -465,8 +465,15 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     fun setHeight(height: Int?) = withService { it.queue.setHeight(height) }
     fun currentHeight(): Int? = PlaybackService.instance.value?.queue?.height()
 
-    /** Whether what's playing is Auto's HLS ladder, its height moving with the connection. */
-    fun currentAdaptive(): Boolean = MediaItems.kind(PlaybackService.instance.value?.exoPlayer?.currentMediaItem) == MediaItems.KIND_ABR
+    /** A ladder's current height comes from the picture on screen, even for a hand-picked target. */
+    fun currentAdaptive(): Boolean {
+        val player = PlaybackService.instance.value?.exoPlayer ?: return false
+        return when (MediaItems.kind(player.currentMediaItem)) {
+            MediaItems.KIND_ABR -> true
+            MediaItems.KIND_AV -> player.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected && it.length > 1 }
+            else -> false
+        }
+    }
     fun undoSkip() = withService { it.undoSkip() }
     fun retry() = withService { it.retry() }
 

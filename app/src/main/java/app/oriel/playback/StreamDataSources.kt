@@ -118,15 +118,18 @@ class StreamDataSources(private val graph: AppGraph) {
                     val video = stream.video ?: throw UnplayableIOException("No picture for this video")
                     dataSpec.to(video.url, "v:$id:${video.itag}", stream)
                 }
-                else -> {
-                    // The sound of a video item goes with its picture's height; a sound-only item has none.
-                    val height = if (uri.host == MediaItems.KIND_AV) uri.getQueryParameter("h")?.toIntOrNull() ?: MediaItems.DEFAULT_HEIGHT else null
-                    if (height == null) completeCachedKey("a:$id:")?.let { return dataSpec.buildUpon().setKey(it).build() }
-                    val stream = resolve(StreamRequest(id, quality(), height))
-                    if (stream.isHls) throw LiveStreamIOException(id)
-                    dataSpec.to(stream.url, "a:$id:${stream.itag}", stream)
-                }
+                else -> audio(dataSpec, id)
             }
+        }
+
+        private fun audio(dataSpec: DataSpec, id: String): DataSpec {
+            val uri = dataSpec.uri
+            val height = if (uri.host == MediaItems.KIND_AV) uri.getQueryParameter("h")?.toIntOrNull() ?: MediaItems.DEFAULT_HEIGHT else null
+            if (height == null) completeCachedKey("a:$id:")?.let { return dataSpec.buildUpon().setKey(it).build() }
+            val stream = resolve(StreamRequest(id, quality(), height))
+            if (stream.isHls) throw LiveStreamIOException(id)
+            if (height != null && dataSpec.position == 0L) rungs.warmOpening(id, height, graph.settings.current.defaultSpeed)
+            return dataSpec.to(stream.url, "a:$id:${stream.itag}", stream)
         }
     }
 
@@ -155,22 +158,22 @@ class StreamDataSources(private val graph: AppGraph) {
         private fun stream(videoId: String, height: Int) = graph.resolver.cached(StreamRequest(videoId, quality(), height))
 
         override fun offer(videoId: String, top: Int): RungStreams.Offer? =
-            stream(videoId, top)?.let { RungStreams.Offer(it.video?.height ?: return null, it.availableHeights) }
+            stream(videoId, top)?.takeUnless { it.isSabr }?.let { RungStreams.Offer(it.video?.height ?: return null, it.availableHeights) }
 
         override fun ready(videoId: String, height: Int): Boolean {
             val stream = stream(videoId, height) ?: return false
-            val video = stream.video ?: return false
+            val video = stream.video?.takeUnless { stream.isSabr } ?: return false
             return !stream.isWarmingUp() || graph.caches.stream.isCached("v:$videoId:${video.itag}", 0, 1)
         }
 
-        override fun cold(): Boolean = !graph.abr.throughput.proven()
+        override val throughput get() = graph.abr.throughput
 
         override fun warm(videoId: String, height: Int, headBytes: Long) {
             if (!warming.add("$videoId:$height")) return
             graph.scope.launch(Dispatchers.IO) {
                 try {
                     val stream = runCatching { graph.resolver.resolve(StreamRequest(videoId, quality(), height)) }.getOrNull()
-                    val video = stream?.video?.takeIf { !stream.isHls } ?: return@launch
+                    val video = stream?.video?.takeIf { !stream.isHls && !stream.isSabr } ?: return@launch
                     val spec = DataSpec.Builder().setUri(video.url.toUri()).setKey("v:$videoId:${video.itag}").setLength(headBytes).setHttpRequestHeaders(stream.headers).build()
                     runCatching { CacheWriter(streamCached.createDataSource(), spec, null, null).cache() }
                 } finally {

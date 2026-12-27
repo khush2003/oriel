@@ -27,6 +27,7 @@ import androidx.media3.extractor.text.SubtitleParser
 import java.io.EOFException
 import java.io.IOException
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /**
  * What [RungsMediaSource] asks about a video's fixed-quality streams. Each height is a resolve of
@@ -43,8 +44,15 @@ interface RungStreams {
     /** Whether [height]'s stream can be read at once: resolved, and past its address's first seconds of refusals. */
     fun ready(videoId: String, height: Int): Boolean
 
-    /** Whether nothing has been measured of this line yet, so what it carries is only remembered. */
-    fun cold(): Boolean
+    val throughput: Throughput
+
+    /** Overlap the two addresses' warm-up on a cold start, before the first index arrives. */
+    fun warmOpening(videoId: String, top: Int, speed: Float) {
+        if (throughput.proven()) return
+        val offer = offer(videoId, top) ?: return
+        val escape = Rungs.escapeHeight(offer.heights, offer.height, speed) ?: return
+        if (!ready(videoId, escape)) warm(videoId, escape, Rungs.HEAD_BYTES)
+    }
 
     /** Gets [height] ready in the background, its first [headBytes] fetched. */
     fun warm(videoId: String, height: Int, headBytes: Long)
@@ -66,12 +74,12 @@ internal class Rung(val height: Int, val format: Format, val uri: Uri) {
 /** A video's rungs, highest first; the first is the one it opened on, resolved with its sound. */
 @OptIn(UnstableApi::class)
 internal class Ladder(private val videoId: String, private val streams: RungStreams, val rungs: List<Rung>, val durationUs: Long) {
-    val group = TrackGroup(*rungs.map { it.format }.toTypedArray())
+    val group = rungs.map { it.format }.toTypedArray().let(::TrackGroup)
     val opening: Rung get() = rungs.first()
 
     fun ready(rung: Rung): Boolean = rung === opening || streams.ready(videoId, rung.height)
 
-    fun cold(): Boolean = streams.cold()
+    val throughput get() = streams.throughput
 
     fun warm(rung: Rung) {
         val now = SystemClock.elapsedRealtime()
@@ -110,8 +118,17 @@ internal object Rungs {
     /** Whether [index] is one a player can read segments by: WebM without a length or duration gives sizes and times that aren't. */
     fun usable(index: ChunkIndex): Boolean = index.length > 0 && index.durationUs > 0 && index.sizes.all { it > 0 } && index.durationsUs.all { it > 0 }
 
-    /** The rung to have ready as a way out while [playing] plays: a quarter its height, where a line that collapses still carries it. */
-    fun escape(rungs: List<Rung>, playing: Rung): Rung? = (rungs.firstOrNull { it.height * 4 <= playing.height } ?: rungs.last()).takeIf { it !== playing }
+    /** Keep the emergency stream's bytes per second roughly constant as playback speeds up. */
+    fun escapeHeight(heights: List<Int>, playing: Int, speed: Float): Int? {
+        val lower = heights.filter { it in 1 until playing }
+        val limit = playing / (4 * sqrt(speed.coerceAtLeast(1f)))
+        return lower.filter { it <= limit }.maxOrNull() ?: lower.minOrNull()
+    }
+
+    fun escape(rungs: List<Rung>, playing: Rung, speed: Float = 1f): Rung? {
+        val height = escapeHeight(rungs.map { it.height }, playing.height, speed)
+        return rungs.firstOrNull { it.height == height }
+    }
 
     /**
      * The rung worth getting ready when the line carries [carriesBps]: the highest it carries, unless

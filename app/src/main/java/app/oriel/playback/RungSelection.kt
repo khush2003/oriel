@@ -53,6 +53,7 @@ internal class RungSelection(
     /** The transfer last given up; and, where the line was why, where its segment starts and its rung's bitrate: not asked for at that rung again. */
     private var gaveUp: WeakReference<Chunk>? = null
     private var gaveUpAtUs = C.TIME_UNSET
+    private var retriedAtUs = C.TIME_UNSET
     /** The transfer whose bytes are being watched, how many it had, and when that last changed. */
     private var watched: WeakReference<Chunk>? = null
     private var watchedBytes = 0L
@@ -123,8 +124,7 @@ internal class RungSelection(
         val calm = throughput.calm()?.takeIf { comfortable && estimate > 0 }
         // Each segment waits for its answer before a byte of it comes: on a distant server, at speed, that's
         // much of the time it has. With little in hand another rung's playlist may have to be asked for first.
-        val waitUs = (throughput.latencyMs() ?: 0) * 1_000.0 * speed * if (thin) 2 else 1
-        val reach = if (segmentUs > 0) (1 - waitUs / segmentUs.toDouble()).coerceAtLeast(LEAST_REACH) else 1.0
+        val reach = transferShare(segmentUs, speed, throughput.latencyMs() ?: 0, thin)
         return (if (calm != null) effectiveBitrate * (calm.toDouble() / estimate) else effectiveBitrate.toDouble()) * reach
     }
 
@@ -141,7 +141,8 @@ internal class RungSelection(
         // Asked again until the transfer has stopped: the answer stands.
         if (loadingChunk === gaveUp?.get()) return true
         val index = rung(loadingChunk.trackFormat) ?: return false
-        val lately = throughput.lately() ?: return false
+        // Even the very first connection can die before there's a bitrate to measure.
+        val lately = throughput.lately() ?: 0L
         val slackUs = ((loadingChunk.startTimeUs - playbackPositionUs).coerceAtLeast(0) / speed).toLong()
         // What the line does this moment counts as much: the last two seconds still hold some of what it did before.
         val now = minOf(throughput.lately(NOW_MS) ?: lately, lately)
@@ -154,7 +155,9 @@ internal class RungSelection(
         if (!Abandon.should(IntArray(open.size) { getFormat(open[it]).bitrate }, segment, rate, silentMs)) return false
         gaveUp = WeakReference(loadingChunk)
         // A connection gone dead says nothing of the line: the same rung is asked for again, on another.
-        if (!Abandon.dead(slackUs, silentMs)) {
+        if (Abandon.dead(slackUs, silentMs)) {
+            retriedAtUs = loadingChunk.startTimeUs
+        } else {
             gaveUpAtUs = queue.lastOrNull { it !== loadingChunk }?.endTimeUs ?: NOTHING_US
             gaveUpBitrate = getFormat(index).bitrate
             now.takeIf { it > 0 }?.let(throughput::doubt)
@@ -179,11 +182,15 @@ internal class RungSelection(
             watchedBytes = bytes
             movedAt = now
         }
-        return minOf(throughput.silentMs(), now - movedAt)
+        val silence = minOf(throughput.silentMs(), now - movedAt)
+        // After one fresh connection, leave a slow reply to the socket timeout instead of canceling forever.
+        if (loading.startTimeUs == retriedAtUs) return 0
+        return Abandon.overdueMs(silence, bytes, throughput.latencyMs() ?: 0)
     }
 
     override fun onDiscontinuity() {
         super.onDiscontinuity()
+        retriedAtUs = C.TIME_UNSET
         gaveUpAtUs = C.TIME_UNSET
     }
 
@@ -224,6 +231,12 @@ internal class RungSelection(
         private const val USUAL_SEGMENT_US = 5_000_000L
         /** Where a segment given up had none before it, as no time is. */
         private const val NOTHING_US = Long.MIN_VALUE
+
+        /** The share of a segment's playing time left for bytes after the server answers. */
+        fun transferShare(segmentUs: Long, speed: Float, latencyMs: Long, thin: Boolean): Double {
+            val waitUs = latencyMs * 1_000.0 * speed * if (thin) 2 else 1
+            return if (segmentUs > 0) (1 - waitUs / segmentUs).coerceAtLeast(LEAST_REACH) else 1.0
+        }
     }
 }
 
@@ -259,6 +272,10 @@ internal object Abandon {
         // Starting over throws away what has arrived: only when it's clearly the sooner.
         return wholeUs(lower) < leftUs * SOONER
     }
+
+    /** The normal wait for a first byte isn't a silent socket. */
+    fun overdueMs(silenceMs: Long, bytes: Long, latencyMs: Long): Long =
+        if (bytes > 0) silenceMs else (silenceMs - latencyMs).coerceAtLeast(0)
 
     /** Whether a connection has gone dead: three seconds without a byte, or half the time until its segment is needed, down to one. */
     fun dead(slackUs: Long, silentMs: Long): Boolean = silentMs >= (slackUs / 2_000).coerceIn(SILENT_LEAST_MS, SILENT_MS)

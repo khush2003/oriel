@@ -77,7 +77,8 @@ class QueueController(
     private val _heightOverride = MutableStateFlow<Int?>(null)
     val heightOverride: StateFlow<Int?> = _heightOverride.asStateFlow()
 
-    private val rescue = Rescue(player, graph.abr.throughput) { !pinned() }
+    private val rescue = Rescue(player, graph.dataSources.rungs) { !pinned() }
+    internal val recovering get() = rescue.replacing
     /** The line can't carry the height picked, and less is showing for now; see [Rescue]. */
     val struggling: StateFlow<Boolean> get() = rescue.struggling
 
@@ -103,7 +104,7 @@ class QueueController(
 
     fun height(): Int? = if (_audioOnly.value) null else _heightOverride.value ?: graph.settings.videoHeight(graph.network.metered.value)
 
-    /** Videos whose HLS ladder was refused or missing this session: Auto plays them at a fixed height. */
+    /** Videos whose HLS ladder was refused or missing this session: they play on the separate streams. */
     private val noLadder = HashSet<String>()
 
     /** Whether a height was picked, here or in Settings, rather than Auto. */
@@ -137,7 +138,10 @@ class QueueController(
     private fun capAdaptive(height: Int) {
         // Both sides at the long edge of [height]p, so a portrait video's ladder is capped the same.
         val long = (height * 16 + 8) / 9
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(long, long).build()
+        val parameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(long, long)
+        // The display size limits Auto, but a manual pick may be above the panel's resolution.
+        if (pinned()) parameters.clearViewportSizeConstraints() else parameters.setViewportSizeToPhysicalDisplaySize(true)
+        player.trackSelectionParameters = parameters.build()
     }
 
     private fun startPosition(video: Video): Long =
@@ -286,16 +290,19 @@ class QueueController(
         if (videos.size != player.mediaItemCount) return
         val current = player.currentMediaItem
         if (index + 1 < videos.size) player.replaceMediaItems(index + 1, videos.size, videos.drop(index + 1).map(::item))
-        // A live stream keeps its manifest; only on-demand video switches streams.
-        if (MediaItems.kind(current) != MediaItems.KIND_HLS) {
-            player.replaceMediaItem(index, item(videos[index]))
+        val next = item(videos[index])
+        // Changing the ceiling on the same ladder keeps the buffered picture and the chosen audio track.
+        val kind = MediaItems.kind(current)
+        if (kind == MediaItems.KIND_HLS || kind == MediaItems.KIND_ABR && MediaItems.kind(next) == kind) return
+        if (current != next) {
+            player.replaceMediaItem(index, next)
             player.seekTo(index, position)
         }
         player.playWhenReady = wasPlaying
         player.prepare()
     }
 
-    /** Auto's HLS ladder wasn't offered or was refused: this video plays at a fixed height from where it was. */
+    /** The HLS ladder wasn't offered or was refused. Its initial height may predate a change in the ceiling. */
     fun switchToProgressive(index: Int) {
         if (index !in 0 until player.mediaItemCount) return
         val item = player.getMediaItemAt(index)
@@ -303,7 +310,7 @@ class QueueController(
         noLadder += item.mediaId
         graph.yt.forgetAdaptiveManifest(item.mediaId)
         val position = if (index == player.currentMediaItemIndex) player.currentPosition else 0L
-        player.replaceMediaItem(index, MediaItems.asProgressive(item))
+        player.replaceMediaItem(index, MediaItems.build(MediaItems.video(item) ?: return, height()))
         player.seekTo(index, position)
         player.prepare()
         player.play()

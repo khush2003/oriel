@@ -83,6 +83,7 @@ class Result(
     val timeline: String,
     /** Whether [Rescue] said less than the height picked by hand was showing. */
     val struggling: Boolean,
+    val restarts: Int,
 ) {
     fun row() = listOf(
         scenario.name.substringBefore('/'), scenario.net.name, "${scenario.speed}", firstFrameMs ?: "never", stalls, stallMs, longestStallMs, recoverMs ?: "-",
@@ -119,7 +120,10 @@ class LabRun(private val context: Context, val scenario: Scenario) {
         when {
             spec.uri.scheme != "oriel" -> spec
             spec.uri.host == "video" -> spec.buildUpon().setUri("$base/av/$h.mp4".toUri()).setKey("v:${server.port}:$h").build()
-            else -> spec.buildUpon().setUri("$base/audio.mp4".toUri()).setKey("a:${server.port}").build()
+            else -> {
+                if (spec.position == 0L) h?.toIntOrNull()?.let { rungs.warmOpening(spec.uri.lastPathSegment!!, it, scenario.speed) }
+                spec.buildUpon().setUri("$base/audio.mp4".toUri()).setKey("a:${server.port}").build()
+            }
         }
     }
 
@@ -128,14 +132,14 @@ class LabRun(private val context: Context, val scenario: Scenario) {
         private val readyAt = java.util.concurrent.ConcurrentHashMap<Int, Long>()
         override fun offer(videoId: String, top: Int) = RungStreams.Offer(top, InventedMedia.LADDER.map { it.height })
         override fun ready(videoId: String, height: Int) = (readyAt[height] ?: Long.MAX_VALUE) <= now()
-        override fun cold() = !abr.throughput.proven()
+        override val throughput get() = abr.throughput
         override fun warm(videoId: String, height: Int, headBytes: Long) {
             readyAt.putIfAbsent(height, now() + WARM_MS)
         }
     }
 
     val player: ExoPlayer = Lab.player(context, abr, OrielMediaSourceFactory(fixed, adaptive, adaptive, rungs = rungs), quick = scenario.net === Nets.FAST, hold = !scenario.auto)
-    private val rescue = Rescue(player, abr.throughput) { scenario.auto }
+    private val rescue = Rescue(player, rungs) { scenario.auto }
 
     private var preparedAt = 0L
     private var firstFrameMs: Long? = null
@@ -149,6 +153,7 @@ class LabRun(private val context: Context, val scenario: Scenario) {
     private var lastHeight = 0
     private var switches = 0
     private var struggled = false
+    private var restarts = 0
     private var finished = false
     private val givenUp = HashMap<Long, Pair<Int, Long>>()
     private var sampledAt = 0L
@@ -160,6 +165,10 @@ class LabRun(private val context: Context, val scenario: Scenario) {
     fun start() {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
         player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (rescue.replacing) restarts++
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     failures = 0
@@ -212,6 +221,7 @@ class LabRun(private val context: Context, val scenario: Scenario) {
         val now = now()
         val dt = now - sampledAt
         if (dt < 100) return
+        scenario.net.resetAt?.let { if (sampledAt < it && now >= it) abr.throughput.reset() }
         sampledAt = now
         val bucket = (now / BUCKET_MS).toInt()
         while (buckets.size <= bucket) buckets += IntArray(2)
@@ -236,7 +246,7 @@ class LabRun(private val context: Context, val scenario: Scenario) {
             scenario, firstFrameMs, stallsAt.size, stallsAt.sumOf { it.second - it.first }, stallsAt.maxOfOrNull { it.second - it.first } ?: 0,
             event?.let { at -> stallsAt.firstOrNull { it.second > at }?.let { it.second - maxOf(it.first, at) } ?: 0 },
             player.currentPosition, if (playingMs > 0) (heightMs / playingMs).toInt() else 0, switches, wasted, server.sent.get(), errors,
-            buckets.joinToString(" ") { if (it[0] < BUCKET_MS / 2) "--" else it[1].toString() }, struggled,
+            buckets.joinToString(" ") { if (it[0] < BUCKET_MS / 2) "--" else it[1].toString() }, struggled, restarts,
         )
         handler.removeCallbacksAndMessages(null)
         player.release()
@@ -262,13 +272,15 @@ class LabRun(private val context: Context, val scenario: Scenario) {
         fun run(context: Context, scenarios: List<Scenario>, wallMs: Long): List<Result> {
             val runs = scenarios.map { LabRun(context, it) }
             runs.forEach { it.start() }
-            val end = System.nanoTime() + wallMs * 1_000_000
-            var last = System.nanoTime()
+            val started = System.nanoTime()
+            val end = started + wallMs * 1_000_000
+            val clock = android.os.SystemClock.elapsedRealtimeNanos()
             while (System.nanoTime() < end) {
                 Thread.sleep(5)
-                val t = System.nanoTime()
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofNanos(t - last))
-                last = t
+                // Robolectric also advances time inside callbacks. Catch up only by what remains.
+                val elapsed = System.nanoTime() - started
+                val simulated = android.os.SystemClock.elapsedRealtimeNanos() - clock
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofNanos((elapsed - simulated).coerceAtLeast(0)))
                 runs.forEach { it.sample() }
             }
             return runs.map { it.finish() }

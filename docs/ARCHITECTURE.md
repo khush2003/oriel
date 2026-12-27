@@ -45,15 +45,17 @@ The opening of a video likely to be tapped is loaded by `playback/ReadyVideos.kt
 pipeline; the Shorts player is made ahead by `ui/screens/ShortsStandby.kt`.
 Playback byte caches live in `playback/MediaCaches.kt` and stay private.
 
-Playback never waits where it could play something lower. `playback/Abr.kt` owns how: every network
-read is timed by `Throughput`, so the line's speed is known mid-transfer; `RungSelection` picks the
-rung from it, counts the buffer in seconds as they play at the current speed, and gives up a segment
-that won't arrive in time; `Refill` decides how much to wait for after running dry; `Rescue` acts when
-video arrives slower than it plays and the rung can't change. A height picked by hand plays the same
-ladder held at its rung, and gives way only to a wait; `QueueController.struggling` says when less is
-showing. A height above the ladder's, or a video with no ladder, plays the fixed-quality streams,
-which `RungsMediaSource` reads a segment at a time so the same pick moves between their heights. Each
-height there is a resolve of its own, so only those the line is likely to need are asked for.
+For on-demand playback, `Throughput` times reads while a transfer is in progress. `RungSelection`
+accounts for request latency and playback speed when picking a height or abandoning a slow segment.
+A manual pick sets a target. The player can drop below it to avoid a stall and climb back when the
+line recovers. Changing the target on the same HLS ladder keeps the current item.
+
+Above the HLS ladder or without one, `RungsMediaSource` switches between indexed files at aligned
+segment boundaries. Each height needs its own resolve. On a cold start, a smaller stream warms up
+alongside the first one. `Opening` gives it up to two extra seconds when the first file arrives
+slower than playback. `Rescue` can replace a segment already being played by restarting at the
+same position once a lower height is ready. This continues the same viewing. SABR and unindexed
+files play progressively and require a restart to step down. `Refill` controls resumes after a stall.
 Measure any change to these with the playback lab ([QA.md](QA.md#playback-lab)). Persisted user data
 has migration rules in CONTRIBUTING; disposable cached pages use a cache version instead.
 

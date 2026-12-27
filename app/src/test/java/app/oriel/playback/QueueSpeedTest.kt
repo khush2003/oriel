@@ -46,6 +46,27 @@ class QueueSpeedTest {
         ready.close()
     }
 
+    @Test fun changingTheLadderCeilingKeepsTheItemButFallbackUsesTheLatestPick() {
+        queue.play(listOf(first), positionMs = 12_000)
+        val original = player.currentMediaItem
+        queue.setHeight(480)
+        assertEquals(original, player.currentMediaItem)
+        assertEquals(12_000L, player.currentPosition)
+        assertEquals(854, player.trackSelectionParameters.maxVideoWidth)
+        queue.switchToProgressive(0)
+        assertEquals(MediaItems.KIND_AV, MediaItems.kind(player.currentMediaItem))
+        assertEquals(480, MediaItems.height(player.currentMediaItem))
+        assertEquals(12_000L, player.currentPosition)
+    }
+
+    @Test fun aPickedHeightMayExceedTheDisplayAndAutoFollowsItAgain() {
+        queue.setHeight(2160)
+        assertEquals(false, player.trackSelectionParameters.isViewportSizeLimitedByPhysicalDisplaySize)
+        assertEquals(MediaItems.KIND_AV, MediaItems.kind(queue.item(first)))
+        queue.setHeight(null)
+        assertEquals(true, player.trackSelectionParameters.isViewportSizeLimitedByPhysicalDisplaySize)
+    }
+
     @Test fun itStartsAtTheSpeedLastPicked() {
         queue.play(listOf(first))
         assertEquals(1.5f, speed, 0f)

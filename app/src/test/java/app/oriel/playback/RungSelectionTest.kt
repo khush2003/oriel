@@ -7,11 +7,16 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.source.chunk.MediaChunk
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.collect.ImmutableList
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -49,6 +54,34 @@ class RungSelectionTest {
         selection.onPlaybackSpeed(speed)
         selection.updateSelectedTrack(0, (inHandS * 1e6 * speed).toLong(), C.TIME_UNSET, emptyList(), emptyArray())
         return selection.selectedFormat.height
+    }
+
+    @Test fun aSilentFirstSegmentGetsOneFreshConnection() {
+        fun segment() = object : MediaChunk(
+            ByteArrayDataSource(byteArrayOf(1)), DataSpec(Rungs.uri("invented", 1080)), group.getFormat(0),
+            C.SELECTION_REASON_INITIAL, null, 0, 5_000_000, 0, null,
+        ) {
+            override fun cancelLoad() = Unit
+            override fun load() = Unit
+            override fun isLoadCompleted() = false
+        }
+        fun cancel(chunk: MediaChunk) = selection.shouldCancelChunkLoad(0, chunk, emptyList())
+        fun waitForReply() {
+            now += 1_500
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(1_500))
+        }
+
+        val first = segment()
+        throughput.opening()
+        assertFalse(cancel(first))
+        waitForReply()
+        assertTrue(cancel(first))
+        throughput.opened(1_500, answered = false)
+        val retry = segment()
+        throughput.opening()
+        assertFalse(cancel(retry))
+        waitForReply()
+        assertFalse(cancel(retry))
     }
 
     @Test fun aGoodLineOpensOnTheTopRung() {
