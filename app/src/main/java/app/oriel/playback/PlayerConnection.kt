@@ -337,8 +337,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         if (!graph.settings.current.prefetching || !graph.connection.steady) return false
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastQuietWarm < if (graph.connection.roomy) ROOMY_WARM_INTERVAL_MS else QUIET_WARM_INTERVAL_MS) return false
-        val playing = PlaybackService.instance.value?.exoPlayer
-        if (playing != null && playing.isPlaying && playing.totalBufferedDuration < 30_000 * playing.playbackParameters.speed) return false
+        if (PlaybackService.instance.value?.exoPlayer?.needsBandwidth() == true) return false
         lastQuietWarm = now
         return true
     }
@@ -463,7 +462,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     }
     fun setAudioOnly(enabled: Boolean) = withService { it.queue.setAudioOnly(enabled) }
     fun setHeight(height: Int?) = withService { it.queue.setHeight(height) }
-    fun currentHeight(): Int? = PlaybackService.instance.value?.queue?.height()
+    fun currentHeight(): Int? = PlaybackService.instance.value?.queue?.streamHeight()
 
     /** A ladder's current height comes from the picture on screen, even for a hand-picked target. */
     fun currentAdaptive(): Boolean {

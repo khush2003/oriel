@@ -104,6 +104,12 @@ class QueueController(
 
     fun height(): Int? = if (_audioOnly.value) null else _heightOverride.value ?: graph.settings.videoHeight(graph.network.metered.value)
 
+    /** A progressive step-down resolves a different file while the user's target stays put. */
+    internal fun streamHeight(): Int? {
+        val item = player.currentMediaItem
+        return if (MediaItems.kind(item) == MediaItems.KIND_AV) MediaItems.height(item) else height()
+    }
+
     /** Videos whose HLS ladder was refused or missing this session: they play on the separate streams. */
     private val noLadder = HashSet<String>()
 

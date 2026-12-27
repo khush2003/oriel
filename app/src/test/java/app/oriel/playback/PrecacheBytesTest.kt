@@ -3,10 +3,19 @@ package app.oriel.playback
 import app.oriel.playback.StreamDataSources.Companion.PRECACHE_AUDIO
 import app.oriel.playback.StreamDataSources.Companion.PRECACHE_VIDEO
 import app.oriel.playback.StreamDataSources.Companion.precacheBytes
+import app.oriel.playback.StreamDataSources.Companion.precacheFallback
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PrecacheBytesTest {
+    @Test fun onlyPrecacheTheTopIndexWhenTheSpeedCallsForALowerFile() {
+        fun at(speed: Float) = precacheFallback(1080, 6_000_000, listOf(480, 1080, 720, 144), 10_000_000, speed)
+        assertEquals(null, at(1f))
+        assertEquals(720, at(2f))
+        assertEquals(480, at(4f))
+        assertEquals(null, precacheFallback(1080, 6_000_000, listOf(1080), 10_000_000, 4f))
+    }
+
     @Test fun unknownBitrateKeepsTheFloor() {
         assertEquals(PRECACHE_VIDEO, precacheBytes(null, PRECACHE_VIDEO))
         assertEquals(PRECACHE_AUDIO, precacheBytes(0, PRECACHE_AUDIO))

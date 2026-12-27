@@ -526,7 +526,7 @@ class PlaybackService : MediaLibraryService() {
         if (!graph.settings.current.prefetching || player.mediaItemCount == 0) return
         prefetchWaiting = true
         precacheJob = scope.launch {
-            while (!hasLead()) delay(1_000)
+            while (!player.isPlaying || !player.hasPlaybackLead()) delay(1_000)
             prefetchWaiting = false
             val index = player.currentTimeline.takeIf { !it.isEmpty }?.getNextWindowIndex(player.currentMediaItemIndex, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled) ?: C.INDEX_UNSET
             if (index == C.INDEX_UNSET) return@launch
@@ -543,16 +543,9 @@ class PlaybackService : MediaLibraryService() {
             val metered = graph.network.metered.value
             graph.resolver.prefetch(StreamRequest(next.mediaId, graph.settings.streamQuality(metered), height))
             if (metered) return@launch
-            withContext(Dispatchers.IO) { graph.dataSources.precache(next.mediaId, height) }
+            val speed = player.playbackParameters.speed
+            withContext(Dispatchers.IO) { graph.dataSources.precache(next.mediaId, height, speed) }
         }
-    }
-
-    /** Playing, with half a minute in hand as it plays (75 s of video at most: the buffer holds 90), or the rest of the video. */
-    private fun hasLead(): Boolean {
-        if (!player.isPlaying) return false
-        if (player.totalBufferedDuration >= PREFETCH_LEAD_MS * minOf(player.playbackParameters.speed, 2.5f)) return true
-        val duration = player.duration
-        return duration != C.TIME_UNSET && player.bufferedPosition >= duration - 1_000
     }
 
     // ---- sleep timer ---------------------------------------------------------------------
@@ -714,7 +707,6 @@ class PlaybackService : MediaLibraryService() {
             PlaybackException.ERROR_CODE_DECODING_FAILED,
             PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
         )
-        private const val PREFETCH_LEAD_MS = 30_000L
 
         /** googlevideo refusing a URL: expired, minted by a client it no longer trusts, or gone. */
         private val REFUSED_HTTP = setOf(401, 403, 404, 410)

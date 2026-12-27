@@ -51,12 +51,29 @@ class QueueSpeedTest {
         val original = player.currentMediaItem
         queue.setHeight(480)
         assertEquals(original, player.currentMediaItem)
+        assertEquals(480, queue.streamHeight())
         assertEquals(12_000L, player.currentPosition)
         assertEquals(854, player.trackSelectionParameters.maxVideoWidth)
         queue.switchToProgressive(0)
         assertEquals(MediaItems.KIND_AV, MediaItems.kind(player.currentMediaItem))
         assertEquals(480, MediaItems.height(player.currentMediaItem))
         assertEquals(12_000L, player.currentPosition)
+    }
+
+    @Test fun aProgressiveStepDownShowsTheLowerFileAndKeepsTheTarget() {
+        queue.setHeight(2160)
+        queue.play(listOf(first))
+        player.replaceMediaItem(0, MediaItems.build(first, 720))
+        assertEquals(720, queue.streamHeight())
+        assertEquals(2160, queue.height())
+    }
+
+    @Test fun feedPreviewsWaitWhileThePlayerIsBuffering() {
+        assertEquals(false, player.needsBandwidth())
+        queue.play(listOf(first))
+        assertEquals(Player.STATE_BUFFERING, player.playbackState)
+        assertEquals(false, player.isPlaying)
+        assertEquals(true, player.needsBandwidth())
     }
 
     @Test fun aPickedHeightMayExceedTheDisplayAndAutoFollowsItAgain() {

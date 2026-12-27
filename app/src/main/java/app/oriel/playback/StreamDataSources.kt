@@ -198,7 +198,7 @@ class StreamDataSources(private val graph: AppGraph) {
      * Fetches the opening of a video into the stream cache, so the switch to it
      * starts from local bytes. Blocking; call from IO.
      */
-    fun precache(videoId: String, height: Int?) {
+    fun precache(videoId: String, height: Int?, speed: Float) {
         val stream = runCatching { graph.resolver.resolveBlocking(StreamRequest(videoId, quality(), height)) }.getOrNull() ?: return
         if (stream.isHls) return
         fun warm(url: String, key: String, bytes: Long) {
@@ -207,14 +207,13 @@ class StreamDataSources(private val graph: AppGraph) {
         }
         warm(stream.url, "a:$videoId:${stream.itag}", precacheBytes(stream.bitrate, PRECACHE_AUDIO))
         val video = stream.video ?: return
-        warm(video.url, "v:$videoId:${video.itag}", precacheBytes(video.bitrate, PRECACHE_VIDEO))
-        // Where the line doesn't carry that height, the one it does is made ready too, so the video opens on it.
-        val own = video.height ?: return
-        val bitrate = video.bitrate ?: return
-        val carries = graph.abr.meter.bitrateEstimate * RungSelection.FRACTION
-        if (graph.abr.hold || bitrate <= carries) return
-        val lower = stream.availableHeights.filter { it < own }.sortedDescending()
-        (lower.firstOrNull { Rungs.bitrate(bitrate, it, own) <= carries } ?: lower.lastOrNull())?.let { rungs.warm(videoId, it, Rungs.HEAD_BYTES) }
+        val lower = if (stream.isSabr || graph.abr.hold) null else {
+            precacheFallback(video.height, video.bitrate, stream.availableHeights, graph.abr.meter.bitrateEstimate, speed)
+        }
+        // Even when starting lower, the top file supplies the ladder's index.
+        val bytes = if (lower == null) precacheBytes(video.bitrate, PRECACHE_VIDEO) else Rungs.HEAD_BYTES
+        warm(video.url, "v:$videoId:${video.itag}", bytes)
+        if (lower != null) rungs.warm(videoId, lower, Rungs.HEAD_BYTES)
     }
 
     internal companion object {
@@ -227,6 +226,14 @@ class StreamDataSources(private val graph: AppGraph) {
         /** Twice the 1.5 s the player waits for before starting ([Abr.loadControl]), with the stream's index in front. */
         private const val PRECACHE_SECONDS = 3L
         private const val PRECACHE_MAX = 8L * 1024 * 1024
+
+        fun precacheFallback(own: Int?, bitrate: Int?, heights: List<Int>, estimate: Long, speed: Float): Int? {
+            if (own == null || bitrate == null || estimate <= 0) return null
+            val carries = estimate * RungSelection.FRACTION / speed
+            if (bitrate <= carries) return null
+            val lower = heights.filter { it in 1 until own }.sortedDescending()
+            return lower.firstOrNull { Rungs.bitrate(bitrate, it, own) <= carries } ?: lower.lastOrNull()
+        }
 
         /** Enough of a stream's opening to start on at its bitrate; never less than [floor]. */
         fun precacheBytes(bitrate: Int?, floor: Long): Long =
