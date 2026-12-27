@@ -547,10 +547,10 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    /** Playing, with half a minute buffered or the rest of the video in hand. */
+    /** Playing, with half a minute in hand as it plays (75 s of video at most: the buffer holds 90), or the rest of the video. */
     private fun hasLead(): Boolean {
         if (!player.isPlaying) return false
-        if (player.totalBufferedDuration >= PREFETCH_LEAD_MS) return true
+        if (player.totalBufferedDuration >= PREFETCH_LEAD_MS * minOf(player.playbackParameters.speed, 2.5f)) return true
         val duration = player.duration
         return duration != C.TIME_UNSET && player.bufferedPosition >= duration - 1_000
     }

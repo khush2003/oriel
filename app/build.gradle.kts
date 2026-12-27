@@ -122,6 +122,8 @@ android {
                 project.findProperty("ids")?.let { ids -> it.systemProperty("oriel.ids", ids.toString()) }
                 it.systemProperty("oriel.frames", project.findProperty("frames")?.toString() ?: "false")
                 it.systemProperty("oriel.record", project.findProperty("record")?.toString() ?: "false")
+                it.systemProperty("oriel.lab", project.findProperty("lab")?.toString() ?: "false")
+                project.findProperty("labOnly")?.let { only -> it.systemProperty("oriel.labOnly", only.toString()) }
                 it.inputs.dir("src/test/screenshots").withPathSensitivity(PathSensitivity.RELATIVE)
                 it.maxHeapSize = "2g"
                 // QuickJS (cipher solving) is Android-native in the app; its desktop build has the

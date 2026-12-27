@@ -34,14 +34,14 @@ class ReadyVideos(context: Context, graph: AppGraph) {
 
     private val builder = DefaultPreloadManager.Builder(context) { rank -> wanted(rank) }
         .setMediaSourceFactory(
-            OrielMediaSourceFactory(graph.dataSources.playback, graph.dataSources.live, graph.adaptive.dataSource, graph::audioPreference) {
+            OrielMediaSourceFactory(graph.dataSources.playback, graph.dataSources.live, graph.adaptive.dataSource, graph::audioPreference, graph.dataSources.rungs) {
                 graph.settings.lowAudio(graph.network.metered.value)
             },
         )
         .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
         .setLoadControl(Abr.loadControl { graph.connection.roomy })
         .setBandwidthMeter(graph.abr.meter)
-        .setTrackSelectorFactory { graph.abr.trackSelector(it).also { s -> selector = s } }
+        .setTrackSelectorFactory { graph.abr.trackSelector(it) { graph.abr.hold }.also { s -> selector = s } }
 
     /** The one last made: the manager's, as it's built after the player. */
     private lateinit var selector: DefaultTrackSelector

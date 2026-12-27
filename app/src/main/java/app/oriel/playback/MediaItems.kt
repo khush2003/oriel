@@ -18,9 +18,10 @@ import app.oriel.util.Thumbnails
  * only when the player opens it (see [StreamDataSources]), so a playlist of a
  * thousand videos costs nothing until each one is reached:
  *
- * - `oriel://abr/<id>?h=1080`: Auto, YouTube's HLS ladder, the picture adapting to the
- *   connection up to 1080p (see [AdaptiveSources]);
- * - `oriel://av/<id>?h=720`: picture at up to 720p, fixed, merged with the best audio;
+ * - `oriel://abr/<id>?h=1080`: YouTube's HLS ladder, the picture adapting to the connection up
+ *   to 1080p (see [AdaptiveSources]): Auto, and a picked height the ladder has;
+ * - `oriel://av/<id>?h=1440`: the fixed-quality streams, picture at up to 1440p merged with the best
+ *   audio ([RungsMediaSource]): a height above the ladder's, or a video with no ladder;
  * - `oriel://audio/<id>`: sound only, for listening in the background;
  * - `oriel://hls/<id>`: a live stream's HLS manifest.
  */
@@ -65,6 +66,17 @@ object MediaItems {
     fun asProgressive(item: MediaItem): MediaItem {
         val video = video(item) ?: return item
         return build(video, height(item) ?: DEFAULT_HEIGHT)
+    }
+
+    /**
+     * The same item under an address of its own, for putting in place of itself: the player takes an
+     * item with the address it already plays as that item renamed, and keeps what it was loading.
+     */
+    fun again(item: MediaItem): MediaItem {
+        val uri = item.localConfiguration?.uri ?: return item
+        val fresh = uri.buildUpon().clearQuery()
+        uri.queryParameterNames.filter { it != "again" }.forEach { fresh.appendQueryParameter(it, uri.getQueryParameter(it)) }
+        return item.buildUpon().setUri(fresh.appendQueryParameter("again", ((uri.getQueryParameter("again")?.toIntOrNull() ?: 0) + 1).toString()).build()).build()
     }
 
     fun metadata(video: Video): MediaMetadata = MediaMetadata.Builder()

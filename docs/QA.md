@@ -75,7 +75,26 @@ Live tests and probes are opt-in Gradle properties:
 | `-Pids=a,b` | The video IDs those tests play. |
 | `-Plink=URL` | The link `LiveAppTest.sharedLink` opens. |
 | `-Pframes=true` | Runs the frame-strip captures (`LiquidMotionStripTest`, `LiquidAppStripTest`). |
+| `-Plab=<label>` | Runs the playback lab (below), offline. `-PlabOnly=abr/collapse,av/slow/2.0` narrows it and traces each load. |
 | `-Precord=true` | Replaces the reference images in `app/src/test/screenshots/`, which `ComponentsScreenshotTest` otherwise compares its renders with. |
+
+## Playback lab
+
+`PlaybackLabTest` plays an invented video through the app's own player parts over a local server
+shaped as eight networks (fast, slow, a collapse mid-segment, bursty, high latency, dead connections,
+an outage, Wi-Fi giving way to mobile data) at 1×, 2× and 3×, on Auto's ladder (`abr`), on the
+fixed-quality streams that play when no ladder is offered (`av`) and at a height picked by hand on each
+(`pick`, `pick-av`). It takes about fifteen minutes of real time and writes time to first frame, stalls, recovery, quality over time
+and wasted bytes to `app/build/lab/<label>.tsv`. Run it before and after a change to buffering, rung
+selection or recovery, and compare:
+
+```sh
+./gradlew '-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8' :app:testDebugUnitTest --tests 'app.oriel.playback.lab.PlaybackLabTest' -Plab=before
+```
+
+Sound is off in it (Robolectric's audio track doesn't advance), the server speaks HTTP/1.1, and
+nothing is decoded: it can't stand in for a phone on a bad connection. `PlaybackResilienceTest` runs
+six of its cases in every build.
 
 ## Device smoke test
 
@@ -92,6 +111,9 @@ substitute. Do not clear an existing installation's data or uninstall it without
    captions when available. Rotate, enter/leave fullscreen, minimize and reopen the player.
 4. Background and return to the app. Check media controls and queue continuity. Briefly turn
    network access off and back on; check recovery without endless loading or a crash.
+   For playback changes, also play at 2× on a throttled or weak connection, on Auto and at a picked
+   height: both should drop in quality within a few seconds rather than stop, and the picked height
+   should come back when the connection does.
 5. Sign-in is optional and manual, using only an authorized test account. Never ask for or
    extract cookies. If account behavior is in scope, check sign-out and that account-specific
    pages don't show the previous account's state. A bot check is a network/upstream result,

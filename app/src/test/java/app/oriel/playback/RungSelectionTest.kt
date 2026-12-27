@@ -1,0 +1,113 @@
+package app.oriel.playback
+
+import android.os.Handler
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.upstream.BandwidthMeter
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.google.common.collect.ImmutableList
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Which rung is asked for next, for Auto and for a height picked by hand. */
+@OptIn(UnstableApi::class)
+@RunWith(AndroidJUnit4::class)
+class RungSelectionTest {
+    private val heights = intArrayOf(1080, 720, 480, 360, 240, 144)
+    private val bitrates = intArrayOf(4_500_000, 2_400_000, 1_100_000, 550_000, 250_000, 110_000)
+    private val group = TrackGroup(
+        *Array(heights.size) { Format.Builder().setId("$it").setSampleMimeType(MimeTypes.VIDEO_H264).setHeight(heights[it]).setWidth(heights[it] * 16 / 9).setAverageBitrate(bitrates[it]).build() },
+    )
+    private var now = 0L
+    private val throughput = Throughput { now }
+    private var estimate = 0L
+    private var hold = false
+    private val meter = object : BandwidthMeter {
+        override fun getBitrateEstimate() = throughput.steady() ?: estimate
+        override fun getTransferListener(): TransferListener? = null
+        override fun addEventListener(eventHandler: Handler, eventListener: BandwidthMeter.EventListener) = Unit
+        override fun removeEventListener(eventListener: BandwidthMeter.EventListener) = Unit
+    }
+    private val selection by lazy {
+        RungSelection(group, IntArray(heights.size) { it }, C.SELECTION_REASON_UNKNOWN, meter, RungSelection.Line(throughput) { hold }, ImmutableList.of())
+    }
+
+    /** The line carries [bps] for [ms], seen by the meter. */
+    private fun line(bps: Long, ms: Long = 3_000) = repeat((ms / 20).toInt()) {
+        throughput.begin()
+        now += 20
+        throughput.end((bps / 8 / 50).toInt())
+    }
+
+    private fun pick(inHandS: Double, speed: Float = 1f): Int {
+        selection.onPlaybackSpeed(speed)
+        selection.updateSelectedTrack(0, (inHandS * 1e6 * speed).toLong(), C.TIME_UNSET, emptyList(), emptyArray())
+        return selection.selectedFormat.height
+    }
+
+    @Test fun aGoodLineOpensOnTheTopRung() {
+        line(20_000_000)
+        assertEquals(1080, pick(0.0))
+    }
+
+    @Test fun aRememberedEstimateOpensLower() {
+        estimate = 9_000_000
+        assertEquals(720, pick(0.0))
+    }
+
+    @Test fun aPickedHeightOpensOnItsRungWhereTheLineIsRememberedToCarryIt() {
+        hold = true
+        estimate = 12_000_000
+        assertEquals(1080, pick(0.0))
+    }
+
+    @Test fun twiceTheSpeedNeedsTwiceTheLine() {
+        line(8_000_000)
+        assertEquals(1080, pick(0.0))
+        assertEquals(720, pick(0.0, speed = 2f))
+    }
+
+    @Test fun aDistantServerAtSpeedLeavesLittleTimeForTheSegment() {
+        line(5_000_000)
+        assertEquals(720, pick(8.0))
+        throughput.opening()
+        now += 800
+        throughput.opened(800, answered = true)
+        assertEquals(720, pick(8.0))
+        assertEquals(360, pick(8.0, speed = 3f))
+        assertEquals("and with little in hand, less still", 240, pick(1.0, speed = 3f))
+    }
+
+    @Test fun autoKeepsAMarginAPickedHeightDoesNot() {
+        line(5_000_000)
+        assertEquals(720, pick(8.0))
+        hold = true
+        assertEquals(1080, pick(8.0))
+    }
+
+    @Test fun aPickedHeightRidesADipOnItsBuffer() {
+        hold = true
+        line(20_000_000)
+        assertEquals(1080, pick(15.0))
+        line(600_000, 10_000)
+        assertEquals("twelve seconds in hand", 1080, pick(12.0))
+        assertEquals("three: lower, rather than wait", 360, pick(3.0))
+    }
+
+    @Test fun andComesBackWithTheLineNotTheBuffer() {
+        hold = true
+        line(20_000_000)
+        pick(15.0)
+        line(600_000, 10_000)
+        pick(3.0)
+        assertEquals("a full buffer of the lower rung isn't the line carrying the picked one", 360, pick(15.0))
+        line(20_000_000, 20_000)
+        assertEquals(1080, pick(15.0))
+    }
+}

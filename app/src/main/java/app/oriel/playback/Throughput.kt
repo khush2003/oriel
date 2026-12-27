@@ -1,0 +1,274 @@
+package app.oriel.playback
+
+import android.net.Uri
+import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import kotlin.math.pow
+
+/**
+ * What the line is carrying, counted only while a read waits on it (a request's wait for its
+ * answer is [latencyMs], kept apart), so it can be asked in the middle of a transfer: Media3's
+ * meter hears of one when it ends, which for a segment caught by a collapsing connection is far
+ * too late. Shared by everything that plays ([Abr.throughput]).
+ */
+class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
+    private var waiting = 0
+    /** Requests sent and not yet answered: silence, but not yet a transfer to time. */
+    private var opening = 0
+    private var latencyMs = -1.0
+    private var at = 0L
+    /** Time reads have waited since the last byte: the line's slowness up to [GAP_MS], an outage beyond. */
+    private var gapMs = 0L
+    private var sliceMs = 0L
+    private var sliceBytes = 0L
+    private var silentMs = 0L
+    private var observedMs = 0L
+    private var observedBytes = 0L
+    private val quick = Average(QUICK_HALF_LIFE_MS)
+    private val slow = Average(SLOW_HALF_LIFE_MS)
+    /** The newest slices as (milliseconds, bytes) pairs, oldest overwritten. */
+    private val slices = LongArray(SLICES * 2)
+    private var next = 0
+    private var doubtUntil = 0L
+    /** How long the newest transfers are, by address, as their answers said. */
+    private val sizes = object : LinkedHashMap<String, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > SIZES
+    }
+
+    /** A request goes out; [opened] when its answer begins, or it fails. */
+    @Synchronized
+    fun opening() {
+        advance()
+        if (waiting + opening == 0) silentMs = 0
+        opening++
+    }
+
+    @Synchronized
+    fun opened(tookMs: Long, answered: Boolean) {
+        advance()
+        opening--
+        if (!answered) return
+        silentMs = 0
+        latencyMs = if (latencyMs < 0) tookMs.toDouble() else latencyMs * (1 - LATENCY_SHARE) + tookMs * LATENCY_SHARE
+    }
+
+    @Synchronized
+    fun begin() {
+        advance()
+        if (waiting + opening == 0) silentMs = 0
+        waiting++
+    }
+
+    @Synchronized
+    fun end(bytes: Int) {
+        advance(bytes)
+        waiting--
+    }
+
+    private fun advance(bytes: Int = 0) {
+        val now = clock()
+        if (waiting > 0) gapMs += now - at
+        if (waiting + opening > 0) silentMs += now - at
+        at = now
+        if (bytes <= 0) return
+        // A long stretch with nothing at all is an outage or a dead connection, not the line's speed:
+        // the averages are of what it carries when it carries anything; [silentMs] counts the rest.
+        if (gapMs <= GAP_MS) sliceMs += gapMs
+        gapMs = 0
+        silentMs = 0
+        sliceBytes += bytes
+        // A fast line hands over a segment in less than a slice: enough bytes close one too.
+        if (sliceMs < SLICE_MS && (sliceBytes < SLICE_BYTES || sliceMs < SHORT_MS)) return
+        val bps = sliceBytes * 8_000.0 / sliceMs
+        quick.add(sliceMs, bps)
+        slow.add(sliceMs, bps)
+        slices[next] = sliceMs
+        slices[next + 1] = sliceBytes
+        next = (next + 2) % slices.size
+        observedMs += sliceMs
+        observedBytes += sliceBytes
+        sliceMs = 0
+        sliceBytes = 0
+    }
+
+    /** Whether this network has been seen to carry anything worth going by: a second of reading, or a few hundred kilobytes. */
+    @Synchronized
+    fun proven(): Boolean = observedMs >= MIN_OBSERVED_MS || observedBytes >= MIN_OBSERVED_BYTES
+
+    /**
+     * Bits per second to plan on: the lower of a quick and a slow average, so a burst doesn't raise
+     * it and a collapse lowers it within seconds. Null until [proven].
+     */
+    @Synchronized
+    fun steady(): Long? {
+        advance()
+        if (!proven()) return null
+        return minOf(quick.value, slow.value).toLong()
+    }
+
+    /** Bits per second with plenty in hand to ride out a dip: the slow average alone. */
+    @Synchronized
+    fun calm(): Long? {
+        advance()
+        if (!proven()) return null
+        return slow.value.toLong()
+    }
+
+    @Synchronized
+    fun size(address: String, bytes: Long) {
+        sizes[address] = bytes
+    }
+
+    @Synchronized
+    fun sizeOf(address: String): Long? = sizes[address]
+
+    /** How long a request waits for its answer to begin, or null before any has. */
+    @Synchronized
+    fun latencyMs(): Long? = latencyMs.takeIf { it >= 0 }?.toLong()
+
+    /** Bits per second over the last [windowMs] of reading, outages left out. Null until [proven]. */
+    @Synchronized
+    fun lately(windowMs: Long = LATELY_MS): Long? {
+        advance()
+        if (!proven()) return null
+        var ms = sliceMs + if (gapMs <= GAP_MS) gapMs else 0
+        var bytes = sliceBytes
+        var i = next
+        repeat(SLICES) {
+            i = (i - 2 + slices.size) % slices.size
+            if (ms < windowMs) {
+                ms += slices[i]
+                bytes += slices[i + 1]
+            }
+        }
+        return if (ms <= 0) null else bytes * 8_000 / ms
+    }
+
+    /** How long reads have waited without a byte arriving. */
+    @Synchronized
+    fun silentMs(): Long {
+        advance()
+        return if (waiting + opening > 0) silentMs else 0
+    }
+
+    /** How long a transfer already answered has gone without a byte. */
+    @Synchronized
+    fun stuckMs(): Long {
+        advance()
+        return if (waiting > 0) gapMs else 0
+    }
+
+    /**
+     * A transfer was given up at [bps]: the averages start over from there, as what they remember is
+     * the line before it changed, and for [DOUBT_MS] a full buffer is no reason to trust it ([doubting]).
+     */
+    @Synchronized
+    fun doubt(bps: Long) {
+        quick.clear()
+        slow.clear()
+        quick.add(SLICE_MS, bps.toDouble())
+        slow.add(SLICE_MS, bps.toDouble())
+        doubtUntil = clock() + DOUBT_MS
+    }
+
+    @Synchronized
+    fun doubting(): Boolean = clock() < doubtUntil
+
+    /** Another network: what was measured was the last one's. */
+    @Synchronized
+    fun reset() {
+        quick.clear()
+        slow.clear()
+        slices.fill(0)
+        observedMs = 0
+        observedBytes = 0
+        latencyMs = -1.0
+        sliceMs = 0
+        sliceBytes = 0
+        gapMs = 0
+        silentMs = 0
+        at = clock()
+        doubtUntil = 0
+    }
+
+    /** An average that forgets by half every [halfLifeMs] of reading. */
+    private class Average(private val halfLifeMs: Double) {
+        private var sum = 0.0
+        private var weight = 0.0
+        val value: Double get() = if (weight > 0) sum / weight else 0.0
+
+        fun add(ms: Long, bps: Double) {
+            val keep = 0.5.pow(ms / halfLifeMs)
+            sum = sum * keep + bps * (1 - keep)
+            weight = weight * keep + (1 - keep)
+        }
+
+        fun clear() {
+            sum = 0.0
+            weight = 0.0
+        }
+    }
+
+    companion object {
+        private const val SLICE_MS = 200L
+        private const val SLICE_BYTES = 128L * 1024
+        private const val SHORT_MS = 20L
+        private const val SLICES = 16
+        private const val SIZES = 16
+        private const val GAP_MS = 2_000L
+        private const val LATELY_MS = 2_000L
+        private const val MIN_OBSERVED_MS = 1_000L
+        private const val MIN_OBSERVED_BYTES = 256L * 1024
+        private const val QUICK_HALF_LIFE_MS = 2_000.0
+        private const val SLOW_HALF_LIFE_MS = 8_000.0
+        private const val LATENCY_SHARE = 0.3
+        const val DOUBT_MS = 10_000L
+    }
+}
+
+/** Tells [throughput] of every wait on the network below it. */
+@OptIn(UnstableApi::class)
+class MeasuredDataSource(
+    private val upstream: DataSource,
+    private val throughput: Throughput,
+    /** Whether an address is still in its first seconds of refusals, waited out below: how long it takes to answer says nothing of the line. */
+    private val fresh: (DataSpec) -> Boolean = { false },
+) : DataSource {
+    override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
+
+    override fun open(dataSpec: DataSpec): Long {
+        val began = SystemClock.elapsedRealtime()
+        val fresh = fresh(dataSpec)
+        var answered = false
+        throughput.opening()
+        try {
+            return upstream.open(dataSpec).also {
+                answered = !fresh
+                if (it > 0) throughput.size(dataSpec.uri.toString(), dataSpec.position + it)
+            }
+        } finally {
+            throughput.opened(SystemClock.elapsedRealtime() - began, answered)
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        throughput.begin()
+        var read = 0
+        try {
+            read = upstream.read(buffer, offset, length)
+            return read
+        } finally {
+            throughput.end(read)
+        }
+    }
+
+    override fun getUri(): Uri? = upstream.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+    override fun close() = upstream.close()
+}

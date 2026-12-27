@@ -1,0 +1,110 @@
+package app.oriel.playback
+
+import android.app.Application
+import androidx.annotation.OptIn
+import androidx.media3.common.Format
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.extractor.ChunkIndex
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.oriel.playback.lab.InventedMedia
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@OptIn(UnstableApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(application = Application::class, sdk = [35])
+class RungsTest {
+    private val rung = InventedMedia.LADDER.first { it.height == 720 }
+
+    private fun bytes(count: Int, segments: Int = 12): ByteArray = ByteArray(count).also { InventedMedia.file(rung, segments).read(0, it, count) }
+
+    private fun head(bytes: ByteArray, asked: Long = bytes.size.toLong()) =
+        RungHead(ByteArrayDataSource(bytes), null, Rungs.uri("invented", 720), asked, Format.Builder().build()).also { it.load() }
+
+    @Test
+    fun theOpeningOfAStreamGivesItsFormatAndSegments() {
+        val head = head(bytes(Rungs.HEAD_BYTES.toInt()))
+        val index = head.index!!
+        assertEquals(12, index.length)
+        assertEquals(InventedMedia.SEGMENT_MS * 1_000, index.durationsUs[0])
+        assertEquals(rung.segmentBytes, index.sizes[3].toLong())
+        assertEquals(index.offsets[0] + rung.segmentBytes, index.offsets[1])
+        assertEquals(720, head.picture!!.height)
+    }
+
+    @Test
+    fun anOpeningCutShortOfItsIndexAsksForMore() {
+        val head = head(bytes(700))
+        assertNull(head.index)
+        assertTrue(head.short)
+    }
+
+    @Test
+    fun aStreamWithNoIndexBeforeItsPictureIsSaidSo() {
+        val whole = bytes(Rungs.HEAD_BYTES.toInt())
+        val sidx = (0..whole.size - 4).first { String(whole, it, 4, Charsets.ISO_8859_1) == "sidx" } - 4
+        val size = java.nio.ByteBuffer.wrap(whole, sidx, 4).int
+        val without = whole.copyOfRange(0, sidx) + whole.copyOfRange(sidx + size, whole.size)
+        assertThrows(NoIndexIOException::class.java) { head(without) }
+    }
+
+    @Test
+    fun aFileWithItsPictureInOnePieceIsSaidSoAtOnce() {
+        fun box(type: String, size: Int) = java.nio.ByteBuffer.allocate(size).putInt(size).put(type.toByteArray()).array()
+        val plain = box("ftyp", 24) + box("moov", 600) + box("mdat", 4_000)
+        assertThrows(NoIndexIOException::class.java) { head(plain, asked = Rungs.HEAD_BYTES) }
+    }
+
+    @Test
+    fun anIndexWithoutSizesOrTimesIsNoIndex() {
+        assertTrue(Rungs.usable(index(3, 5_000_000)))
+        assertTrue(!Rungs.usable(ChunkIndex(intArrayOf(1_000, -5), longArrayOf(0, 1_000), longArrayOf(5_000_000, 5_000_000), longArrayOf(0, 5_000_000))))
+        assertTrue(!Rungs.usable(ChunkIndex(intArrayOf(1_000, 1_000), longArrayOf(0, 1_000), longArrayOf(5_000_000, -1), longArrayOf(0, 5_000_000))))
+    }
+
+    private fun index(segments: Int, segmentUs: Long) =
+        ChunkIndex(IntArray(segments) { 1_000 }, LongArray(segments) { it * 1_000L }, LongArray(segments) { segmentUs }, LongArray(segments) { it * segmentUs })
+
+    @Test
+    fun aSwitchOfRungTakesTheSegmentThatFollows() {
+        val index = index(4, 5_000_000)
+        assertEquals(1, Rungs.segmentAfter(index, 5_000_000))
+        // A frame's rounding either way is still the same cut.
+        assertEquals(1, Rungs.segmentAfter(index, 4_990_000))
+        assertEquals(1, Rungs.segmentAfter(index, 5_010_000))
+        assertEquals(4, Rungs.segmentAfter(index, 20_000_000))
+        // A rung that cuts elsewhere has no segment to take there.
+        assertNull(Rungs.segmentAfter(index, 5_300_000))
+    }
+
+    private fun rungs(vararg heights: Int) = heights.map { Rung(it, Format.Builder().setAverageBitrate(Rungs.bitrate(8_000_000, it, 1440)).build(), Rungs.uri("invented", it)) }
+
+    @Test
+    fun aWayOutIsKeptReadyWellUnderWhatPlays() {
+        val rungs = rungs(1440, 1080, 720, 480, 360, 240, 144)
+        assertEquals(360, Rungs.escape(rungs, rungs[0])!!.height)
+        assertEquals(144, Rungs.escape(rungs, rungs[4])!!.height)
+        assertNull(Rungs.escape(rungs, rungs.last()))
+    }
+
+    @Test
+    fun aRungIsMadeReadyWhenTheLineCallsForItAndNoneNearItIs() {
+        val rungs = rungs(1440, 1080, 720, 480, 360, 240, 144)
+        val ready = setOf(rungs[0], rungs[4])
+        // The line carries 720p: 360p is all that's ready under it.
+        assertSame(rungs[2], Rungs.worth(rungs, 3_000_000, ready::contains))
+        // It carries the top, which is ready.
+        assertNull(Rungs.worth(rungs, 20_000_000, ready::contains))
+        // It carries 480p: 360p, a step under, will do.
+        assertNull(Rungs.worth(rungs, 1_300_000, ready::contains))
+        // It carries nothing that's ready.
+        assertSame(rungs[6], Rungs.worth(rungs, 150_000, ready::contains))
+    }
+}

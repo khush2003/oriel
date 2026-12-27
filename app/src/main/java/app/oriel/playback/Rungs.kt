@@ -1,0 +1,236 @@
+package app.oriel.playback
+
+import android.net.Uri
+import android.os.SystemClock
+import androidx.annotation.OptIn
+import androidx.core.net.toUri
+import androidx.media3.common.C
+import androidx.media3.common.DataReader
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceUtil
+import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.source.chunk.BundledChunkExtractor
+import androidx.media3.exoplayer.source.chunk.Chunk
+import androidx.media3.exoplayer.source.chunk.ChunkExtractor
+import androidx.media3.extractor.ChunkIndex
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.text.SubtitleParser
+import java.io.EOFException
+import java.io.IOException
+import kotlin.math.pow
+
+/**
+ * What [RungsMediaSource] asks about a video's fixed-quality streams. Each height is a resolve of
+ * its own ([StreamDataSources] answers from the resolver), so only the one a video opens on is
+ * there to begin with, and the others are asked for as they're likely to be needed.
+ */
+interface RungStreams {
+    /** [height] is the stream's own, of the one resolved for a ceiling; [heights] every one the video comes in. */
+    class Offer(val height: Int, val heights: List<Int>)
+
+    /** What the video comes in, once the stream for [top] is resolved. */
+    fun offer(videoId: String, top: Int): Offer?
+
+    /** Whether [height]'s stream can be read at once: resolved, and past its address's first seconds of refusals. */
+    fun ready(videoId: String, height: Int): Boolean
+
+    /** Whether nothing has been measured of this line yet, so what it carries is only remembered. */
+    fun cold(): Boolean
+
+    /** Gets [height] ready in the background, its first [headBytes] fetched. */
+    fun warm(videoId: String, height: Int, headBytes: Long)
+}
+
+/** This stream has no index of its segments in its opening: it plays as one file, at one height. */
+internal class NoIndexIOException : IOException("No segment index")
+
+/** One height of a video's fixed-quality streams: a file read a segment at a time, by its own index. */
+@OptIn(UnstableApi::class)
+internal class Rung(val height: Int, val format: Format, val uri: Uri) {
+    var index: ChunkIndex? = null
+    var headBytes = Rungs.HEAD_BYTES
+    var askedAt = -Rungs.ASK_AGAIN_MS
+
+    fun segment(index: ChunkIndex, i: Int): DataSpec = DataSpec.Builder().setUri(uri).setPosition(index.offsets[i]).setLength(index.sizes[i].toLong()).build()
+}
+
+/** A video's rungs, highest first; the first is the one it opened on, resolved with its sound. */
+@OptIn(UnstableApi::class)
+internal class Ladder(private val videoId: String, private val streams: RungStreams, val rungs: List<Rung>, val durationUs: Long) {
+    val group = TrackGroup(*rungs.map { it.format }.toTypedArray())
+    val opening: Rung get() = rungs.first()
+
+    fun ready(rung: Rung): Boolean = rung === opening || streams.ready(videoId, rung.height)
+
+    fun cold(): Boolean = streams.cold()
+
+    fun warm(rung: Rung) {
+        val now = SystemClock.elapsedRealtime()
+        if (ready(rung) || now - rung.askedAt < Rungs.ASK_AGAIN_MS) return
+        rung.askedAt = now
+        streams.warm(videoId, rung.height, Rungs.headBytes(durationUs))
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal object Rungs {
+    const val HEAD_BYTES = 48L * 1024
+    const val MOST_HEAD_BYTES = 4L * 1024 * 1024
+    const val ASK_AGAIN_MS = 30_000L
+    /** Rungs cut their segments at the same times, give or take a frame's rounding. */
+    private const val ALIGN_US = 50_000L
+
+    fun uri(videoId: String, height: Int): Uri = "oriel://video/$videoId?h=$height".toUri()
+
+    /** Enough of a stream's opening to hold its index: a dozen bytes a segment in MP4, about twenty in WebM. */
+    fun headBytes(durationUs: Long): Long = HEAD_BYTES + durationUs.coerceAtLeast(0) / 1_000_000 * 6
+
+    /** About what [height] takes where [knownHeight] takes [knownBps], until it's resolved: a stream's bitrate goes a little under its area. */
+    fun bitrate(knownBps: Int, height: Int, knownHeight: Int): Int = (knownBps * (height.toDouble() / knownHeight).pow(1.75)).toInt().coerceAtLeast(1)
+
+    /**
+     * The segment of [index] that starts where one on another rung ended, at [endUs]; [ChunkIndex.length]
+     * past the last, and null where this rung cuts elsewhere: taking it there would repeat or skip picture.
+     */
+    fun segmentAfter(index: ChunkIndex, endUs: Long): Int? {
+        if (endUs >= index.durationUs - ALIGN_US) return index.length
+        val i = index.getChunkIndex(endUs + ALIGN_US)
+        return i.takeIf { kotlin.math.abs(index.timesUs[i] - endUs) <= ALIGN_US }
+    }
+
+    /** Whether [index] is one a player can read segments by: WebM without a length or duration gives sizes and times that aren't. */
+    fun usable(index: ChunkIndex): Boolean = index.length > 0 && index.durationUs > 0 && index.sizes.all { it > 0 } && index.durationsUs.all { it > 0 }
+
+    /** The rung to have ready as a way out while [playing] plays: a quarter its height, where a line that collapses still carries it. */
+    fun escape(rungs: List<Rung>, playing: Rung): Rung? = (rungs.firstOrNull { it.height * 4 <= playing.height } ?: rungs.last()).takeIf { it !== playing }
+
+    /**
+     * The rung worth getting ready when the line carries [carriesBps]: the highest it carries, unless
+     * one already [ready] is within a step of it. Each rung is a resolve, so not every step is taken.
+     */
+    fun worth(rungs: List<Rung>, carriesBps: Long, ready: (Rung) -> Boolean): Rung? {
+        val fit = rungs.firstOrNull { it.format.bitrate <= carriesBps } ?: rungs.last()
+        if (ready(fit)) return null
+        val best = rungs.firstOrNull { it.format.bitrate <= carriesBps && ready(it) } ?: return fit
+        return fit.takeIf { it.height * 5 > best.height * 7 }
+    }
+}
+
+/**
+ * Reads a rung's opening until its format and segment index are known, and no further. [extractor]
+ * is then ready for the rung's segments; [short] says the opening asked for ended before the index did.
+ */
+@OptIn(UnstableApi::class)
+internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private val bytes: Long, format: Format, reason: Int = C.SELECTION_REASON_UNKNOWN, data: Any? = null) :
+    Chunk(source, DataSpec.Builder().setUri(uri).setLength(bytes).build(), C.DATA_TYPE_MEDIA_INITIALIZATION, format, reason, data, C.TIME_UNSET, C.TIME_UNSET, null) {
+    @Volatile private var canceled = false
+    @Volatile var extractor: ChunkExtractor? = null
+        private set
+    @Volatile var short = false
+        private set
+
+    val index: ChunkIndex? get() = extractor?.chunkIndex
+    val picture: Format? get() = extractor?.sampleFormats?.firstOrNull { MimeTypes.isVideo(it.sampleMimeType) }
+
+    override fun cancelLoad() {
+        canceled = true
+    }
+
+    override fun load() {
+        try {
+            val input = DefaultExtractorInput(dataSource, 0, dataSource.open(dataSpec))
+            if (dataSource.uri?.scheme == "sabr") throw NoIndexIOException()
+            val reading = BundledChunkExtractor(container(input), C.TRACK_TYPE_VIDEO, trackFormat)
+            reading.init({ _, _ -> Tripwire }, C.TIME_UNSET, C.TIME_UNSET)
+            fun known() = reading.chunkIndex != null && reading.sampleFormats != null
+            val media = read(reading, input, ::known)
+            when {
+                canceled -> Unit
+                known() -> if (reading.chunkIndex?.let(Rungs::usable) == true) extractor = reading else throw NoIndexIOException()
+                // Nothing more to ask for: the index isn't there, or the file ended before what was asked.
+                media || bytes >= Rungs.MOST_HEAD_BYTES || dataSource.bytesRead < bytes -> throw NoIndexIOException()
+                else -> short = true
+            }
+        } finally {
+            DataSourceUtil.closeQuietly(dataSource)
+        }
+    }
+
+    private fun container(input: DefaultExtractorInput): Extractor {
+        val magic = ByteArray(EBML.size)
+        input.peekFully(magic, 0, magic.size)
+        input.resetPeekPosition()
+        if (magic.contentEquals(EBML)) {
+            return MatroskaExtractor(SubtitleParser.Factory.UNSUPPORTED, MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES or MatroskaExtractor.FLAG_EMIT_RAW_SUBTITLE_DATA)
+        }
+        if (!fragmented(input)) throw NoIndexIOException()
+        return FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED, FragmentedMp4Extractor.FLAG_EMIT_RAW_SUBTITLE_DATA)
+    }
+
+    /** Reads until [known], or what was asked for runs out; true where the picture began first. */
+    private fun read(reading: ChunkExtractor, input: DefaultExtractorInput, known: () -> Boolean): Boolean {
+        try {
+            do {
+                val more = !canceled && !known() && reading.read(input)
+            } while (more)
+        } catch (_: EOFException) {
+            return false
+        } catch (_: MediaReached) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Whether an MP4's boxes, as far as this opening shows them, are a fragmented file's: a small `moov`,
+     * then its index. One with the picture in a single `mdat` has neither, and its extractor would ask
+     * for all of it before saying so.
+     */
+    private fun fragmented(input: DefaultExtractorInput): Boolean {
+        val header = ParsableByteArray(BOX_HEADER)
+        try {
+            while (true) {
+                input.peekFully(header.data, 0, BOX_HEADER)
+                header.position = 0
+                val size = header.readUnsignedInt()
+                val type = header.readString(4, Charsets.ISO_8859_1)
+                when {
+                    type == "sidx" -> return true
+                    type == "mdat" || type == "moof" || size < BOX_HEADER -> return false
+                    type == "moov" && size > MOST_MOOV_BYTES -> return false
+                }
+                input.advancePeekPosition((size - BOX_HEADER).toInt())
+            }
+        } catch (_: EOFException) {
+            return true
+        } finally {
+            input.resetPeekPosition()
+        }
+    }
+
+    /** The index comes before the first of the picture or not at all. */
+    private class MediaReached : IOException()
+
+    private object Tripwire : TrackOutput {
+        override fun format(format: Format) = Unit
+        override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int = throw MediaReached()
+        override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) = throw MediaReached()
+        override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) = Unit
+    }
+
+    private companion object {
+        val EBML = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
+        const val BOX_HEADER = 8
+        /** A fragmented file's `moov` describes no samples and is a few kilobytes; one that lists them all runs to megabytes. */
+        const val MOST_MOOV_BYTES = 256L * 1024
+    }
+}

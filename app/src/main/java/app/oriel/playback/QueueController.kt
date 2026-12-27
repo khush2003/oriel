@@ -77,6 +77,10 @@ class QueueController(
     private val _heightOverride = MutableStateFlow<Int?>(null)
     val heightOverride: StateFlow<Int?> = _heightOverride.asStateFlow()
 
+    private val rescue = Rescue(player, graph.abr.throughput) { !pinned() }
+    /** The line can't carry the height picked, and less is showing for now; see [Rescue]. */
+    val struggling: StateFlow<Boolean> get() = rescue.struggling
+
     private var extending: Job? = null
     /**
      * The last video an extension was asked for, and when. [onNearEnd] runs four times a second
@@ -102,9 +106,15 @@ class QueueController(
     /** Videos whose HLS ladder was refused or missing this session: Auto plays them at a fixed height. */
     private val noLadder = HashSet<String>()
 
-    /** Auto (no height picked, here or in Settings) plays YouTube's HLS ladder, adapting as it goes. */
+    /** Whether a height was picked, here or in Settings, rather than Auto. */
+    private fun pinned(): Boolean = _heightOverride.value != null || !graph.settings.isAuto(graph.network.metered.value)
+
+    /**
+     * Whether [video] plays YouTube's HLS ladder: Auto adapting as it goes, a picked height held at
+     * its rung ([RungSelection]). A height above the ladder's plays the fixed-quality streams.
+     */
     fun adaptive(video: Video): Boolean =
-        !_audioOnly.value && _heightOverride.value == null && graph.settings.isAuto(graph.network.metered.value) && video.id !in noLadder
+        !_audioOnly.value && video.id !in noLadder && (!pinned() || (height() ?: 0) <= LADDER_TOP)
 
     fun item(video: Video): MediaItem = MediaItems.build(video, height(), adaptive(video))
 
@@ -112,14 +122,17 @@ class QueueController(
         // Auto's ceiling follows the network as it changes, without rebuilding anything:
         // the data saver holds the ladder at 480p, and lifting it lets it climb again.
         scope.launch {
-            combine(graph.network.metered, graph.settings.state) { metered, _ -> graph.settings.videoHeight(metered) }
+            combine(graph.network.metered, graph.settings.state) { metered, _ -> graph.settings.videoHeight(metered) to graph.settings.isAuto(metered) }
                 .distinctUntilChanged()
-                .collect { capAdaptive(it) }
+                .collect { restoreCeiling() }
         }
     }
 
     /** Puts back the setting's ceiling, after a step-down that was meant for one video. */
-    fun restoreCeiling() = capAdaptive(graph.settings.videoHeight(graph.network.metered.value))
+    fun restoreCeiling() {
+        graph.abr.hold = pinned()
+        capAdaptive(_heightOverride.value ?: graph.settings.videoHeight(graph.network.metered.value))
+    }
 
     private fun capAdaptive(height: Int) {
         // Both sides at the long edge of [height]p, so a portrait video's ladder is capped the same.
@@ -258,6 +271,8 @@ class QueueController(
     /** Picks a height for this session; null goes back to the setting (Auto). */
     fun setHeight(height: Int?) {
         _heightOverride.value = height
+        restoreCeiling()
+        rescue.picked()
         if (!_audioOnly.value) rebuild()
     }
 
@@ -404,6 +419,8 @@ class QueueController(
         private const val EXTEND_WHEN_REMAINING = 2
         const val MAX_SAVED = 300
         private const val EXTEND_RETRY_MS = 30_000L
+        /** The tallest rung YouTube's HLS ladder is counted on to have. */
+        private const val LADDER_TOP = 1080
 
         /** Which of [size] queued videos are saved: at most [MAX_SAVED], centred on [index] where the ends allow. */
         fun savedWindow(size: Int, index: Int, max: Int = MAX_SAVED): IntRange {

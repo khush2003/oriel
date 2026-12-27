@@ -1,0 +1,60 @@
+package app.oriel.playback
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** When a segment in flight is given up for a lower rung. */
+class AbandonTest {
+    private val ladder = intArrayOf(5_400_000, 2_880_000, 1_320_000, 660_000, 300_000, 132_000)
+    private val segmentUs = 5_000_000L
+    private val whole = 5_400_000L / 8 * 5
+
+    /** [slackS] is how long until the playhead reaches the segment, as it plays at [speed]. */
+    private fun should(index: Int = 0, loaded: Long = whole / 10, slackS: Double, bps: Long, silentMs: Long = 0, speed: Float = 1f, bytes: Long = 0) =
+        Abandon.should(ladder, Abandon.Segment(index, loaded, bytes, segmentUs, (slackS * 1e6).toLong(), (slackS * 1e6 + segmentUs / speed).toLong()), bps, silentMs)
+
+    @Test fun aSegmentCaughtByACollapseIsGivenUp() {
+        // 1080p, a tenth loaded, half a minute in hand, the line fallen to 400 kbit/s: a minute to finish.
+        assertTrue(should(slackS = 30.0, bps = 400_000))
+    }
+
+    @Test fun oneThatArrivesInTimeIsLeftAlone() {
+        assertFalse(should(slackS = 10.0, bps = 6_000_000))
+        assertFalse("slow, but with a minute and a half in hand", should(slackS = 90.0, bps = 1_500_000))
+    }
+
+    @Test fun oneThatStartingOverWouldNotBeatIsFinished() {
+        // 240p, most of it here, over a line so slow that even the lowest rung whole would take longer than the rest.
+        assertFalse(should(index = 4, loaded = 300_000L / 8 * 5 * 7 / 10, slackS = 0.0, bps = 100_000))
+    }
+
+    @Test fun oneThatPlaysAsItArrivesIsLeftAlone() {
+        // 720p over 5 Mbit/s with under three seconds in hand: its end arrives long before the playhead does.
+        assertFalse(should(index = 1, loaded = 0, slackS = 2.7, bps = 5_000_000))
+    }
+
+    @Test fun oneNearlyHereIsFinished() {
+        // By its rung's peak bitrate a sixth is still to come, seventeen seconds of it; by its real length, five.
+        val loaded = 2_530_000L
+        assertTrue(should(loaded = loaded, slackS = 10.0, bps = 390_000))
+        assertFalse(should(loaded = loaded, slackS = 10.0, bps = 390_000, bytes = 2_810_000))
+    }
+
+    @Test fun theLowestRungHasNothingUnderIt() {
+        assertFalse(should(index = ladder.lastIndex, loaded = 1_000, slackS = 0.0, bps = 20_000))
+    }
+
+    @Test fun atDoubleSpeedTheSameBufferIsHalfTheTime() {
+        // 20 s of video in hand and 9 s left to load: in time at 1×, not at 2×.
+        assertFalse(should(loaded = 0, slackS = 20.0, bps = 3_000_000))
+        assertTrue(should(loaded = 0, slackS = 10.0, bps = 3_000_000, speed = 2f))
+    }
+
+    @Test fun aDeadConnectionIsAskedAgainOnlyWhenTimeIsShort() {
+        assertTrue(should(slackS = 4.0, bps = 0, silentMs = 2_000))
+        assertFalse("the read's own timeout will do", should(slackS = 30.0, bps = 0, silentMs = 3_000))
+        assertFalse("a pause, not a dead connection", should(slackS = 4.0, bps = 0, silentMs = 1_000))
+        assertTrue("with nothing in hand, one second of silence is long", should(slackS = 0.0, bps = 0, silentMs = 1_000))
+    }
+}

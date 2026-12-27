@@ -93,7 +93,7 @@ class AppGraph(val context: Context) {
     val settings = Settings(context)
     val telemetry = Telemetry(settings, scope)
     val network = NetworkMonitor(context)
-    val connection = Connection(network, { yt }, scope).also { network.onSwitch = it::onSwitch }
+    val connection = Connection(network, { yt }, scope).also { network.onSwitch = { it.onSwitch(); abr.throughput.reset() } }
     val ahead = Ahead(context, settings, connection, scope)
 
     private val logger = InnerTubeLogger { event ->
