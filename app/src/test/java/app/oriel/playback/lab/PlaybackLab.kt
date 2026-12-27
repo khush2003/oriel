@@ -29,6 +29,7 @@ import app.oriel.playback.MediaItems
 import app.oriel.playback.OrielMediaSourceFactory
 import app.oriel.playback.Rescue
 import app.oriel.playback.RungStreams
+import app.oriel.playback.mediaClient
 import okhttp3.OkHttpClient
 import org.robolectric.Shadows.shadowOf
 import java.io.File
@@ -105,7 +106,7 @@ class LabRun(private val context: Context, val scenario: Scenario) {
     private val abr = Abr(context)
     private val base = "http://127.0.0.1:${server.port}"
 
-    private fun client(connectSeconds: Long) = OkHttpClient.Builder().connectTimeout(connectSeconds, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+    private fun client(connectSeconds: Long) = OkHttpClient.Builder().connectTimeout(connectSeconds, TimeUnit.SECONDS).mediaClient(abr.throughput)
 
     private fun cached(upstream: DataSource.Factory) = CacheDataSource.Factory().setCache(cache(context)).setUpstreamDataSourceFactory(upstream).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 

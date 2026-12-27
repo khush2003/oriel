@@ -46,16 +46,19 @@ pipeline; the Shorts player is made ahead by `ui/screens/ShortsStandby.kt`.
 Playback byte caches live in `playback/MediaCaches.kt` and stay private.
 
 For on-demand playback, `Throughput` times reads while a transfer is in progress. `RungSelection`
-accounts for request latency and playback speed when picking a height or abandoning a slow segment.
-A manual pick sets a target. The player can drop below it to avoid a stall and climb back when the
-line recovers. Changing the target on the same HLS ladder keeps the current item.
+accounts for request latency, playback speed and bytes already received before changing height.
+If a transfer goes silent partway through, Media3 can resume at the next byte. After recent fast
+reads on a low-latency connection, the next request times out after 1.2 s of silence. Otherwise
+it gets 5 s. A manual pick sets a target. The player can drop below it to avoid a stall and
+climb back when the line recovers. Changing the target on the same HLS ladder keeps the current item.
 
 Above the HLS ladder or without one, `RungsMediaSource` switches between indexed files at aligned
 segment boundaries. Each height needs its own resolve. On a cold start, a smaller stream warms up
-alongside the first one. `Opening` gives it up to two extra seconds when the first file arrives
-slower than playback. `Rescue` can replace a segment already being played by restarting at the
-same position once a lower height is ready. This continues the same viewing. SABR and unindexed
-files play progressively and require a restart to step down. `Refill` controls resumes after a stall.
+alongside the first one. On marginal connections `Opening` gives the first segment up to three
+extra seconds to arrive before the renderer starts reading it. `Rescue` can replace a segment
+already being played by restarting at the same position once a lower height is ready. This
+continues the same viewing. SABR and unindexed files play progressively and require a restart
+to step down. `Refill` controls resumes after a stall.
 Measure any change to these with the playback lab ([QA.md](QA.md#playback-lab)). Persisted user data
 has migration rules in CONTRIBUTING; disposable cached pages use a cache version instead.
 

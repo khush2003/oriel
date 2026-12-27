@@ -48,11 +48,8 @@ class UnplayableIOException(message: String) : IOException(message)
  */
 @OptIn(UnstableApi::class)
 class StreamDataSources(private val graph: AppGraph) {
-    // Media gives up on a silent socket sooner than the API client does: five seconds without a
-    // byte is a dead connection on a train, and the loader's retry (OrielLoadErrorPolicy) picks up
-    // from the same byte on a fresh one. Same connection pool, so nothing is re-handshaken.
     private val http = OkHttpDataSource.Factory(
-        graph.okHttp.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(SILENT_SECONDS, TimeUnit.SECONDS).build(),
+        graph.okHttp.newBuilder().connectTimeout(8, TimeUnit.SECONDS).mediaClient(graph.abr.throughput),
     )
 
     /**
@@ -217,8 +214,6 @@ class StreamDataSources(private val graph: AppGraph) {
     }
 
     internal companion object {
-        /** How long a media read waits on a silent socket. */
-        const val SILENT_SECONDS = 5L
         private const val DEFAULT_CHUNK = 10L * 1024 * 1024
         private const val BOUNDED_CHUNK = 4L * 1024 * 1024
         const val PRECACHE_AUDIO = 256L * 1024

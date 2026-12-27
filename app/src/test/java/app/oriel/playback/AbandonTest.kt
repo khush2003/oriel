@@ -57,10 +57,27 @@ class AbandonTest {
         assertTrue(Abandon.dead(0, Abandon.overdueMs(1_800, 0, 800)))
     }
 
+    @Test fun silenceAfterProgressLeavesTheRetryAtTheNextByte() {
+        assertFalse(should(slackS = 2.0, loaded = whole / 3, bps = 400_000, silentMs = 400))
+        assertFalse(should(slackS = 2.0, loaded = whole / 3, bps = 0, silentMs = 2_000))
+    }
+
+    @Test fun aHalfLoadedSegmentCanUseMoreOfItsDeadline() {
+        // Seven seconds left to load, ten to play. Keep the first half, but still react to a collapse.
+        assertFalse(should(slackS = 5.0, loaded = whole / 2, bytes = whole, bps = 1_900_000))
+        assertTrue(should(slackS = 5.0, loaded = whole / 2, bytes = whole, bps = 400_000))
+    }
+
+    @Test fun aNearlyFinishedTransferWaitsOnlyWhileThereIsTimeForTheFallback() {
+        val loaded = whole * 8 / 10
+        assertFalse(should(loaded = loaded, bytes = whole, slackS = 5.0, bps = 150_000, speed = 2f))
+        assertTrue(should(loaded = loaded, bytes = whole, slackS = 3.0, bps = 150_000, speed = 2f))
+    }
+
     @Test fun aDeadConnectionIsAskedAgainOnlyWhenTimeIsShort() {
-        assertTrue(should(slackS = 4.0, bps = 0, silentMs = 2_000))
-        assertFalse("the read's own timeout will do", should(slackS = 30.0, bps = 0, silentMs = 3_000))
-        assertFalse("a pause, not a dead connection", should(slackS = 4.0, bps = 0, silentMs = 1_000))
-        assertTrue("with nothing in hand, one second of silence is long", should(slackS = 0.0, bps = 0, silentMs = 1_000))
+        assertTrue(should(slackS = 4.0, loaded = 0, bps = 0, silentMs = 2_000))
+        assertFalse("the read's own timeout will do", should(slackS = 30.0, loaded = 0, bps = 0, silentMs = 3_000))
+        assertFalse("a pause, not a dead connection", should(slackS = 4.0, loaded = 0, bps = 0, silentMs = 1_000))
+        assertTrue("with nothing in hand, one second of silence is long", should(slackS = 0.0, loaded = 0, bps = 0, silentMs = 1_000))
     }
 }

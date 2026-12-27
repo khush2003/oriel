@@ -39,6 +39,8 @@ class PlaybackResilienceTest {
                 Scenario(collapse, 2f, MediaItems.KIND_ABR),
                 Scenario(Nets.SLOW, 1f, MediaItems.KIND_ABR),
                 Scenario(Nets.SLOW, 1f, MediaItems.KIND_AV),
+                Scenario(Nets.BURSTY, 1f, MediaItems.KIND_AV),
+                Scenario(Nets.LOSSY, 1f, MediaItems.KIND_ABR, auto = false),
                 Scenario(Nets.BURSTY, 2f, MediaItems.KIND_AV),
                 Scenario(Nets.LATENCY, 2f, MediaItems.KIND_AV),
                 Scenario(Nets.LATENCY, 3f, MediaItems.KIND_AV, auto = false),
@@ -88,6 +90,10 @@ class PlaybackResilienceTest {
     }
 
     private fun checkOpenings(results: Map<String, Result>) {
+        for (name in listOf("av/bursty/1.0x", "pick/lossy/1.0x")) {
+            val result = results.getValue(name)
+            assertTrue(result.row(), result.errors == 0 && result.playedMs > 20_000 && result.stalls == 0)
+        }
         val fast = results.getValue("pick-av/fast/4.0x")
         assertTrue("4× on a fast line: ${fast.row()}", fast.heights().firstOrNull() == 1080 && fast.stallMs == 0L)
         for (name in listOf("av/latency/2.0x", "pick-av/latency/3.0x", "av/bursty/2.0x")) {

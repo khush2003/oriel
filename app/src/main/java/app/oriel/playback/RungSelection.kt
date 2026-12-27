@@ -259,19 +259,26 @@ internal object Abandon {
     fun should(bitrates: IntArray, segment: Segment, latelyBps: Long, silentMs: Long): Boolean {
         val index = segment.index
         val segmentUs = segment.durationUs
-        // A connection gone dead says nothing of the line: ask again on another, unless there's time to wait for the read to time out.
+        // During silence the loader resumes a partial transfer at the same byte. Switching throws it away.
+        if (segment.loadedBytes > 0 && silentMs >= PAUSE_MS) return false
         if (dead(segment.slackUs, silentMs)) return segment.dueUs < SILENT_DUE_US
         if (index >= bitrates.lastIndex || latelyBps <= 0 || segmentUs <= 0) return false
         val loadedBits = segment.loadedBytes * 8.0
         val leftBits = if (segment.bytes > 0) segment.bytes * 8.0 - loadedBits else maxOf(bitrates[index] * (segmentUs / 1e6), loadedBits * 1.06) - loadedBits
         val leftUs = leftBits / latelyBps * 1e6
-        val roomUs = segment.dueUs * ROOM
+        val progress = if (segment.bytes > 0) segment.loadedBytes.toDouble() / segment.bytes else 0.0
+        val roomUs = segment.dueUs * (ROOM + progress * FINISH_MARGIN)
         if (leftUs <= roomUs + GRACE_US) return false
         fun wholeUs(rung: Int) = bitrates[rung] * (segmentUs / 1e6) / latelyBps * 1e6 + segment.againUs
+        if (segment.canWait(progress, wholeUs(bitrates.lastIndex))) return false
         val lower = (index + 1..bitrates.lastIndex).firstOrNull { wholeUs(it) <= maxOf(roomUs, GRACE_US.toDouble()) } ?: bitrates.lastIndex
         // Starting over throws away what has arrived: only when it's clearly the sooner.
         return wholeUs(lower) < leftUs * SOONER
     }
+
+    /** A nearly complete segment can ride out a dip while the smallest replacement still fits. */
+    private fun Segment.canWait(progress: Double, fallbackUs: Double): Boolean =
+        progress >= MOSTLY_HERE && slackUs > againUs + RESERVE_US && fallbackUs < slackUs + (dueUs - slackUs) * ROOM
 
     /** The normal wait for a first byte isn't a silent socket. */
     fun overdueMs(silenceMs: Long, bytes: Long, latencyMs: Long): Long =
@@ -280,11 +287,15 @@ internal object Abandon {
     /** Whether a connection has gone dead: three seconds without a byte, or half the time until its segment is needed, down to one. */
     fun dead(slackUs: Long, silentMs: Long): Boolean = silentMs >= (slackUs / 2_000).coerceIn(SILENT_LEAST_MS, SILENT_MS)
 
+    private const val PAUSE_MS = 200L
     private const val SILENT_MS = 3_000L
     private const val SILENT_LEAST_MS = 1_000L
     private const val SILENT_DUE_US = 10_000_000L
     /** The share of the time it has that one segment may take: the rest stays in hand. */
     private const val ROOM = 0.6
+    private const val FINISH_MARGIN = 0.3
+    private const val MOSTLY_HERE = 0.75
+    private const val RESERVE_US = 1_500_000L
     private const val GRACE_US = 500_000L
     /** What asking again costs before its first byte, at the least. */
     const val AGAIN_US = 400_000L

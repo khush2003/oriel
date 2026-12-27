@@ -31,11 +31,11 @@ class PlaybackLabTest {
         val label = System.getProperty("oriel.lab") ?: "false"
         assumeTrue("lab run (-Plab=<label>)", label != "false")
         val only = System.getProperty("oriel.labOnly")?.split(',').orEmpty()
-        val results = ArrayList<Result>()
+        val scenarios = ArrayList<Scenario>()
         for ((path, auto) in listOf(MediaItems.KIND_ABR to true, MediaItems.KIND_AV to true, MediaItems.KIND_ABR to false, MediaItems.KIND_AV to false)) for (speed in listOf(1f, 2f, 3f)) {
-            val batch = Nets.ALL.map { Scenario(it, speed, path, auto) }.filter { s -> only.isEmpty() || only.any { it in s.name } }
-            if (batch.isNotEmpty()) results += LabRun.run(ApplicationProvider.getApplicationContext(), batch, WALL_MS)
+            scenarios += Nets.ALL.map { Scenario(it, speed, path, auto) }.filter { s -> only.isEmpty() || only.any { it in s.name } }
         }
+        val results = scenarios.chunked(Nets.ALL.size).flatMap { LabRun.run(ApplicationProvider.getApplicationContext(), it, WALL_MS) }
         val table = (listOf(Result.HEADER) + results.map { it.row() }).joinToString("\n")
         println(table)
         File("build/lab").apply { mkdirs() }.resolve("$label.tsv").writeText(table + "\n")

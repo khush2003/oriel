@@ -49,7 +49,7 @@ class AdaptiveSources(private val graph: AppGraph) {
     }
 
     private val http = OkHttpDataSource.Factory(
-        graph.okHttp.newBuilder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(StreamDataSources.SILENT_SECONDS, TimeUnit.SECONDS).build(),
+        graph.okHttp.newBuilder().connectTimeout(12, TimeUnit.SECONDS).mediaClient(graph.abr.throughput),
     )
 
     val dataSource: DataSource.Factory = ResolvingDataSource.Factory(

@@ -7,7 +7,17 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import java.util.concurrent.TimeUnit
 import kotlin.math.pow
+import okhttp3.OkHttpClient
+
+/** A read timeout lets Media3 resume at the next byte even after a renderer has entered the segment. */
+internal fun OkHttpClient.Builder.mediaClient(throughput: Throughput): OkHttpClient =
+    readTimeout(5, TimeUnit.SECONDS).addInterceptor { chain ->
+        val timeout = throughput.readTimeoutMs()
+        val attempt = if (timeout != null) chain.withReadTimeout(timeout, TimeUnit.MILLISECONDS) else chain
+        attempt.proceed(chain.request())
+    }.build()
 
 /**
  * What the line is carrying, counted only while a read waits on it (a request's wait for its
@@ -26,6 +36,7 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     private var sliceMs = 0L
     private var sliceBytes = 0L
     private var silentMs = 0L
+    private var lastByteMs = 0L
     private var observedMs = 0L
     private var observedBytes = 0L
     private val quick = Average(QUICK_HALF_LIFE_MS)
@@ -67,6 +78,7 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     fun end(bytes: Int) {
         advance(bytes)
         waiting--
+        if (waiting == 0 && bytes <= 0) gapMs = 0
     }
 
     private fun advance(bytes: Int = 0) {
@@ -75,6 +87,7 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
         if (waiting + opening > 0) silentMs += now - at
         at = now
         if (bytes <= 0) return
+        lastByteMs = now
         // A long stretch with nothing at all is an outage or a dead connection, not the line's speed:
         // the averages are of what it carries when it carries anything; [silentMs] counts the rest.
         if (gapMs <= GAP_MS) sliceMs += gapMs
@@ -93,6 +106,13 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
         observedBytes += sliceBytes
         sliceMs = 0
         sliceBytes = 0
+    }
+
+    /** Only shorten a read after recent fast transfers. A retry after silence gets the full timeout. */
+    @Synchronized
+    internal fun readTimeoutMs(): Int? {
+        if (!proven() || latencyMs !in 0.0..QUICK_REPLY_MS || clock() - lastByteMs >= RECENT_MS) return null
+        return EARLY_RETRY_MS.takeIf { quick.value >= QUICK_BPS }
     }
 
     /** Whether this network has been seen to carry anything worth going by: a second of reading, or a few hundred kilobytes. */
@@ -219,6 +239,10 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
         private const val SHORT_MS = 20L
         private const val SLICES = 16
         private const val SIZES = 16
+        private const val QUICK_REPLY_MS = 250.0
+        private const val QUICK_BPS = 1_000_000L
+        private const val RECENT_MS = 1_000L
+        private const val EARLY_RETRY_MS = 1_200
         private const val GAP_MS = 2_000L
         private const val LATELY_MS = 2_000L
         private const val MIN_OBSERVED_MS = 1_000L

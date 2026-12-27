@@ -134,6 +134,34 @@ class ThroughputTest {
         assertTrue(!throughput.doubting())
     }
 
+    @Test fun onlyARecentFastTransferShortensTheTimeout() {
+        throughput.opening()
+        throughput.opened(80, answered = true)
+        assertNull(throughput.readTimeoutMs())
+        read(5_000_000, 2_000)
+        assertEquals(1_200, throughput.readTimeoutMs())
+        throughput.begin()
+        now += 1_200
+        throughput.end(0)
+        assertNull(throughput.readTimeoutMs())
+        read(5_000_000, 200)
+        assertEquals(5_000_000L, throughput.lately())
+        throughput.reset()
+        assertNull(throughput.readTimeoutMs())
+    }
+
+    @Test fun slowAndDistantServersKeepTheNormalTimeout() {
+        throughput.opening()
+        throughput.opened(800, answered = true)
+        read(5_000_000, 2_000)
+        assertNull(throughput.readTimeoutMs())
+        throughput.reset()
+        throughput.opening()
+        throughput.opened(80, answered = true)
+        read(400_000, 2_000)
+        assertNull(throughput.readTimeoutMs())
+    }
+
     @Test fun anotherNetworkStartsOver() {
         read(12_000_000, 10_000)
         throughput.reset()

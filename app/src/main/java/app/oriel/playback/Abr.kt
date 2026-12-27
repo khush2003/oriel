@@ -144,8 +144,8 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
 }
 
 /**
- * The first file may be the only one ready. If its picture arrives slower than playout, give
- * the lower file a chance to take over before entering the segment. Never wait on it indefinitely.
+ * Once the renderer enters a segment it cannot switch out. On a marginal line give the first
+ * file time to finish a segment or a smaller one to become available.
  */
 internal class Opening {
     private var item: Any? = null
@@ -153,6 +153,8 @@ internal class Opening {
     private var sinceUs = 0L
     private var lastUs = 0L
     private var passedAtMs = 0L
+    private var sampledAtMs = 0L
+    private var sampledUs = 0L
 
     fun ready(id: Any, nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean): Boolean {
         if (id != item || bufferedUs < lastUs || lastUs == 0L) {
@@ -163,15 +165,40 @@ internal class Opening {
         }
         lastUs = bufferedUs
         if (!canStart) return false
-        if (bufferedUs >= RESERVE_US * speed) return true
+        val reserveUs = (RESERVE_US * speed).toLong()
+        if (bufferedUs >= maxOf(SEGMENT_US, reserveUs)) return true
         val elapsedMs = nowMs - sinceMs
-        if (elapsedMs < SAMPLE_MS || (bufferedUs - sinceUs) >= elapsedMs * 1_000 * speed) return true
-        if (passedAtMs == 0L) passedAtMs = nowMs
-        return nowMs - passedAtMs >= PATIENCE_MS
+        val playoutUs = elapsedMs * 1_000 * speed
+        val keepsUp = bufferedUs - sinceUs >= playoutUs
+        if (keepsUp && SEGMENT_US <= reserveUs) return true
+        if (bufferedUs - sinceUs >= playoutUs * HEADROOM) return true
+        if (passedAtMs == 0L) {
+            passedAtMs = nowMs
+            sampledAtMs = nowMs
+            sampledUs = bufferedUs
+        }
+        val hasLead = elapsedMs >= STABLE_MS && bufferedUs >= reserveUs
+        if (catchingUp(nowMs, bufferedUs, speed, hasLead)) return true
+        return nowMs - passedAtMs >= if (keepsUp) SEGMENT_WAIT_MS else PATIENCE_MS
+    }
+
+    /** The opening burst can hide a slowdown in the average for the whole file. */
+    private fun catchingUp(nowMs: Long, bufferedUs: Long, speed: Float, hasLead: Boolean): Boolean {
+        val windowMs = nowMs - sampledAtMs
+        if (windowMs < SAMPLE_MS) return false
+        val gainedUs = bufferedUs - sampledUs
+        sampledAtMs = nowMs
+        sampledUs = bufferedUs
+        val playoutUs = windowMs * 1_000 * speed
+        return gainedUs >= playoutUs * (if (hasLead) 1f else HEADROOM)
     }
 
     private companion object {
-        const val SAMPLE_MS = 400L
+        const val SAMPLE_MS = 500L
+        const val HEADROOM = 2f
+        const val SEGMENT_US = 5_000_000L
+        const val STABLE_MS = 3_000L
+        const val SEGMENT_WAIT_MS = 3_000L
         const val RESERVE_US = 3_000_000L
         const val PATIENCE_MS = 2_000L
     }
