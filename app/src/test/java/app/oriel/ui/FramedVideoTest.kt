@@ -10,9 +10,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.test.utils.FakeClock
 import androidx.media3.test.utils.robolectric.ShadowMediaCodecConfig
+import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.play
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.playUntilPosition
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.runUntilPlaybackState
-import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.runUntilPendingCommandsAreFullyHandled
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.ui.player.FramedVideo
@@ -66,7 +66,7 @@ class FramedVideoTest {
         playUntilPosition(player, 0, 500)
         player.seekToNextMediaItem()
         assertNotEquals("the last one's picture isn't the new one's", "b", framed.id)
-        playUntilPosition(player, 1, 500)
+        play(player).untilFirstFrameIsRendered()
         assertEquals("b", framed.id)
     }
 
@@ -76,8 +76,7 @@ class FramedVideoTest {
         playUntilPosition(player, 1, 500)
         assertNotEquals("b", framed.id)
         picture(true)
-        runUntilPendingCommandsAreFullyHandled(player)
-        playUntilPosition(player, 1, 1_500)
+        play(player).untilFirstFrameIsRendered()
         assertEquals("b", framed.id)
     }
 
