@@ -184,6 +184,14 @@ class ThroughputTest {
         assertEquals(1_200, throughput.readTimeoutMs())
     }
 
+    @Test fun waitingForVideoHeadersIsVisibleWhileOtherRequestsFinish() {
+        throughput.opening("video")
+        read(1_000_000, 1_600)
+        assertEquals(1_600L, throughput.readingMs("video"))
+        throughput.opened(1_600, false, "video")
+        assertEquals(0L, throughput.readingMs("video"))
+    }
+
     @Test fun anotherNetworkStartsOver() {
         read(12_000_000, 10_000)
         throughput.reset()

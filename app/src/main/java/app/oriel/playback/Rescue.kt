@@ -8,9 +8,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.analytics.AnalyticsListener
-import androidx.media3.exoplayer.source.LoadEventInfo
-import androidx.media3.exoplayer.source.MediaLoadData
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,7 +40,6 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     /** Where the buffer stood at each look since video first arrived in the stretch being watched: before that it's the request, not the line. */
     private val samples = ArrayDeque<LongArray>()
     private var lastBufferedMs = C.TIME_UNSET
-    private var completeUntilMs = C.TIME_UNSET
     private var actedAt = -AGAIN_MS
     private var watching = false
     /** Media3 reports a playlist change synchronously while replacing the item, within the same viewing. */
@@ -54,36 +50,19 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
 
     private val check = Runnable { check() }
 
-    private var videoAddress: String? = null
-    private var loadingHeight = 0
+    private val loads = VideoLoads()
+    private val videoLoad: VideoLoads.Load?
+        get() {
+            val timeline = player.currentTimeline
+            return if (timeline.isEmpty) null else loads[timeline.getUidOfPeriod(player.currentPeriodIndex)]
+        }
+    private var requestedHeight = 0
     private var requestedAt = -Rungs.ASK_AGAIN_MS
-
-    private val loads = object : AnalyticsListener {
-        override fun onLoadStarted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, retryCount: Int) {
-            if (eventTime.mediaPeriodId != eventTime.currentMediaPeriodId || mediaLoadData.dataType != C.DATA_TYPE_MEDIA) return
-            val uri = loadEventInfo.dataSpec.uri
-            val format = mediaLoadData.trackFormat
-            if (mediaLoadData.trackType == C.TRACK_TYPE_VIDEO || (format?.height ?: 0) > 0 || uri.host == "video") {
-                videoAddress = uri.toString()
-                loadingHeight = format?.let { minOf(it.width, it.height) } ?: 0
-            }
-        }
-
-        override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
-            if (eventTime.mediaPeriodId == null || eventTime.mediaPeriodId != eventTime.currentMediaPeriodId) return
-            if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA && mediaLoadData.trackType == C.TRACK_TYPE_VIDEO) {
-                completeUntilMs = mediaLoadData.mediaEndTimeMs
-            }
-        }
-    }
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-                completeUntilMs = C.TIME_UNSET
                 requestedAt = -Rungs.ASK_AGAIN_MS
-                videoAddress = null
-                loadingHeight = 0
                 forget()
             }
             if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) tell()
@@ -128,7 +107,7 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     private fun underTheTop(): Boolean {
         val showing = playingHeight() ?: return false
         val group = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return false
-        return (0 until group.length).any { group.isTrackSelected(it) && group.getTrackFormat(it).let { f -> minOf(f.width, f.height) > showing } }
+        return (0 until group.length).any { group.isTrackSelected(it) && group.getTrackFormat(it).let { f -> shortEdge(f.width, f.height) > showing } }
     }
 
     /**
@@ -160,29 +139,35 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
 
     private fun act(item: MediaItem, pace: Double?, now: Long) {
         val kind = MediaItems.kind(item)
-        if (kind != MediaItems.KIND_ABR && kind != MediaItems.KIND_AV) return
+        if (!recoverable(kind)) return
         val waiting = player.playbackState == Player.STATE_BUFFERING
         val ladder = kind == MediaItems.KIND_ABR || rungs() > 1
-        if (completeUntilMs >= player.currentPosition + STEP_MS * player.playbackParameters.speed) return
-        if (waiting && ladder && throughput.readingMs(videoAddress) >= DEAD_MS) return rebuild(MediaItems.again(item), now, slow = false)
-        if (pace == null || pace >= KEEPS_UP || soundBehind()) return
-        if (!ladder) {
-            if (waiting || player.totalBufferedDuration < SOON_MS * player.playbackParameters.speed) lower(item, pace, now)
-        } else {
-            adapt(item, now, waiting)
-        }
+        val load = videoLoad
+        if (load?.covers(player) == true) return
+        if (waiting && ladder && throughput.readingMs(load?.address) >= DEAD_MS) return rebuild(MediaItems.again(item), now, slow = false)
+        if (pace == null || pace >= KEEPS_UP || soundBehind(item, load)) return
+        if (ladder) return adapt(item, now, waiting)
+        if (waiting || runningLow()) lower(item, pace, now)
     }
 
+    private fun VideoLoads.Load.covers(player: Player) = completeUntilMs >= player.currentPosition + STEP_MS * player.playbackParameters.speed
+
+    private fun recoverable(kind: String?) = kind == MediaItems.KIND_ABR || kind == MediaItems.KIND_AV
+
+    private fun runningLow() = player.totalBufferedDuration < SOON_MS * player.playbackParameters.speed
+
     /** The merged buffer can be limited by audio while the video file is already ahead. */
-    private fun soundBehind(): Boolean {
+    private fun soundBehind(item: MediaItem, load: VideoLoads.Load?): Boolean {
         if (!player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) return false
-        val rate = throughput.videoRate(videoAddress) ?: return true
-        val bitrate = player.videoFormat?.bitrate?.takeIf { it > 0 } ?: return false
+        val address = load?.address ?: return true
+        val rate = throughput.videoRate(address) ?: return throughput.readingMs(address) == 0L
+        val bitrate = load.bitrate.takeIf { it > 0 } ?: player.videoFormat?.bitrate?.takeIf { it > 0 }
+            ?: MediaItems.height(item)?.let { streams.videoBitrate(item.mediaId, it) } ?: return false
         return rate > bitrate * player.playbackParameters.speed
     }
 
-    private fun playingHeight() = player.videoFormat?.let { minOf(it.width, it.height) }?.takeIf { it > 0 }
-        ?: loadingHeight.takeIf { it > 0 }
+    private fun playingHeight() = player.videoFormat?.let { shortEdge(it.width, it.height) }?.takeIf { it > 0 }
+        ?: videoLoad?.height?.takeIf { it > 0 }
 
     private fun lower(item: MediaItem, pace: Double, now: Long) {
         val video = MediaItems.video(item) ?: return
@@ -212,11 +197,14 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
 
     private fun adapt(item: MediaItem, now: Long, waiting: Boolean) {
         val group = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return
-        val playing = playingHeight() ?: return
         val files = MediaItems.kind(item) == MediaItems.KIND_AV
+        // File resolver keys use the encoded height, including the long edge on portrait video.
+        val playing = if (files) (player.videoFormat?.height ?: videoLoad?.rawHeight) ?: return else playingHeight() ?: return
         val lower = (0 until group.length).filter(group::isTrackSelected).map { group.getTrackFormat(it) }
-            .mapNotNull { if (files) it.id?.substringAfterLast(':')?.toIntOrNull() else minOf(it.height, it.width) }
-            .filter { it in 1 until playing }
+            .associate { format ->
+                val height = if (files) format.id?.substringAfterLast(':')?.toIntOrNull() else shortEdge(format.width, format.height)
+                (height ?: 0) to format.bitrate
+            }.filterKeys { it in 1 until playing }
         if (lower.isEmpty()) return
         if (!files) {
             if (waiting) rebuild(MediaItems.again(item), now)
@@ -225,23 +213,46 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
         prepareFile(item, lower, playing, now, waiting)
     }
 
-    private fun prepareFile(item: MediaItem, lower: List<Int>, playing: Int, now: Long, waiting: Boolean) {
-        val id = item.mediaId
-        val usable = lower.filter { streams.compatible(id, it) }
-        if (usable.isEmpty() && waiting) {
-            // A different codec needs its own source and decoder.
-            val video = MediaItems.video(item) ?: return
-            val height = Rungs.escapeHeight(lower, playing, player.playbackParameters.speed) ?: return
-            if (!auto()) lowered = id
-            return rebuild(MediaItems.build(video, height), now)
+    private fun replacement(heights: Map<Int, Int>, playing: Int): Int? {
+        val speed = player.playbackParameters.speed
+        val rate = throughput.lately()
+        // Without a speculative backup, use the measured fit before a tiny file fills the entire queue.
+        if (!streams.speculative && rate != null) {
+            val budget = rate * RungSelection.FRACTION / speed
+            return heights.filterValues { it <= budget }.keys.maxOrNull() ?: heights.keys.minOrNull()
         }
-        val ready = usable.any { streams.ready(id, it) }
-        if (ready && waiting) rebuild(MediaItems.again(item), now)
-        if (ready || now - requestedAt < Rungs.ASK_AGAIN_MS) return
+        return Rungs.escapeHeight(heights.keys.toList(), playing, speed)
+    }
+
+    private fun prepareFile(item: MediaItem, lower: Map<Int, Int>, playing: Int, now: Long, waiting: Boolean) {
+        val id = item.mediaId
+        val backup = replacement(lower, playing) ?: return
+        val usable = lower.filterKeys { streams.compatible(id, it) }
+        if (usable.keys.any { streams.ready(id, it) }) {
+            if (waiting) rebuild(MediaItems.again(item), now)
+            return
+        }
+        if (waiting && backup !in usable) {
+            reopenFile(backup)
+            return
+        }
         // Once the renderer enters a chunk, Media3 stops asking the selector to reconsider it.
-        val backup = Rungs.escapeHeight(usable, playing, player.playbackParameters.speed) ?: return
+        val height = replacement(usable, playing) ?: return
+        if (height == requestedHeight && now - requestedAt < Rungs.ASK_AGAIN_MS) return
+        requestedHeight = height
         requestedAt = now
-        streams.warm(id, backup, Rungs.HEAD_BYTES)
+        streams.warm(id, height, Rungs.HEAD_BYTES)
+    }
+
+    /** A different codec needs its own source and decoder. */
+    fun reopenFile(height: Int): Boolean {
+        val item = player.currentMediaItem ?: return false
+        if (MediaItems.kind(item) != MediaItems.KIND_AV || MediaItems.height(item) == height) return false
+        val video = MediaItems.video(item) ?: return false
+        if (!auto()) lowered = item.mediaId
+        rebuild(MediaItems.build(video, height), SystemClock.elapsedRealtime())
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        return true
     }
 
     companion object {

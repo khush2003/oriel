@@ -105,7 +105,7 @@ class Result(
  * became of it. Sound is off: Robolectric's audio track never advances, so nothing would play.
  */
 @OptIn(UnstableApi::class)
-class LabRun(private val context: Context, val scenario: Scenario) {
+class LabRun(private val context: Context, val scenario: Scenario, allowSpeculation: Boolean = true) {
     private val server = ShapedServer(scenario.net, SEGMENTS)
     private val abr = Abr(context)
     private val base = "http://127.0.0.1:${server.port}"
@@ -119,7 +119,9 @@ class LabRun(private val context: Context, val scenario: Scenario) {
     }
 
     private val sound = scenario.net.audioPauseMs > 0
-    private val files = cached(Lab.network(abr) { ChunkedDataSource(OkHttpDataSource.Factory(client(8)).createDataSource()) { 10L * 1024 * 1024 } })
+    private val files = cached {
+        ChunkedDataSource(Lab.network(abr, OkHttpDataSource.Factory(client(8))).createDataSource()) { 10L * 1024 * 1024 }
+    }
     private val fixed = ResolvingDataSource.Factory(
         if (!sound) files else DataSource.Factory {
             val audio = cached(OkHttpDataSource.Factory(OkHttpClient())).createDataSource()
@@ -139,6 +141,7 @@ class LabRun(private val context: Context, val scenario: Scenario) {
 
     /** Every height but the one a video opens on takes a resolve and its address's first seconds of refusals to be ready. */
     private val rungs = object : RungStreams {
+        override val speculative = allowSpeculation
         private val readyAt = java.util.concurrent.ConcurrentHashMap<Int, Long>()
         override fun offer(videoId: String, top: Int) = RungStreams.Offer(top, InventedMedia.LADDER.map { it.height })
         override fun ready(videoId: String, height: Int) = (readyAt[height] ?: Long.MAX_VALUE) <= now()

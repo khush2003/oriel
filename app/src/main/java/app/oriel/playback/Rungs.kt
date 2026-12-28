@@ -48,6 +48,7 @@ interface RungStreams {
     val speculative: Boolean get() = true
     fun acquire(videoId: String) = Unit
     fun release(videoId: String) = Unit
+    fun videoBitrate(videoId: String, height: Int): Int? = null
     fun incompatible(videoId: String, height: Int) = Unit
     fun compatible(videoId: String, height: Int) = true
 
@@ -66,7 +67,7 @@ interface RungStreams {
 /** This stream has no index of its segments in its opening: it plays as one file, at one height. */
 internal open class NoIndexIOException(message: String = "No segment index") : IOException(message)
 
-internal class CodecMismatchIOException : NoIndexIOException("Incompatible video codec")
+internal class CodecMismatchIOException(val height: Int) : NoIndexIOException("Incompatible video codec")
 
 /** One height of a video's fixed-quality streams: a file read a segment at a time, by its own index. */
 @OptIn(UnstableApi::class)
@@ -216,7 +217,7 @@ internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private v
             known() -> {
                 if (reading.chunkIndex?.let(Rungs::usable) != true) throw NoIndexIOException()
                 val actual = reading.sampleFormats?.firstOrNull { MimeTypes.isVideo(it.sampleMimeType) }
-                if (rung != null && actual?.sampleMimeType != trackFormat.sampleMimeType) throw CodecMismatchIOException()
+                if (rung != null && actual?.sampleMimeType != trackFormat.sampleMimeType) throw CodecMismatchIOException(rung.height)
                 return true
             }
             // Nothing more to ask for: the index isn't there, or the file ended before what was asked.

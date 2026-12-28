@@ -8,7 +8,6 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import app.oriel.AppGraph
@@ -46,11 +45,11 @@ class UnplayableIOException(message: String) : IOException(message)
  */
 @OptIn(UnstableApi::class)
 class StreamDataSources(private val graph: AppGraph) {
+    private val regular = OkHttpDataSource.Factory(graph.okHttp.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build())
+
     private val http = OkHttpDataSource.Factory(
         graph.okHttp.newBuilder().connectTimeout(8, TimeUnit.SECONDS).mediaClient(graph.abr.throughput),
     )
-
-    private val regular = OkHttpDataSource.Factory(graph.okHttp.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build())
 
     private fun cached(measure: Boolean) = CacheDataSource.Factory()
         .setCache(graph.caches.stream)
@@ -73,7 +72,9 @@ class StreamDataSources(private val graph: AppGraph) {
     /** Headers of the live stream last resolved, which its segment requests need too. */
     private val liveHeaders = ConcurrentHashMap<String, Map<String, String>>()
 
-    val live: DataSource.Factory = ResolvingDataSource.Factory(regular, LiveResolver())
+    val live: DataSource.Factory = liveSource(regular)
+
+    internal fun liveSource(network: DataSource.Factory) = ResolvingDataSource.Factory(graph.abr.measured(network), LiveResolver())
 
     private fun chunkSizeFor(spec: DataSpec): Long {
         val host = spec.uri.host ?: return 0
@@ -151,7 +152,7 @@ class StreamDataSources(private val graph: AppGraph) {
     }
 
     /** A video's other heights for [RungsMediaSource]: each its own resolve, like the one it opened on. */
-    val rungs: RungStreams = WarmRungs(graph, background).also(graph.account::addSwitchListener)
+    internal val rungs = WarmRungs(graph, background).also(graph.account::addSwitchListener)
 
     /** A key under which the stream cache holds a whole stream, so it can play with no network at all. */
     private fun completeCachedKey(prefix: String): String? {
@@ -182,7 +183,7 @@ class StreamDataSources(private val graph: AppGraph) {
         fun warm(url: String, key: String, bytes: Long, resolved: ResolvedStream = stream) {
             if (!canPrecache(epoch)) return
             val spec = DataSpec.Builder().setUri(url.toUri()).setKey(key).setPosition(0).setLength(bytes).setHttpRequestHeaders(resolved.headers).build()
-            runCatching { CacheWriter(background.createDataSource(), spec, null, null).cache() }
+            runCatching { rungs.cacheOpening(spec, resolved, epoch) }
         }
         warm(stream.url, "a:$videoId:${stream.itag}", precacheBytes(stream.bitrate, PRECACHE_AUDIO))
         val video = stream.video ?: return

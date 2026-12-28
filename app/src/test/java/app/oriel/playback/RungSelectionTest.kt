@@ -74,6 +74,12 @@ class RungSelectionTest {
         assertTrue(selection.selectedFormat.height < 1080)
     }
 
+    @Test fun aLowerCeilingCanStillAbandonTheHigherChunkInFlight() {
+        line(600_000)
+        val lower = RungSelection(group, intArrayOf(2, 3, 4, 5), C.SELECTION_REASON_UNKNOWN, meter, RungSelection.Line(throughput), ImmutableList.of())
+        assertTrue(lower.shouldCancelChunkLoad(0, segment(), emptyList()))
+    }
+
     @Test fun liveWaitsForItsEdgeWithoutCancellingItAsADeadVodChunk() {
         line(600_000)
         selection.updateSelectedTrack(0, 0, 2_000_000, emptyList(), emptyArray())

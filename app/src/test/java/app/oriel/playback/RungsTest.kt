@@ -64,7 +64,8 @@ class RungsTest {
         val bytes = bytes(Rungs.HEAD_BYTES.toInt())
         val lower = Rung(360, Format.Builder().setSampleMimeType("video/avc").build(), Rungs.uri("invented", 360))
         val next = RungHead(ByteArrayDataSource(bytes), lower, lower.uri, lower.headBytes, lower.format)
-        assertThrows(CodecMismatchIOException::class.java) { next.load() }
+        val mismatch = assertThrows(CodecMismatchIOException::class.java) { next.load() }
+        assertEquals(360, mismatch.height)
         assertNull(next.extractor)
     }
 

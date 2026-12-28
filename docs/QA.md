@@ -98,7 +98,8 @@ The waste estimate counts canceled loads retried at a different height and can m
 `PlaybackResilienceTest` runs thirteen shorter cases in every build, including a fast line at 4×,
 a bursty start on separate files and a socket going silent during a manually selected HLS video.
 `PlaybackTransitionTest` changes the quality ceiling during an outage and opens a second video
-after a fast first one. It also throttles audio independently, using a fake renderer that
+after a fast first one, with and without a buffered seek. It also checks metered playback
+without speculative requests and throttles audio independently, using a fake renderer that
 consumes the audio samples while the player clock advances. `ThroughputTest` simulates
 overlapping reads.
 

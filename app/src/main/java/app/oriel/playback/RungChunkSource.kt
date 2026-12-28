@@ -80,13 +80,18 @@ internal class RungChunkSource(
                 else if (!ladder.ready(rung)) selection.excludeTrack(i, NOT_READY_MS)
             }
         }
+        prepareFit()
+    }
+
+    private fun prepareFit() {
         val index = ladder.opening.index ?: return
         val share = RungSelection.transferShare(index.durationUs / index.length, speed, ladder.throughput.latencyMs() ?: 0, thin = false)
         val carries = (meter.bitrateEstimate * RungSelection.FRACTION * share / speed).toLong()
         val candidates = picked().filter(ladder::compatible)
         if (candidates.isEmpty()) return
         val fit = Rungs.worth(candidates, carries, ladder::ready) ?: return
-        if (ladder.speculative || candidates.none(ladder::ready)) ladder.warm(fit)
+        // On mobile, prepare a replacement only after measuring the line or when no allowed file is ready.
+        if (ladder.speculative || ladder.throughput.proven() || candidates.none(ladder::ready)) ladder.warm(fit)
     }
 
     /** The rungs the pick is made among, highest first: a ceiling leaves some out. */
