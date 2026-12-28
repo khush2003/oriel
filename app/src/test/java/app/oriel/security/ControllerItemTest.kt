@@ -11,7 +11,6 @@ import app.oriel.playback.MediaItems
 import app.oriel.playback.PlaybackService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -52,6 +51,8 @@ class ControllerItemTest {
 
     @Test fun orielsOwnItemsPassThrough() {
         val own = MediaItems.build(Video(id, "Mine"), 1080)
-        assertSame(own, PlaybackService.controllerItem(own, trusted = true, height = 720))
+        val accepted = PlaybackService.controllerItem(own, trusted = true, height = 720)!!
+        assertEquals(own.localConfiguration?.uri, accepted.localConfiguration?.uri)
+        assertEquals("Mine", MediaItems.video(accepted)?.title)
     }
 }

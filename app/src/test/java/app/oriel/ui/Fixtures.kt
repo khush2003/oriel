@@ -3,6 +3,8 @@ package app.oriel.ui
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import app.oriel.core.Storyboard
 import app.oriel.core.model.Channel
 import app.oriel.core.model.ChannelRef
@@ -22,6 +24,13 @@ import app.oriel.ui.player.WatchState
 
 /** The watch page's description, by what a tap on it does. */
 internal val opensDescription = SemanticsMatcher("opens the description") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "Open the description" }
+
+internal fun ComposeTestRule.awaitFeedCard(title: String) {
+    waitUntil(timeoutMillis = 5_000) {
+        mainClock.advanceTimeByFrame()
+        onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty()
+    }
+}
 
 /** An invented catalogue for screenshots: every title, name and comment here is original placeholder text. */
 object Fixtures {

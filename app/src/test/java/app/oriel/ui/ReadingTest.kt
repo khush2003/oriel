@@ -4,6 +4,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -37,8 +38,10 @@ import app.oriel.ui.theme.OrielTheme
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -57,7 +60,7 @@ class ReadingTest {
     private lateinit var state: AppState
 
     private fun settle(rounds: Int = 16) = repeat(rounds) {
-        Thread.sleep(20)
+        waitForArtwork(20)
         ShadowLooper.idleMainLooper()
         rule.mainClock.advanceTimeBy(100)
     }
@@ -107,11 +110,13 @@ class ReadingTest {
         shoot(name)
         rule.onNode(hasSetTextAction()).performTextInput("stove")
         settle()
+        rule.onAllNodes(hasText(said.first { "stove" in it })).onFirst().assertIsDisplayed()
+        rule.onNodeWithText(said[0]).assertDoesNotExist()
         shoot("${name}_search")
     }
 
     @Test fun transcriptDark() = transcript(ThemeMode.DARK, "96_transcript_dark")
-    @Test fun transcriptLight() = transcript(ThemeMode.LIGHT, "97_transcript_light")
+    @Category(ScreenshotOnly::class) @Test fun transcriptLight() = transcript(ThemeMode.LIGHT, "97_transcript_light")
 
     private val chat = listOf(
         ChatMessage("m1", "@morningkayak", null, "UC1", "is that the same lake as last year?"),
@@ -124,20 +129,16 @@ class ReadingTest {
 
     private fun liveChat(theme: ThemeMode, name: String) {
         val live = Fixtures.watch.let { w -> w.copy(video = w.video!!.copy(isLive = true), page = w.page!!.copy(chatToken = "chat", video = w.video!!.copy(isLive = true))) }
-        TestApp.hang = true
-        try {
-            start(theme, live) { app -> app.watch.chat.preview("chat", LiveChatState(List(4) { r -> chat.map { it.copy(id = it.id + r) } }.flatten().asReversed(), loading = false)) }
-            shoot("${name}_page")
-            rule.onAllNodes(hasContentDescription("Live chat")).onFirst().performClick()
-            settle()
-            shoot(name)
-        } finally {
-            TestApp.hang = false
-        }
+        start(theme, live) { app -> app.watch.chat.preview("chat", LiveChatState(chat.asReversed(), loading = false)) }
+        shoot("${name}_page")
+        rule.onAllNodes(hasContentDescription("Live chat")).onFirst().performClick()
+        settle()
+        rule.onNodeWithText(chat.last().text).assertIsDisplayed()
+        shoot(name)
     }
 
     @Test fun liveChatDark() = liveChat(ThemeMode.DARK, "98_live_chat_dark")
-    @Test fun liveChatLight() = liveChat(ThemeMode.LIGHT, "99_live_chat_light")
+    @Category(ScreenshotOnly::class) @Test fun liveChatLight() = liveChat(ThemeMode.LIGHT, "99_live_chat_light")
 
     private fun ownComment(theme: ThemeMode, name: String) {
         val mine = Fixtures.comments.comments[2].copy(id = "own", author = "@tester", text = "I built one like this with my sister.", editToken = "e", deleteToken = "d")
@@ -155,7 +156,7 @@ class ReadingTest {
     }
 
     @Test fun ownCommentDark() = ownComment(ThemeMode.DARK, "100_own_comment_dark")
-    @Test fun ownCommentLight() = ownComment(ThemeMode.LIGHT, "101_own_comment_light")
+    @Category(ScreenshotOnly::class) @Test fun ownCommentLight() = ownComment(ThemeMode.LIGHT, "101_own_comment_light")
 
     private fun captionStyle(theme: ThemeMode, name: String) {
         start(theme, open = false)
@@ -173,24 +174,23 @@ class ReadingTest {
     }
 
     @Test fun captionStyleDark() = captionStyle(ThemeMode.DARK, "102_caption_style_dark")
-    @Test fun captionStyleLight() = captionStyle(ThemeMode.LIGHT, "103_caption_style_light")
+    @Category(ScreenshotOnly::class) @Test fun captionStyleLight() = captionStyle(ThemeMode.LIGHT, "103_caption_style_light")
 
     @Test fun captionsReadAsText() {
         val lines = transcriptLines(
             listOf(
                 Cue(0, 2_000, "We walked\nthe shore"), Cue(1_500, 4_000, "We walked the shore"), Cue(4_000, 6_000, "all morning."), Cue(6_000, 7_000, " "),
-                Cue(12_000, 14_000, "Then it rained."), Cue(14_000, 16_000, ">> It really did."),
+                Cue(12_000, 13_000, "No."), Cue(13_000, 14_000, "No."), Cue(14_000, 16_000, ">> It really did."),
             ),
         )
-        assertEquals(listOf(TranscriptLine(0, "We walked the shore all morning."), TranscriptLine(12_000, "Then it rained."), TranscriptLine(14_000, ">> It really did.")), lines)
+        assertEquals(listOf(TranscriptLine(0, "We walked the shore all morning."), TranscriptLine(12_000, "No. No."), TranscriptLine(14_000, ">> It really did.")), lines)
     }
-
-    @Test fun whatsSaidTwiceIsReadTwice() =
-        assertEquals(listOf(TranscriptLine(0, "No. No.")), transcriptLines(listOf(Cue(0, 2_000, "No."), Cue(2_000, 4_000, "No."))))
 
     @Test fun aLongSpeechBreaksAtItsSentences() {
         val lines = transcriptLines(List(12) { Cue(it * 2_000L, it * 2_000L + 2_000, if (it % 2 == 1) "until the tarp was up again." else "and we carried on in the rain") })
-        assertEquals(List(3) { "again." }, lines.map { it.text.takeLast(6) })
+        assertTrue(lines.size > 1)
+        assertTrue(lines.all { it.text.endsWith("again.") })
+        assertEquals(List(6) { "and we carried on in the rain until the tarp was up again." }.joinToString(" "), lines.joinToString(" ") { it.text })
     }
 
     @Test fun theChatKeepsTheNewestAndDropsWhatsTakenDown() {

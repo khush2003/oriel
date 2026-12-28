@@ -26,7 +26,6 @@ import app.oriel.ui.navigation.SettingsRoute
 import app.oriel.ui.navigation.Tab
 import app.oriel.ui.theme.OrielTheme
 import org.junit.After
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -65,7 +64,6 @@ class FrameCostTest {
     }
 
     private fun start(playing: Boolean, open: Boolean = false) {
-        assumeTrue(System.getProperty("oriel.frames") == "true")
         graph.settings.update { it.copy(miniPlayer = MiniPlayer.BAR) }
         Composer.setTracer(object : CompositionTracer {
             override fun isTraceInProgress() = counting

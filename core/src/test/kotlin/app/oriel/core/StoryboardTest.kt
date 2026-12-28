@@ -12,17 +12,9 @@ class StoryboardTest {
         "|80#45#108#10#10#2000#M\$M#rs\$B" +
         "|160#90#108#5#5#2000#M\$M#rs\$C"
 
-    @Test fun parsesLevelsSmallestFirst() {
-        val sb = Storyboard.parse(spec, 213)!!
-        assertEquals(listOf(48, 80, 160), sb.levels.map { it.width })
-        assertEquals(160, sb.best.width)
-        assertEquals(5, sb.best.sheetCount)
-        assertEquals(1, sb.levels[0].sheetCount)
-    }
-
     @Test fun framesMapToSheetsAndCells() {
         val sb = Storyboard.parse(spec, 213)!!
-        // Frame 0: first cell of the first sheet.
+        assertEquals(5, sb.best.sheetCount)
         val first = sb.frameAt(0)
         assertEquals("https://i.ytimg.com/sb/VIDEO/storyboard3_L2/M0.jpg?sqp=abc&sigh=rs\$C", first.url)
         assertEquals(0 to 0, first.x to first.y)

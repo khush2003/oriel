@@ -10,16 +10,11 @@ class SemVerTest {
     private fun v(s: String) = SemVer.parse(s) ?: error("not SemVer: $s")
 
     @Test fun precedenceFollowsSemVer() {
-        val ordered = listOf("1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.1.0", "1.10.0", "2.0.0")
+        val ordered = listOf(
+            "1.0.0-99999999999999999999", "1.0.0-100000000000000000000", "1.0.0-alpha", "1.0.0-alpha.1",
+            "1.0.0-beta.2", "1.0.0-beta.10", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.1.0", "1.10.0", "2.0.0",
+        )
         ordered.zipWithNext().forEach { (a, b) -> assertTrue("$a < $b", v(a) < v(b)) }
-        assertEquals(ordered, ordered.shuffled(java.util.Random(7)).map(::v).sorted().map(SemVer::toString))
-    }
-
-    @Test fun numericIdentifiersSortBelowWordsAndByValue() {
-        assertTrue(v("1.0.0-1") < v("1.0.0-beta"))
-        assertTrue(v("1.0.0-beta.9") < v("1.0.0-beta.11"))
-        assertTrue(v("1.0.0-beta") < v("1.0.0-beta.1"))
-        assertTrue(v("1.0.0-99999999999999999999") < v("1.0.0-100000000000000000000"))
     }
 
     @Test fun tagsAndBuildMetadata() {

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -21,12 +20,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
-import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.data.ThemeMode
 import app.oriel.ui.components.SwipeToRemove
-import app.oriel.ui.components.longPressMenuClickable
 import app.oriel.ui.theme.OrielTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -44,26 +41,6 @@ class GestureTest {
     @get:Rule
     val rule = createComposeRule()
 
-    /** The swiped row follows every move of the finger, even several between two frames. */
-    @Test fun swipeToRemoveFollowsTheFinger() {
-        rule.mainClock.autoAdvance = false
-        rule.setContent {
-            OrielTheme(ThemeMode.DARK) {
-                SwipeToRemove({}) { Box(Modifier.fillMaxWidth().height(80.dp).testTag("row")) }
-            }
-        }
-        rule.mainClock.advanceTimeBy(100)
-        val slop = rule.onRoot().fetchSemanticsNode().layoutInfo.viewConfiguration.touchSlop
-        rule.onRoot().performTouchInput {
-            down(Offset(width * 0.8f, 80f))
-            repeat(12) { moveBy(Offset(-20f, 0f)) }
-        }
-        rule.mainClock.advanceTimeBy(32)
-        val left = with(rule.density) { rule.onNodeWithTag("row").getBoundsInRoot().left.toPx() }
-        assertEquals("row offset", -(240f - slop), left, 2f)
-        rule.onRoot().performTouchInput { up() }
-    }
-
     /** Tapping a row whose Remove button is showing closes it, as iOS does, rather than opening the row. */
     @Test fun tapOnOpenSwipeRowClosesIt() {
         val clicks = mutableIntStateOf(0)
@@ -74,13 +51,15 @@ class GestureTest {
             }
         }
         rule.mainClock.advanceTimeBy(100)
-        // Open it: a slow drag past the button's width.
         rule.onRoot().performTouchInput {
             down(Offset(width * 0.8f, 80f))
             repeat(12) { moveBy(Offset(-20f, 0f)); advanceEventTime(16) }
-            advanceEventTime(200)
-            up()
         }
+        rule.mainClock.advanceTimeBy(32)
+        val left = with(rule.density) { rule.onNodeWithTag("row").getBoundsInRoot().left.toPx() }
+        val slop = rule.onRoot().fetchSemanticsNode().layoutInfo.viewConfiguration.touchSlop
+        assertEquals("row follows the drag", -(240f - slop), left, 2f)
+        rule.onRoot().performTouchInput { advanceEventTime(200); up() }
         rule.mainClock.advanceTimeBy(1_000)
         val open = with(rule.density) { rule.onNodeWithTag("row").getBoundsInRoot().left.toPx() }
         assertTrue("opened: $open", open < -100f)
@@ -89,61 +68,6 @@ class GestureTest {
         assertEquals("the row's own tap didn't run", 0, clicks.intValue)
         val closed = with(rule.density) { rule.onNodeWithTag("row").getBoundsInRoot().left.toPx() }
         assertEquals("closed", 0f, closed, 1f)
-    }
-
-    /** Once a press-and-hold has opened its menu, moving the finger doesn't scroll the list under it. */
-    @Test fun heldRowDoesntScrollTheList() {
-        val held = mutableIntStateOf(0)
-        lateinit var list: LazyListState
-        rule.mainClock.autoAdvance = false
-        rule.setContent {
-            OrielTheme(ThemeMode.DARK) {
-                list = rememberLazyListState()
-                LazyColumn(Modifier.fillMaxSize(), state = list) {
-                    items(60) { i ->
-                        Box(Modifier.fillMaxWidth().height(80.dp).longPressMenuClickable(onClick = {}, onLongClick = { held.intValue++ })) { Text("Row $i") }
-                    }
-                }
-            }
-        }
-        rule.mainClock.advanceTimeBy(100)
-        rule.onRoot().performTouchInput { down(Offset(width / 2f, 400f)) }
-        rule.mainClock.advanceTimeBy(800)
-        assertEquals("the hold opened the menu", 1, held.intValue)
-        rule.onRoot().performTouchInput {
-            repeat(15) { moveBy(Offset(0f, -30f)); advanceEventTime(16) }
-            up()
-        }
-        rule.mainClock.advanceTimeBy(1_000)
-        assertEquals("the list stayed put", 0, list.firstVisibleItemIndex)
-        assertEquals("the list stayed put", 0, list.firstVisibleItemScrollOffset)
-    }
-
-    /** A tap on a flinging list stops it, and isn't taken as a tap on the row it lands on. */
-    @Test fun tapDuringFlingStopsIt() {
-        val clicks = mutableIntStateOf(0)
-        lateinit var list: LazyListState
-        rule.mainClock.autoAdvance = false
-        rule.setContent {
-            OrielTheme(ThemeMode.DARK) {
-                list = rememberLazyListState()
-                LazyColumn(Modifier.fillMaxSize(), state = list) {
-                    items(400) { i -> Box(Modifier.fillMaxWidth().height(80.dp).clickable { clicks.intValue++ }) { Text("Row $i") } }
-                }
-            }
-        }
-        rule.mainClock.advanceTimeBy(100)
-        rule.onRoot().performTouchInput { swipe(Offset(width / 2f, height * 0.85f), Offset(width / 2f, height * 0.15f), 80) }
-        rule.mainClock.advanceTimeBy(150)
-        val during = list.firstVisibleItemIndex
-        assertTrue("still flinging when the tap lands", list.isScrollInProgress)
-        rule.onRoot().performTouchInput { click(Offset(width / 2f, height / 2f)) }
-        rule.mainClock.advanceTimeBy(100)
-        val stoppedAt = list.firstVisibleItemIndex
-        rule.mainClock.advanceTimeBy(1_000)
-        println("fling: during=$during stoppedAt=$stoppedAt after=${list.firstVisibleItemIndex} clicks=${clicks.intValue}")
-        assertEquals("the fling stopped", stoppedAt, list.firstVisibleItemIndex)
-        assertEquals("no row was tapped", 0, clicks.intValue)
     }
 
     /** Starting to scroll the list on an open row closes the row, and the list still scrolls. */

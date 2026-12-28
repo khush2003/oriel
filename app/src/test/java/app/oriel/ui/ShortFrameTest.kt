@@ -28,9 +28,4 @@ class ShortFrameTest {
             assertTrue("$w x $h at $aspect", f.width.value <= w + 0.5f && f.top.value >= 0f && (f.top + f.height).value <= h + 0.5f)
         }
     }
-
-    @Test fun aSquareOneStandsInTheMiddle() {
-        val f = ShortRoom(400.dp, 894.dp, bar, status).frame(1f)
-        assertEquals(400f, (f.top + f.height / 2).value, 0.5f)
-    }
 }

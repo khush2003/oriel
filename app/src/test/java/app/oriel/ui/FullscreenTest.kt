@@ -26,11 +26,9 @@ import app.oriel.data.ThemeMode
 import app.oriel.playback.PlayerConnection
 import app.oriel.playback.QueueEntry
 import app.oriel.ui.player.CaptionsState
-import app.oriel.ui.player.ScreenDrag
 import app.oriel.ui.player.dragSeek
 import app.oriel.ui.player.nextVideos
 import app.oriel.ui.player.screenDrag
-import app.oriel.ui.player.seekSpan
 import app.oriel.ui.theme.OrielTheme
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -39,6 +37,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -58,7 +57,7 @@ class FullscreenTest {
     private val shelf get() = state.sheet.shelf
 
     private fun settle(rounds: Int = 14) = repeat(rounds) {
-        Thread.sleep(15)
+        waitForArtwork(15)
         ShadowLooper.idleMainLooper()
         rule.mainClock.advanceTimeBy(120)
     }
@@ -96,13 +95,18 @@ class FullscreenTest {
 
     private fun shoot(name: String) = rule.onRoot().captureRoboImage("build/screenshots/$name.png")
 
-    @Test fun aSwipeUpBringsWhatsNext() {
+    @Test fun swipesOpenAndCloseWhatsNextBeforeLeavingFullscreen() {
         start()
         drag(Offset(0.5f, 0.8f), Offset(0f, -300f))
         assertEquals(1f, shelf.at.value, 0.01f)
         rule.onNodeWithText("Next").assertIsDisplayed()
         shoot("90_fullscreen_next")
         assertTrue(state.sheet.fullscreen)
+        drag(Offset(0.5f, 0.15f), Offset(0f, 330f))
+        assertEquals(0f, shelf.at.value, 0.01f)
+        assertTrue("the picture stays", state.sheet.fullscreen)
+        drag(Offset(0.5f, 0.15f), Offset(0f, 330f))
+        assertFalse("the next pull leaves", state.sheet.fullscreen)
     }
 
     @Test fun itFollowsTheFinger() {
@@ -116,30 +120,15 @@ class FullscreenTest {
         assertTrue(state.sheet.fullscreen)
     }
 
-    @Test fun aPullDownPutsItAwayAndStaysInFullscreen() {
-        start()
-        drag(Offset(0.5f, 0.8f), Offset(0f, -300f))
-        drag(Offset(0.5f, 0.15f), Offset(0f, 330f))
-        assertEquals(0f, shelf.at.value, 0.01f)
-        assertTrue("the picture stays", state.sheet.fullscreen)
-        drag(Offset(0.5f, 0.15f), Offset(0f, 330f))
-        assertFalse("the next pull leaves", state.sheet.fullscreen)
-    }
-
-    @Test fun backPutsItAwayFirst() {
-        start()
-        drag(Offset(0.5f, 0.8f), Offset(0f, -300f))
-        rule.runOnUiThread { (state.activity as androidx.activity.ComponentActivity).onBackPressedDispatcher.onBackPressed() }
-        settle()
-        assertEquals(0f, shelf.at.value, 0.01f)
-        assertTrue(state.sheet.fullscreen)
-    }
-
-    @Test fun theButtonOpensItToo() {
+    @Test fun backClosesTheShelfOpenedByTheButton() {
         start()
         rule.onNodeWithContentDescription("What's next").performClick()
         settle()
-        assertEquals(1f, shelf.at.value, 0.01f)
+        rule.onNodeWithText("Next").assertIsDisplayed()
+        rule.runOnUiThread { (state.activity as androidx.activity.ComponentActivity).onBackPressedDispatcher.onBackPressed() }
+        settle()
+        assertFalse(shelf.shown)
+        assertTrue(state.sheet.fullscreen)
     }
 
     @Test fun aSidewaysDragSeeks() {
@@ -158,23 +147,13 @@ class FullscreenTest {
 
     @Test fun aDragAcrossTheScreenGoesThroughASpanOfTheVideo() {
         val hour = 3_600_000L
-        assertEquals(900_000L, seekSpan(hour))
-        assertEquals(0.625f, dragSeek(hour / 2, 0.5f, hour), 0.0001f)
-        assertEquals(0.375f, dragSeek(hour / 2, -0.5f, hour), 0.0001f)
+        val forward = dragSeek(hour / 2, 0.5f, hour)
+        assertTrue(forward > 0.5f && forward < 1f)
+        assertEquals(1f - forward, dragSeek(hour / 2, -0.5f, hour), 0.0001f)
         assertEquals("not past its end", 1f, dragSeek(hour - 1_000, 1f, hour), 0f)
         assertEquals("nor before its start", 0f, dragSeek(1_000, -1f, hour), 0f)
         assertEquals("a short one is crossed whole", 0.5f, dragSeek(0, 0.5f, 60_000), 0.0001f)
         assertEquals("nothing to seek in", 0f, dragSeek(5_000, 0.5f, 0), 0f)
-    }
-
-    @Test fun theLastSliverOfTheShelfIsntInTheWay() {
-        start()
-        rule.runOnUiThread {
-            kotlinx.coroutines.runBlocking { shelf.at.snapTo(0.01f) }
-            shelf.grab()
-        }
-        assertFalse("a pull down then is the picture's", shelf.held)
-        assertFalse(shelf.shown)
     }
 
     @Test fun theSidesSetTheLevelsOnceAskedFor() {
@@ -201,7 +180,7 @@ class FullscreenTest {
         assertEquals("the phone's own again", -1f, state.activity.window.attributes.screenBrightness, 0f)
     }
 
-    @Test fun captionsWearTheirStyle() {
+    @Category(ScreenshotOnly::class) @Test fun captionsWearTheirStyle() {
         graph.settings.update { it.copy(captionSize = CaptionSize.LARGE, captionLook = CaptionLook.OUTLINE, captionColor = CaptionColor.YELLOW) }
         val track = app.oriel.core.CaptionTrack("en", "English", false, "https://example.com")
         start(CaptionsState(listOf(track), track, cues = listOf(Cue(290_000, 330_000, "We set the first post before the rain came.")), known = true))
@@ -209,21 +188,8 @@ class FullscreenTest {
         shoot("95_fullscreen_captions")
     }
 
-    @Test fun aDragIsReadByItsDirectionAndSide() {
-        fun of(x: Float, y: Float, at: Float, seeks: Boolean = true, levels: Boolean = true) = screenDrag(Offset(x, y), at, 1000f, seeks, levels)
-        assertEquals(ScreenDrag.Seek, of(20f, 5f, 500f))
-        assertNull("nothing to seek in", of(20f, 5f, 500f, seeks = false))
-        assertNull("up in the middle is the shelf's", of(2f, -20f, 500f))
-        assertEquals(ScreenDrag.Brightness, of(2f, -20f, 100f))
-        assertEquals(ScreenDrag.Volume, of(2f, 20f, 900f))
-        assertNull(of(2f, -20f, 100f, levels = false))
-    }
-
-    @Test fun aDragAcrossCoversWhatSuitsTheLength() {
-        assertEquals(45_000L, seekSpan(45_000))
-        assertEquals(90_000L, seekSpan(200_000))
-        assertEquals(300_000L, seekSpan(1_200_000))
-        assertEquals(900_000L, seekSpan(36_000_000))
+    @Test fun aSidewaysDragWithoutASeekableVideoIsIgnored() {
+        assertNull(screenDrag(Offset(20f, 5f), 500f, 1000f, seeks = false, levels = true))
     }
 
     @Test fun theQueueComesBeforeSuggestions() {

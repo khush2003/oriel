@@ -66,7 +66,8 @@ class AccountStorageTest {
         val libraryScope = CoroutineScope(SupervisorJob()).also { scopes += it }
         val yt = YouTube(OkHttpClient.Builder().addInterceptor { chain ->
             sent += chain.request().header("Cookie")
-            throw java.io.IOException("offline test")
+            // A timeout ends the request without the client's retry backoff.
+            throw java.net.SocketTimeoutException("offline test")
         }.build())
         val store = ProfileStore(context, files, box)
         val library = ActiveLibrary(libraryScope, store::dir, prepare = store::adoptLegacyFiles, initial = store.index.active)
@@ -329,18 +330,25 @@ class AccountStorageTest {
     }
 
     @Test fun afterASwitchNothingGoesOutWithTheAccountLeft() = runBlocking {
-        val built = Built(SecretBox { key() })
+        val k = key()
+        val built = Built(SecretBox { k })
         built.manager.restore()
         built.manager.signIn(cookie, "fake-sync-a")
         built.settle()
         val a = built.manager.active.value
         built.manager.signIn(other, "fake-sync-b")
         built.settle()
-        // Every request the client made went out with the sign-in of the account in use when it was made.
-        assertTrue(sent.all { it == null || it.contains("fake1") || it.contains("fake2") || it.startsWith("PREF") })
+        assertTrue(sent.any { it?.contains("fake2") == true })
+        // A recently synced profile lets us run the sync directly instead of waiting for the scheduled one.
+        built.store.update { it.change(a.id) { profile -> profile.copy(lastSync = System.currentTimeMillis()) } }
         sent.clear()
-        built.manager.switchTo(a.id)
+        assertTrue(built.manager.switchTo(a.id))
         built.settle()
+        val refreshRequests = sent.size
+        assertTrue(refreshRequests > 0)
+        built.manager.sync()
+        assertTrue(sent.size > refreshRequests)
+        assertTrue(sent.any { it?.contains("fake1") == true })
         assertTrue(sent.none { it?.contains("fake2") == true })
     }
 }

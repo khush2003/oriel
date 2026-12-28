@@ -16,13 +16,9 @@ class PrecacheBytesTest {
         assertEquals(null, precacheFallback(1080, 6_000_000, listOf(1080), 10_000_000, 4f))
     }
 
-    @Test fun unknownBitrateKeepsTheFloor() {
+    @Test fun unknownAndLowBitratesKeepTheFloor() {
         assertEquals(PRECACHE_VIDEO, precacheBytes(null, PRECACHE_VIDEO))
         assertEquals(PRECACHE_AUDIO, precacheBytes(0, PRECACHE_AUDIO))
-    }
-
-    @Test fun lowBitratesKeepTheFloor() {
-        // 160 kbps audio, 720p H.264.
         assertEquals(PRECACHE_AUDIO, precacheBytes(160_000, PRECACHE_AUDIO))
         assertEquals(PRECACHE_VIDEO, precacheBytes(1_500_000, PRECACHE_VIDEO))
     }

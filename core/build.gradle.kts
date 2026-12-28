@@ -23,14 +23,8 @@ tasks.test {
     useJUnitPlatform()
     // Compiles to 17 for Android, but InnerTubeX is Java 21 bytecode, so the test JVM must be 21.
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
-    project.findProperty("dumps")?.let { systemProperty("oriel.dumps", it.toString()) }
     // Live tests hit YouTube; opt in with -Plive=true so offline builds stay green.
     systemProperty("oriel.live", project.findProperty("live")?.toString() ?: "false")
-    project.findProperty("streams")?.let { systemProperty("oriel.streams", it.toString()) }
-    systemProperty("oriel.probe", project.findProperty("probe")?.toString() ?: "false")
     project.findProperty("ids")?.let { systemProperty("oriel.ids", it.toString()) }
-    project.findProperty("debug")?.let { systemProperty("oriel.debug", it.toString()) }
-    project.findProperty("repeat")?.let { systemProperty("oriel.repeat", it.toString()) }
-    project.findProperty("plans")?.let { systemProperty("oriel.plans", it.toString()) }
     testLogging { events("passed", "failed", "skipped"); showStandardStreams = true; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }

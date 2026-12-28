@@ -7,15 +7,12 @@ import org.junit.Test
 
 /** A page's key, whatever it holds, names a file inside the cache directory. */
 class PageDiskCacheKeyTest {
-    @Test fun plainKeysKeepTheirNames() {
-        assertEquals("home-true.json", PageDiskCache.fileName("home-true"))
-        assertEquals("inbox--12345.json", PageDiskCache.fileName("inbox--12345"))
-    }
-
-    @Test fun otherKeysAreHashedIntoOneName() {
-        for (key in listOf("../../shared_prefs/account", "a/b", "", "x".repeat(300), "channel:UC fake")) {
-            val name = PageDiskCache.fileName(key)
-            assertTrue(name, name.startsWith("h-") && name.endsWith(".json"))
+    @Test fun unsafeKeysStayInsideTheCacheAndDoNotCollide() {
+        val keys = listOf("../../shared_prefs/account", "a/b", "a_b", "", "x".repeat(300), "channel:UC fake")
+        val names = keys.map { PageDiskCache.fileName(it) }
+        assertEquals(keys.size, names.distinct().size)
+        for (name in names) {
+            assertTrue(name.length in 1..255)
             assertFalse(name, name.contains('/') || name.contains(".."))
         }
     }

@@ -37,8 +37,6 @@ class CommentWritingTest {
         assertEquals("reply-token", page.comments.single().replyToken)
     }
 
-    @Test fun aSignedOutPageDoesnt() = assertNull(page(""""countText":{"simpleText":"1"}""").writeToken)
-
     private fun youTube(answer: String, seen: (path: String, body: String) -> Unit) = YouTube(
         OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()

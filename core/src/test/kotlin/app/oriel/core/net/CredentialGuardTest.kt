@@ -6,7 +6,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** The session's headers reach YouTube's and Google's hosts over HTTPS, and nowhere else. Invented values. */
@@ -27,7 +26,7 @@ class CredentialGuardTest {
             "https://accounts.google.com/x",
         )) {
             val request = signed(url)
-            assertSame(request, CredentialGuard.guard(request), url)
+            assertTrue(CredentialGuard.guard(request).headers == request.headers, url)
         }
     }
 

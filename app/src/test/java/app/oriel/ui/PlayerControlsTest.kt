@@ -39,6 +39,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -67,7 +68,7 @@ class PlayerControlsTest {
     )
 
     private fun settle(rounds: Int = 8) = repeat(rounds) {
-        Thread.sleep(15)
+        waitForArtwork(15)
         ShadowLooper.idleMainLooper()
         rule.mainClock.advanceTimeBy(60)
     }
@@ -491,7 +492,7 @@ class PlayerControlsTest {
         shoot("p_settings_open")
     }
 
-    @Test fun theSettingsOnALightPage() {
+    @Category(ScreenshotOnly::class) @Test fun theSettingsOnALightPage() {
         start(Setup(theme = ThemeMode.LIGHT))
         shoot("p_rest_light")
         rule.onNodeWithContentDescription("Settings").performClick()
@@ -499,14 +500,14 @@ class PlayerControlsTest {
         shoot("p_settings_light")
     }
 
-    @Test fun solidWithoutTransparency() {
+    @Category(ScreenshotOnly::class) @Test fun solidWithoutTransparency() {
         start(Setup(solid = true, queue = 4))
         rule.runOnUiThread { connection.seekTo(900_000) }
         settle()
         shoot("p_solid")
     }
 
-    @Test fun largeText() {
+    @Category(ScreenshotOnly::class) @Test fun largeText() {
         start(Setup(fontScale = 1.6f))
         shoot("p_large_text")
         rule.onNodeWithContentDescription("Settings").performClick()
@@ -530,7 +531,7 @@ class PlayerControlsTest {
         assertEquals(1, described("Pause"))
     }
 
-    @Test @Config(qualifiers = LANDSCAPE)
+    @Category(ScreenshotOnly::class) @Test @Config(qualifiers = LANDSCAPE)
     fun fullscreenWithAQueue() {
         start(Setup(full = true, queue = 4))
         rule.runOnUiThread { connection.setSpeed(1.5f); graph.settings.update { it.copy(timeLeft = true) } }
@@ -563,7 +564,7 @@ class PlayerControlsTest {
         assertTrue("fullscreen stays", state.sheet.fullscreen)
     }
 
-    @Test @Config(qualifiers = LANDSCAPE)
+    @Category(ScreenshotOnly::class) @Test @Config(qualifiers = LANDSCAPE)
     fun theChaptersBesideThePicture() {
         start(Setup(full = true))
         rule.onNodeWithText("Foundations").performClick()
