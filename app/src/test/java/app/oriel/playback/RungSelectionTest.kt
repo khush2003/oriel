@@ -11,6 +11,7 @@ import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.source.chunk.MediaChunk
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection.Definition
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.collect.ImmutableList
@@ -33,6 +34,7 @@ class RungSelectionTest {
     private val throughput = Throughput { now }
     private var estimate = 0L
     private var hold = false
+    private val ceilings = Ceilings()
     private val meter = object : BandwidthMeter {
         override fun getBitrateEstimate() = throughput.steady() ?: estimate
         override fun getTransferListener(): TransferListener? = null
@@ -40,7 +42,7 @@ class RungSelectionTest {
         override fun removeEventListener(eventListener: BandwidthMeter.EventListener) = Unit
     }
     private val selection by lazy {
-        RungSelection(group, IntArray(heights.size) { it }, C.SELECTION_REASON_UNKNOWN, meter, RungSelection.Line(throughput) { hold }, ImmutableList.of())
+        RungSelection(group, IntArray(heights.size) { it }, C.SELECTION_REASON_UNKNOWN, meter, RungSelection.Line(throughput, ceilings = ceilings) { hold }, ImmutableList.of())
     }
 
     /** The line carries [bps] for [ms], seen by the meter. */
@@ -72,6 +74,45 @@ class RungSelectionTest {
         throughput.doubt(40_000_000)
         selection.updateSelectedTrack(0, 0, C.TIME_UNSET, listOf(chunk), emptyArray())
         assertTrue(selection.selectedFormat.height < 1080)
+    }
+
+    @Test fun aForcedRetryOfTheSameHlsSegmentDoesNotLoop() {
+        line(300_000)
+        val first = segment()
+        assertTrue(selection.shouldCancelChunkLoad(0, first, emptyList()))
+        assertTrue(selection.shouldCancelChunkLoad(0, first, emptyList()))
+        assertFalse(selection.shouldCancelChunkLoad(0, segment(), emptyList()))
+        selection.onDiscontinuity()
+        assertTrue(selection.shouldCancelChunkLoad(0, segment(), emptyList()))
+    }
+
+    @Test fun anExplicitTrackOverrideDoesNotInheritOrExpandThePreviousCeiling() {
+        val supported = Definition(group, 0, 1, 2, 3)
+        val capped = Definition(group, 2, 3)
+        ceilings.record(capped, supported)
+        assertEquals(supported, ceilings.expand(capped))
+        assertFalse(selection.allowed(0))
+        val override = Definition(group, 0, 1)
+        assertEquals(override, ceilings.expand(override))
+        assertTrue(selection.allowed(0))
+    }
+
+    @Test fun aMovingCeilingGovernsTheNextChunkEvenWithAFullBuffer() {
+        line(20_000_000)
+        hold = true
+        assertEquals(1080, pick(24.0, 2f))
+        ceilings.limit(group).tracks = intArrayOf(3, 4, 5)
+        assertEquals(360, pick(24.0, 2f))
+        assertTrue(selection.recovering())
+        ceilings.limit(group).tracks = intArrayOf(0, 1, 2, 3, 4, 5)
+        assertEquals(1080, pick(24.0, 2f))
+    }
+
+    @Test fun theOnlyRungUnderANewCeilingMayStillBeTemporarilyExcluded() {
+        line(20_000_000)
+        selection.excludeTrack(5, 10_000)
+        ceilings.limit(group).tracks = intArrayOf(5)
+        assertEquals(144, pick(5.0))
     }
 
     @Test fun aLowerCeilingCanStillAbandonTheHigherChunkInFlight() {
@@ -116,10 +157,48 @@ class RungSelectionTest {
         assertEquals(720, pick(0.0))
     }
 
+    @Test fun aShortBurstMustCarryAWholeUpgradeBeforeTheBufferRunsOut() {
+        estimate = 9_000_000
+        assertEquals(720, pick(0.0))
+        line(8_000_000)
+        assertEquals(720, pick(3.2))
+        assertEquals(1080, pick(4.0))
+    }
+
     @Test fun aPickedHeightOpensOnItsRungWhereTheLineIsRememberedToCarryIt() {
         hold = true
         estimate = 12_000_000
         assertEquals(1080, pick(0.0))
+    }
+
+    @Test fun aNearlyEmptyQueueUsesTheLatestDropEvenWhenThePreviousChunkFinished() {
+        hold = true
+        line(12_000_000)
+        assertEquals(1080, pick(5.0, speed = 2f))
+        line(300_000, 800)
+        assertEquals(144, pick(1.0, speed = 2f))
+        assertTrue(selection.recovering())
+    }
+
+    @Test fun aFastManualHlsStartNeedsRoomForAnOverlappingSegment() {
+        ceilings.limit(group).tracks = intArrayOf(1, 2, 3, 4, 5)
+        line(12_000_000)
+        assertFalse(selection.needsLead(2f))
+        hold = true
+        assertEquals(720, pick(0.0, speed = 2f))
+        assertFalse(selection.needsLead(1f))
+        assertTrue(selection.needsLead(2f))
+        line(40_000_000, 10_000)
+        assertFalse(selection.needsLead(2f))
+    }
+
+    @Test fun anOrdinaryStepDownAtSpeedKeepsLoadingForOutages() {
+        line(8_000_000)
+        assertEquals(1080, pick(8.0))
+        selection.onPlaybackSpeed(2f)
+        selection.updateSelectedTrack(0, 16_000_000, C.TIME_UNSET, listOf(segment()), emptyArray())
+        assertEquals(720, selection.selectedFormat.height)
+        assertFalse(selection.recovering())
     }
 
     @Test fun twiceTheSpeedNeedsTwiceTheLine() {

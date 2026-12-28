@@ -3,12 +3,14 @@ package app.oriel.playback
 import android.app.Application
 import androidx.annotation.OptIn
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.extractor.ChunkIndex
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.playback.lab.InventedMedia
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -60,7 +62,16 @@ class RungsTest {
         assertEquals(500_000, opening.buildUpon().setAverageBitrate(500_000).build().bitrate)
     }
 
-    @Test fun aDifferentCodecIsRejectedBeforeItsMediaEntersTheQueue() {
+    @Test fun anAvcFallbackRequiresHardwareSupportForTheActualFile() {
+        val opening = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H265).build()
+        val avc = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).setWidth(640).setHeight(360).build()
+        assertTrue(Rungs.canQueue(opening, avc) { it === avc })
+        assertFalse(Rungs.canQueue(opening, avc) { false })
+        assertFalse(Rungs.canQueue(avc, opening) { true })
+        assertFalse(Rungs.canQueue(opening, avc.buildUpon().setHeight(Format.NO_VALUE).build()) { true })
+    }
+
+    @Test fun anUnsupportedCodecIsRejectedBeforeItsMediaEntersTheQueue() {
         val bytes = bytes(Rungs.HEAD_BYTES.toInt())
         val lower = Rung(360, Format.Builder().setSampleMimeType("video/avc").build(), Rungs.uri("invented", 360))
         val next = RungHead(ByteArrayDataSource(bytes), lower, lower.uri, lower.headBytes, lower.format)

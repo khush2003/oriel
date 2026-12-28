@@ -1,6 +1,7 @@
 package app.oriel.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -315,7 +316,8 @@ class QueueController(
         // Changing the ceiling on the same ladder keeps the buffered picture and the chosen audio track.
         val kind = MediaItems.kind(current)
         if (player.playerError != null) clearError()
-        if (kind == MediaItems.KIND_HLS || kind == MediaItems.KIND_ABR && MediaItems.kind(next) == kind) {
+        val sameLadder = kind == MediaItems.kind(next) && (kind == MediaItems.KIND_ABR || hasFileHeight(next))
+        if (kind == MediaItems.KIND_HLS || sameLadder) {
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
             return
         }
@@ -325,6 +327,17 @@ class QueueController(
         }
         player.playWhenReady = wasPlaying
         player.prepare()
+    }
+
+    private fun hasFileHeight(item: MediaItem): Boolean {
+        if (MediaItems.kind(item) != MediaItems.KIND_AV) return false
+        val height = MediaItems.height(item) ?: return false
+        if (!graph.dataSources.rungs.compatible(item.mediaId, height)) return false
+        return player.currentTracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_VIDEO && group.length > 1 && (0 until group.length).any {
+                group.isTrackSelected(it) && group.getTrackFormat(it).id?.substringAfterLast(':')?.toIntOrNull() == height
+            }
+        }
     }
 
     /** The HLS ladder wasn't offered or was refused. Its initial height may predate a change in the ceiling. */

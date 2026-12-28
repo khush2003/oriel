@@ -74,6 +74,16 @@ class AbandonTest {
         assertTrue(should(loaded = loaded, bytes = whole, slackS = 3.0, bps = 150_000, speed = 2f))
     }
 
+    @Test fun aDipCanWaitOnlyWithProgressAndRoomForACompleteFallback() {
+        fun canWait(loaded: Long, slackUs: Long, rate: Long, elapsedMs: Long = 0) =
+            Abandon.Segment(0, loaded, whole, segmentUs, slackUs, slackUs + segmentUs / 2).canRideDip(ladder.last(), rate, elapsedMs)
+        assertTrue(canWait(whole / 3, 10_000_000, 300_000))
+        assertFalse(canWait(whole / 3, 10_000_000, 300_000, elapsedMs = 3_000))
+        assertFalse(canWait(0, 10_000_000, 300_000))
+        assertFalse(canWait(whole / 3, 4_000_000, 300_000))
+        assertFalse(canWait(whole / 3, 10_000_000, 60_000))
+    }
+
     @Test fun aDeadConnectionIsAskedAgainOnlyWhenTimeIsShort() {
         assertTrue(should(slackS = 4.0, loaded = 0, bps = 0, silentMs = 2_000))
         assertFalse("the read's own timeout will do", should(slackS = 30.0, loaded = 0, bps = 0, silentMs = 3_000))

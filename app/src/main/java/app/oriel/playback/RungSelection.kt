@@ -45,9 +45,11 @@ internal class RungSelection(
     DEFAULT_BUFFERED_FRACTION_TO_LIVE_EDGE_FOR_QUALITY_INCREASE, checkpoints, Clock.DEFAULT,
 ) {
     private val throughput = line.throughput
+    private val limit = line.ceilings.limit(group)
     private val hold = line.hold
     private val pickedAtMs = line.pickedAtMs
     private var applied = C.TIME_UNSET
+    private var loweredUntil = 0L
     private var speed = 1f
     private var live = false
     /** The picked height's rung while a pick is made under [hold], and whether the buffer can carry it through a dip. */
@@ -56,11 +58,13 @@ internal class RungSelection(
     /** The transfer last given up; and, where the line was why, where its segment starts and its rung's bitrate: not asked for at that rung again. */
     private var gaveUp: WeakReference<Chunk>? = null
     private var gaveUpAtUs = C.TIME_UNSET
+    private var gaveUpStartUs = C.TIME_UNSET
     private var retriedAtUs = C.TIME_UNSET
     /** The transfer whose bytes are being watched, how many it had, and when that last changed. */
     private var watched: WeakReference<Chunk>? = null
     private var watchedBytes = 0L
     private var movedAt = 0L
+    private var atRiskSince = C.TIME_UNSET
     private var gaveUpBitrate = 0
     private var under = Int.MAX_VALUE
     /** While a pick is made with little in hand: how soon its segment must arrive, and how long that segment is. */
@@ -68,6 +72,24 @@ internal class RungSelection(
     private var segmentUs = C.TIME_UNSET
     /** While a pick is made with enough in hand to ride out a dip. */
     private var comfortable = false
+
+    fun allowed(index: Int) = limit.tracks?.contains(getIndexInTrackGroup(index)) != false
+
+    override fun isTrackExcluded(index: Int, nowMs: Long): Boolean {
+        if (!allowed(index)) return true
+        if (!super.isTrackExcluded(index, nowMs)) return false
+        // A lower ceiling may leave only temporarily excluded tracks. Keep the lowest available.
+        return (0 until length()).any { allowed(it) && (it > index || !super.isTrackExcluded(it, nowMs)) }
+    }
+
+    fun recovering() = !live && selectedIndex > 0 && (throughput.doubting() || SystemClock.elapsedRealtime() < loweredUntil)
+
+    /** At speed an HLS switch may have to fetch the preceding segment too. */
+    fun needsLead(speed: Float): Boolean {
+        if (!hold() || speed < 2f) return false
+        val rate = throughput.steady() ?: return true
+        return rate * FRACTION < selectedFormat.bitrate * speed * 3
+    }
 
     override fun onPlaybackSpeed(playbackSpeed: Float) {
         super.onPlaybackSpeed(playbackSpeed)
@@ -89,6 +111,7 @@ internal class RungSelection(
         val inHandUs = (bufferedDurationUs / speed).toLong()
         segmentUs = segmentUs(queue, mediaChunkIterators)
         withinUs = if (inHandUs < THIN_US) maxOf(inHandUs, QUICK_US) else C.TIME_UNSET
+        if (withinUs != C.TIME_UNSET) checkForDrop()
         comfortable = inHandUs >= HOLD_MS * 1_000L && !throughput.doubting()
         // Just after a segment was given up, plenty in hand is no reason to ask for the same rung again.
         val counted = if (throughput.doubting()) minOf(inHandUs, HOLD_MS * 1_000L - 1) else inHandUs
@@ -96,14 +119,22 @@ internal class RungSelection(
         held = top?.let(::getFormat)
         under = if ((queue.lastOrNull { it.isLoadCompleted }?.endTimeUs ?: NOTHING_US) == gaveUpAtUs) gaveUpBitrate else Int.MAX_VALUE
         riding = top == selectedIndex && inHandUs >= RIDE_US && !throughput.doubting()
+        val previous = selectedIndex
         try {
             super.updateSelectedTrack(playbackPositionUs, counted, availableDurationUs, queue, mediaChunkIterators)
+            if (selectedIndex > previous && !allowed(previous)) loweredUntil = SystemClock.elapsedRealtime() + Throughput.DOUBT_MS
         } finally {
             withinUs = C.TIME_UNSET
             comfortable = false
             held = null
             under = Int.MAX_VALUE
         }
+    }
+
+    private fun checkForDrop() {
+        if (throughput.doubting()) return
+        val recent = throughput.lately(NOW_MS) ?: return
+        if (recent > 0 && recent * 4 < meter.bitrateEstimate) throughput.doubt(recent)
     }
 
     private fun segmentUs(queue: List<MediaChunk>, iterators: Array<out MediaChunkIterator>): Long =
@@ -120,10 +151,11 @@ internal class RungSelection(
         // gone by in full only for a height the person asked for.
         val trust = if (picked || throughput.proven()) 1.0 else UNPROVEN
         val thin = withinUs != C.TIME_UNSET
-        val allowed = allowed(effectiveBitrate, thin, trackBitrate <= selectedFormat.bitrate) * trust
+        val keeping = trackBitrate <= selectedFormat.bitrate
+        val allowed = allowed(effectiveBitrate, thin, keeping) * trust
         // A height picked by hand needs no margin once a few seconds are in hand: the buffer is the margin.
         if (trackBitrate > if (picked && !thin) allowed / FRACTION else allowed) return false
-        return !thin || startsInTime(trackBitrate, trust)
+        return !thin || startsInTime(trackBitrate, trust, keeping)
     }
 
     /** The bitrate the line keeps up with, of [effectiveBitrate] as Media3 has it from the estimate. */
@@ -137,10 +169,10 @@ internal class RungSelection(
         return (if (calm != null) effectiveBitrate * (calm.toDouble() / estimate) else effectiveBitrate.toDouble()) * reach
     }
 
-    /** Whether what the player starts on arrives within [withinUs]: it starts on the first of a segment, as that arrives. */
-    private fun startsInTime(trackBitrate: Int, trust: Double): Boolean {
+    private fun startsInTime(trackBitrate: Int, trust: Double, keeping: Boolean): Boolean {
         if (segmentUs <= 0) return true
-        val startUs = minOf(segmentUs, (START_US * speed).toLong())
+        // Playback can start on a partial segment. An upgrade should fit a whole segment before the buffer runs out.
+        val startUs = if (keeping) minOf(segmentUs, (START_US * speed).toLong()) else segmentUs
         val transferUs = withinUs - (throughput.latencyMs() ?: 0) * 1_000
         return trackBitrate.toDouble() * startUs <= meter.bitrateEstimate * FRACTION * trust * maxOf(transferUs, withinUs / 4)
     }
@@ -149,9 +181,9 @@ internal class RungSelection(
         if (live || !hold() || queue.isEmpty()) return super.evaluateQueueSize(playbackPositionUs, queue)
         val picked = pickedAtMs()
         if (picked == applied || SystemClock.elapsedRealtime() - picked > RISE_MS) return queue.size
-        val top = getFormat(0)
+        val top = (0 until length()).firstOrNull(::allowed)?.let(::getFormat) ?: return queue.size
         val steady = throughput.steady() ?: return queue.size
-        if (throughput.doubting() || isTrackExcluded(0, SystemClock.elapsedRealtime()) || steady * FRACTION < top.bitrate * speed) return queue.size
+        if (throughput.doubting() || isTrackExcluded(indexOf(top), SystemClock.elapsedRealtime()) || steady * FRACTION < top.bitrate * speed) return queue.size
         // Keep enough to fetch the replacement even when the user's pick is above 720p.
         val from = queue.indexOfFirst { it.startTimeUs - playbackPositionUs >= RIDE_US * speed && it.trackFormat.bitrate < top.bitrate }
         applied = picked
@@ -168,23 +200,38 @@ internal class RungSelection(
         val slackUs = ((loadingChunk.startTimeUs - playbackPositionUs).coerceAtLeast(0) / speed).toLong()
         // What the line does this moment counts as much: the last two seconds still hold some of what it did before.
         val now = minOf(throughput.lately(NOW_MS) ?: lately, lately)
-        // With enough in hand a dip is ridden out: the line is taken to do at least half its average again.
-        val rate = if (slackUs >= RIDE_US) maxOf(lately, (throughput.calm() ?: 0) / 2) else (lately + now) / 2
+        val rate = expectedRate(slackUs, lately, now)
         // A rung left out for now is no rung to give this one up for.
         val open = alternatives(bitrate) ?: return false
         val segment = segment(loadingChunk, slackUs)
         val silentMs = silentMs(loadingChunk)
         if (!Abandon.should(open, segment, rate, silentMs)) return false
-        gaveUp = WeakReference(loadingChunk)
         // A connection gone dead says nothing of the line: the same rung is asked for again, on another.
         if (Abandon.dead(slackUs, silentMs)) {
             retriedAtUs = loadingChunk.startTimeUs
         } else {
+            if (keepTransfer(loadingChunk, segment, open.last(), now)) return false
             gaveUpAtUs = queue.lastOrNull { it.isLoadCompleted }?.endTimeUs ?: NOTHING_US
+            gaveUpStartUs = loadingChunk.startTimeUs
             gaveUpBitrate = bitrate
             now.takeIf { it > 0 }?.let(throughput::doubt)
         }
+        gaveUp = WeakReference(loadingChunk)
         return true
+    }
+
+    private fun keepTransfer(chunk: MediaChunk, segment: Abandon.Segment, lowestBitrate: Int, recentBps: Long): Boolean {
+        // HLS can require the same segment again after a seek. Canceling it again loops without progress.
+        if (gaveUpStartUs != C.TIME_UNSET && chunk.startTimeUs == gaveUpStartUs && chunk.trackFormat.bitrate >= gaveUpBitrate) return true
+        val now = SystemClock.elapsedRealtime()
+        if (atRiskSince == C.TIME_UNSET) atRiskSince = now
+        return segment.canRideDip(lowestBitrate, recentBps, now - atRiskSince)
+    }
+
+    private fun expectedRate(slackUs: Long, lately: Long, now: Long) = when {
+        slackUs >= RIDE_US -> maxOf(lately, (throughput.calm() ?: 0) / 2)
+        slackUs < THIN_US && now * 4 < lately -> now
+        else -> (lately + now) / 2
     }
 
     private fun segment(loading: MediaChunk, slackUs: Long): Abandon.Segment {
@@ -199,7 +246,9 @@ internal class RungSelection(
     private fun silentMs(loading: Chunk): Long {
         val now = SystemClock.elapsedRealtime()
         val bytes = loading.bytesLoaded()
-        if (loading !== watched?.get() || bytes != watchedBytes) {
+        val changed = loading !== watched?.get()
+        if (changed) atRiskSince = C.TIME_UNSET
+        if (changed || bytes != watchedBytes) {
             watched = WeakReference(loading)
             watchedBytes = bytes
             movedAt = now
@@ -214,6 +263,7 @@ internal class RungSelection(
         super.onDiscontinuity()
         retriedAtUs = C.TIME_UNSET
         gaveUpAtUs = C.TIME_UNSET
+        gaveUpStartUs = C.TIME_UNSET
     }
 
     /** A ceiling change can leave the in-flight chunk above every track in the new selection. */
@@ -225,7 +275,7 @@ internal class RungSelection(
     }
 
     /** What every pick goes by: the line, and whether a height picked by hand is to be held. */
-    class Line(val throughput: Throughput, val pickedAtMs: () -> Long = { C.TIME_UNSET }, val hold: () -> Boolean = { false })
+    class Line(val throughput: Throughput, val pickedAtMs: () -> Long = { C.TIME_UNSET }, val ceilings: Ceilings = Ceilings(), val hold: () -> Boolean = { false })
 
     class Factory(private val line: Line) : AdaptiveTrackSelection.Factory(RISE_MS, HOLD_MS, RETAIN_MS, FRACTION) {
         override fun createAdaptiveTrackSelection(
@@ -275,7 +325,14 @@ internal object Abandon {
      * arrives, so the second is when all of it must be here. [againUs] is what asking for another rung
      * costs before its first byte.
      */
-    class Segment(val index: Int, val loadedBytes: Long, val bytes: Long, val durationUs: Long, val slackUs: Long, val dueUs: Long, val againUs: Long = AGAIN_US)
+    class Segment(val index: Int, val loadedBytes: Long, val bytes: Long, val durationUs: Long, val slackUs: Long, val dueUs: Long, val againUs: Long = AGAIN_US) {
+        /** Recheck during the dip only while a full replacement fits before playback reaches this segment. */
+        fun canRideDip(lowestBitrate: Int, recentBps: Long, elapsedMs: Long): Boolean {
+            if (elapsedMs >= DIP_MS || recentBps <= 0 || slackUs <= durationUs) return false
+            if (bytes <= 0 || loadedBytes < bytes / 8.0) return false
+            return againUs + lowestBitrate * durationUs.toDouble() / recentBps + RESERVE_US < slackUs
+        }
+    }
 
     /**
      * @param bitrates every rung's, highest first
@@ -314,6 +371,7 @@ internal object Abandon {
     fun dead(slackUs: Long, silentMs: Long): Boolean = silentMs >= (slackUs / 2_000).coerceIn(SILENT_LEAST_MS, SILENT_MS)
 
     private const val PAUSE_MS = 200L
+    private const val DIP_MS = 3_000L
     private const val SILENT_MS = 3_000L
     private const val SILENT_LEAST_MS = 1_000L
     private const val SILENT_DUE_US = 10_000_000L

@@ -95,7 +95,9 @@ internal class RungChunkSource(
     }
 
     /** The rungs the pick is made among, highest first: a ceiling leaves some out. */
-    private fun picked(): List<Rung> = (0 until selection.length()).map { selection.getIndexInTrackGroup(it) }.sorted().map { ladder.rungs[it] }
+    private fun picked(): List<Rung> = (0 until selection.length())
+        .filter { (selection as? RungSelection)?.allowed(it) != false }
+        .map { selection.getIndexInTrackGroup(it) }.sorted().map { ladder.rungs[it] }
 
     override fun getNextChunk(loadingInfo: LoadingInfo, loadPositionUs: Long, queue: List<MediaChunk>, out: ChunkHolder) {
         speed = loadingInfo.playbackSpeed

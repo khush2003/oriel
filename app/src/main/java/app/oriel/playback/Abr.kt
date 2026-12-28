@@ -69,20 +69,22 @@ class Abr(context: Context, val throughput: Throughput = Throughput()) {
      * asked for first ([VideoCaps.hardwareVp9]). Above 1080p the ladder is VP9 alone, so a 1440p
      * or 4K screen gets it either way.
      */
-    fun trackSelector(context: Context, preferVp9: Boolean = VideoCaps.hardwareVp9(), hold: () -> Boolean = { false }): DefaultTrackSelector =
-        DefaultTrackSelector(context, selectionFactory(hold)).apply {
+    fun trackSelector(context: Context, preferVp9: Boolean = VideoCaps.hardwareVp9(), hold: () -> Boolean = { false }): DefaultTrackSelector {
+        val ceilings = Ceilings()
+        return CeilingTrackSelector(context, ceilings, selectionFactory(hold, ceilings)).apply {
             if (preferVp9) setParameters(buildUponParameters().setPreferredVideoMimeTypes(MimeTypes.VIDEO_VP9, MimeTypes.VIDEO_H264))
         }
+    }
 
-    private fun selectionFactory(hold: () -> Boolean): ExoTrackSelection.Factory {
-        val vod = RungSelection.Factory(RungSelection.Line(throughput, { pickedAtMs }, hold))
+    private fun selectionFactory(hold: () -> Boolean, ceilings: Ceilings): ExoTrackSelection.Factory {
+        val vod = RungSelection.Factory(RungSelection.Line(throughput, { pickedAtMs }, ceilings, hold))
         val live = AdaptiveTrackSelection.Factory()
         return ExoTrackSelection.Factory { definitions, meter, id, timeline ->
             // The first live chunk has no known distance from the live edge yet.
             val i = timeline.getIndexOfPeriod(id.periodUid)
             val item = if (i == C.INDEX_UNSET) null else timeline.getWindow(timeline.getPeriod(i, Timeline.Period()).windowIndex, Timeline.Window()).mediaItem
-            val factory = if (MediaItems.kind(item) == MediaItems.KIND_HLS) live else vod
-            factory.createTrackSelections(definitions, meter, id, timeline)
+            if (MediaItems.kind(item) == MediaItems.KIND_HLS) live.createTrackSelections(definitions, meter, id, timeline)
+            else vod.createTrackSelections(definitions.map { ceilings.expand(it) }.toTypedArray(), meter, id, timeline)
         }
     }
 
@@ -129,6 +131,7 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
     private val period = Timeline.Period()
     private val window = Timeline.Window()
 
+    private var video: RungSelection? = null
     private var indexed = false
     private var targetBytes = Int.MAX_VALUE
 
@@ -136,7 +139,15 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
         super.onTracksSelected(parameters, trackGroups, trackSelections)
         if (parameters.playerId == PlayerId.PRELOAD) return
         targetBytes = calculateTargetBufferBytes(parameters, trackSelections)
+        video = trackSelections.firstOrNull { it?.trackGroup?.type == C.TRACK_TYPE_VIDEO } as? RungSelection
         indexed = trackSelections.any { it != null && it.trackGroup.type == C.TRACK_TYPE_VIDEO && it.length() > 1 }
+    }
+
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        if (!super.shouldContinueLoading(parameters)) return false
+        if (parameters.rebuffering || parameters.playerId == PlayerId.PRELOAD) return true
+        // Leave room to climb back instead of fetching the rest of a short video at the fallback height.
+        return parameters.bufferedDurationUs < 7_000_000L * parameters.playbackSpeed || video?.recovering() != true
     }
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
@@ -156,12 +167,14 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
         // Media3 can also start below its time threshold when the allocator is full.
         if (enough && bufferedUs < START_US * speed) return true
         val canStart = enough || bufferedUs >= 500_000 * speed && quick()
-        val separate = when (kind(parameters)) {
+        val kind = kind(parameters)
+        val separate = when (kind) {
             MediaItems.KIND_AV -> indexed
             MediaItems.KIND_ABR -> false
             else -> return canStart
         }
-        return opening.ready(parameters.mediaPeriodId, SystemClock.elapsedRealtime(), bufferedUs, speed, canStart, separate)
+        val overlap = kind == MediaItems.KIND_ABR && video?.needsLead(speed) == true
+        return opening.ready(parameters.mediaPeriodId, SystemClock.elapsedRealtime(), bufferedUs, speed, canStart, separate, overlap)
     }
 
     private fun kind(parameters: LoadControl.Parameters): String? {
@@ -192,7 +205,7 @@ internal class Opening {
     private var sampledUs = 0L
     private var trickling = false
 
-    fun ready(id: Any, nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean, separate: Boolean = true): Boolean {
+    fun ready(id: Any, nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean, separate: Boolean = true, overlap: Boolean = false): Boolean {
         val discontinuity = bufferedUs < lastUs || lastUs == 0L
         if (started || id != item || discontinuity) {
             item = id
@@ -202,7 +215,11 @@ internal class Opening {
             trickling = false
         }
         lastUs = bufferedUs
-        started = decide(nowMs, bufferedUs, speed, canStart, separate)
+        started = if (overlap) {
+            bufferedUs >= START_US * speed && (bufferedUs >= OVERLAP_US * speed || nowMs - sinceMs >= OVERLAP_MS)
+        } else {
+            decide(nowMs, bufferedUs, speed, canStart, separate)
+        }
         return started
     }
 
@@ -251,6 +268,8 @@ internal class Opening {
     }
 
     private companion object {
+        const val OVERLAP_MS = 1_100L
+        const val OVERLAP_US = 2_500_000L
         const val OBSERVE_MS = 180L
         const val EARLY_US = 600_000L
         const val SHORT_US = 1_000_000L

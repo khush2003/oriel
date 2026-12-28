@@ -56,6 +56,8 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     private val slices = LongArray(SLICES * 2)
     private var next = 0
     private var doubtUntil = 0L
+    private var previousRate = 0L
+    private var previousAt = 0L
     /** How long the newest transfers are, by address, as their answers said. */
     private val sizes = object : LinkedHashMap<String, Long>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > SIZES
@@ -218,6 +220,7 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
      */
     @Synchronized
     fun doubt(bps: Long) {
+        previousRate = 0L
         quick.clear()
         slow.clear()
         quick.add(SLICE_MS, bps.toDouble())
@@ -227,6 +230,34 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
 
     @Synchronized
     fun doubting(): Boolean = clock() < doubtUntil
+
+    /** Two sustained fast transfers after a collapse can be shorter than one slice at the fallback height. */
+    @Synchronized
+    internal fun completed(bytes: Long, startedMs: Long) {
+        val now = clock()
+        if (doubtUntil == 0L || bytes < RECOVERY_BYTES) return
+        if (now > doubtUntil + DOUBT_MS || startedMs < doubtUntil - DOUBT_MS) return
+        val elapsed = (now - startedMs).coerceAtLeast(SHORT_MS)
+        val rate = bytes * 8_000 / elapsed
+        val recovered = minOf(rate, previousRate)
+        if (now - previousAt < RECOVERY_WINDOW_MS && recovered > 3 * slow.value) {
+            val budget = recovered * 0.75
+            for (average in listOf(quick, slow)) {
+                average.clear()
+                average.add(MIN_OBSERVED_MS, budget)
+            }
+            // The old slow samples would immediately cancel the first higher segment.
+            slices.fill(0)
+            slices[0] = elapsed
+            slices[1] = bytes
+            next = 2
+            sliceMs = 0
+            sliceBytes = 0
+            doubtUntil = 0L
+        }
+        previousRate = rate
+        previousAt = now
+    }
 
     /** Another network: what was measured was the last one's. */
     @Synchronized
@@ -293,6 +324,8 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
         private const val SLICE_MS = 200L
         private const val SLICE_BYTES = 128L * 1024
         private const val FULL_TIMEOUT_MS = 5_000L
+        private const val RECOVERY_BYTES = 40L * 1024
+        private const val RECOVERY_WINDOW_MS = 5_000L
         private const val SHORT_MS = 20L
         private const val SLICES = 16
         private const val SIZES = 16
@@ -320,11 +353,16 @@ class MeasuredDataSource(
     private val fresh: (DataSpec) -> Boolean = { false },
 ) : DataSource {
     private var address: String? = null
+    private var startedMs = 0L
+    private var remaining = 0L
+    private var bytes = 0L
 
     override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
 
     override fun open(dataSpec: DataSpec): Long {
         val began = SystemClock.elapsedRealtime()
+        startedMs = began
+        remaining = 0L
         val fresh = fresh(dataSpec) || dataSpec.uri.scheme == "sabr"
         address = (dataSpec.customData as? Uri ?: dataSpec.uri).toString()
         var answered = false
@@ -332,6 +370,8 @@ class MeasuredDataSource(
         throughput.opening(timed)
         try {
             return upstream.open(dataSpec).also {
+                bytes = it
+                remaining = it
                 answered = !fresh
                 if (it > 0) throughput.size(dataSpec.uri.toString(), dataSpec.position + it)
             }
@@ -351,6 +391,10 @@ class MeasuredDataSource(
             throw e
         } finally {
             throughput.end(read, address)
+            if (read > 0 && remaining > 0) {
+                remaining -= read
+                if (remaining == 0L) throughput.completed(bytes, startedMs)
+            }
         }
     }
 

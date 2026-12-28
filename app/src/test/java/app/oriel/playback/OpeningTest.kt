@@ -15,6 +15,17 @@ class OpeningTest {
         }
     }
 
+    @Test fun aManualHlsSwitchHasTimeForOverlapWithoutExtendingAnAlreadySlowStart() {
+        fun ready(id: String, ms: Long, bufferedUs: Long) =
+            opening.ready(id, ms, bufferedUs, 2f, true, separate = false, overlap = true)
+        assertFalse(ready("one", 0, 100_000))
+        assertFalse(ready("one", 600, 3_000_000))
+        assertTrue(ready("one", 950, 5_000_000))
+        assertFalse(ready("two", 0, 100_000))
+        assertFalse(ready("two", 1_600, 2_900_000))
+        assertTrue(ready("two", 1_700, 3_000_000))
+    }
+
     @Test fun earlyStartRequiresSpareCapacityAtTheCurrentSpeed() {
         assertFalse(opening.ready("one", 0, 100_000, 2f, false))
         assertFalse(opening.ready("one", 900, 2_000_000, 2f, false))

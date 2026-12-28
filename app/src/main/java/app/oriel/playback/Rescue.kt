@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -107,7 +108,14 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     private fun underTheTop(): Boolean {
         val showing = playingHeight() ?: return false
         val group = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return false
-        return (0 until group.length).any { group.isTrackSelected(it) && group.getTrackFormat(it).let { f -> shortEdge(f.width, f.height) > showing } }
+        return (0 until group.length).any {
+            group.isTrackSelected(it) && group.getTrackFormat(it).let { f -> withinCeiling(f) && shortEdge(f.width, f.height) > showing }
+        }
+    }
+
+    private fun withinCeiling(format: Format): Boolean {
+        val params = player.trackSelectionParameters
+        return format.width <= params.maxVideoWidth && format.height <= params.maxVideoHeight
     }
 
     /**
@@ -145,9 +153,19 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
         val load = videoLoad
         if (load?.covers(player) == true) return
         if (waiting && ladder && throughput.readingMs(load?.address) >= DEAD_MS) return rebuild(MediaItems.again(item), now, slow = false)
-        if (pace == null || pace >= KEEPS_UP || soundBehind(item, load)) return
+        if (pace == null) return prepareOpening(item, load, now, waiting && ladder)
+        if (pace >= KEEPS_UP || soundBehind(item, load)) return
         if (ladder) return adapt(item, now, waiting)
         if (waiting || runningLow()) lower(item, pace, now)
+    }
+
+    /** Before the first full pace sample, a measured shortfall can start a metered resolve, never a restart. */
+    private fun prepareOpening(item: MediaItem, load: VideoLoads.Load?, now: Long, waitingOnLadder: Boolean) {
+        if (!waitingOnLadder || throughput.proven() || now - requestedAt < Rungs.ASK_AGAIN_MS) return
+        if (streams.speculative || MediaItems.kind(item) != MediaItems.KIND_AV || load == null) return
+        val since = samples.firstOrNull()?.first() ?: return
+        val rate = throughput.videoRate(load.address) ?: return
+        if (needsBackup(now - since, rate, load.bitrate, player.playbackParameters.speed)) adapt(item, now, waiting = false)
     }
 
     private fun VideoLoads.Load.covers(player: Player) = completeUntilMs >= player.currentPosition + STEP_MS * player.playbackParameters.speed
@@ -200,7 +218,7 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
         val files = MediaItems.kind(item) == MediaItems.KIND_AV
         // File resolver keys use the encoded height, including the long edge on portrait video.
         val playing = if (files) (player.videoFormat?.height ?: videoLoad?.rawHeight) ?: return else playingHeight() ?: return
-        val lower = (0 until group.length).filter(group::isTrackSelected).map { group.getTrackFormat(it) }
+        val lower = (0 until group.length).filter(group::isTrackSelected).map(group::getTrackFormat).filter(::withinCeiling)
             .associate { format ->
                 val height = if (files) format.id?.substringAfterLast(':')?.toIntOrNull() else shortEdge(format.width, format.height)
                 (height ?: 0) to format.bitrate
@@ -215,7 +233,7 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
 
     private fun replacement(heights: Map<Int, Int>, playing: Int): Int? {
         val speed = player.playbackParameters.speed
-        val rate = throughput.lately()
+        val rate = throughput.lately() ?: throughput.videoRate(videoLoad?.address)
         // Without a speculative backup, use the measured fit before a tiny file fills the entire queue.
         if (!streams.speculative && rate != null) {
             val budget = rate * RungSelection.FRACTION / speed
@@ -256,6 +274,9 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     }
 
     companion object {
+        internal fun needsBackup(elapsedMs: Long, rate: Long, bitrate: Int, speed: Float) =
+            elapsedMs >= WATCH_MS / 2 && rate > 0 && rate * 2 < bitrate * speed
+
         private const val STEP_MS = 250L
         private const val WATCH_MS = 1_000L
         /** With less than this in hand, as it plays, and video arriving too slowly, the wait is certain. */

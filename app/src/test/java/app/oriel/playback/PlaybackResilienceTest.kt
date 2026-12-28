@@ -55,11 +55,14 @@ class PlaybackResilienceTest {
                 Scenario(collapse, 1f, MediaItems.KIND_ABR, auto = false),
                 Scenario(Nets.FAST, 1f, MediaItems.KIND_ABR),
                 Scenario(collapse, 2f, MediaItems.KIND_AV, auto = false),
+                Scenario(Nets.OUTAGE, 2f, MediaItems.KIND_AV, auto = false),
             ),
             WALL_MS,
         ).associateBy { it.scenario.name }
 
         checkOpenings(results)
+        val outage = results.getValue("pick-av/outage/2.0x")
+        assertTrue(outage.row(), outage.stalls == 0 && outage.errors == 0 && outage.playedMs > 40_000)
 
         // A segment begun on the fast line was caught by the slow one: given up for a lower rung, not waited out for a minute.
         val caught = results.getValue("abr/collapse/2.0x")

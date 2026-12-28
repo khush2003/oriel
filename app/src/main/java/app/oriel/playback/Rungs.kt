@@ -9,11 +9,13 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.TrackGroup
+import androidx.media3.common.util.MediaFormatUtil
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceUtil
 import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.chunk.BundledChunkExtractor
 import androidx.media3.exoplayer.source.chunk.Chunk
 import androidx.media3.exoplayer.source.chunk.ChunkExtractor
@@ -116,6 +118,25 @@ internal object Rungs {
     fun openingFormat(picture: Format, height: Int, bitrate: Int): Format =
         picture.buildUpon().setId(height.toString()).setPeakBitrate(Format.NO_VALUE).setAverageBitrate(bitrate).build()
 
+    /** The extractor queues the real format at the boundary, even when the ladder assumed another codec. */
+    fun canQueue(expected: Format, actual: Format?, supported: (Format) -> Boolean = ::hardwareAvc): Boolean {
+        val mime = actual?.sampleMimeType ?: return false
+        if (mime == expected.sampleMimeType) return true
+        if (actual.drmInitData != null || mime != MimeTypes.VIDEO_H264) return false
+        return actual.width > 0 && actual.height > 0 && supported(actual)
+    }
+
+    private fun hardwareAvc(actual: Format): Boolean = try {
+        val format = MediaFormatUtil.createMediaFormatFromFormat(actual)
+        MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_H264, false, false).any {
+            it.hardwareAccelerated && it.capabilities?.isFormatSupported(format) == true
+        }
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: MediaCodecUtil.DecoderQueryException) {
+        false
+    }
+
     fun uri(videoId: String, height: Int): Uri = "oriel://video/$videoId?h=$height".toUri()
 
     /** Enough of a stream's opening to hold its index: a dozen bytes a segment in MP4, about twenty in WebM. */
@@ -217,7 +238,7 @@ internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private v
             known() -> {
                 if (reading.chunkIndex?.let(Rungs::usable) != true) throw NoIndexIOException()
                 val actual = reading.sampleFormats?.firstOrNull { MimeTypes.isVideo(it.sampleMimeType) }
-                if (rung != null && actual?.sampleMimeType != trackFormat.sampleMimeType) throw CodecMismatchIOException(rung.height)
+                if (rung != null && !Rungs.canQueue(trackFormat, actual)) throw CodecMismatchIOException(rung.height)
                 return true
             }
             // Nothing more to ask for: the index isn't there, or the file ended before what was asked.

@@ -108,8 +108,12 @@ class PlaybackTransitionTest {
         }
     }
 
-    @Test fun changingTheCeilingDuringAnOutageKeepsTheCompletedSegments() {
-        val run = start(MediaItems.KIND_AV)
+    @Test fun changingTheFileCeilingKeepsTheCompletedSegments() = ceilingDuringOutage(MediaItems.KIND_AV)
+
+    @Test fun changingTheHlsCeilingKeepsTheCompletedSegments() = ceilingDuringOutage(MediaItems.KIND_ABR)
+
+    private fun ceilingDuringOutage(kind: String) {
+        val run = start(kind)
         val player = run.player
         try {
             until { player.isPlaying && player.totalBufferedDuration > 18_000 }
@@ -118,6 +122,9 @@ class PlaybackTransitionTest {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(854, 854).build()
             until { player.currentPosition > position + 2_000 }
             assertTrue(player.totalBufferedDuration > 10_000)
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(1920, 1920).build()
+            until { player.currentPosition > position + 4_000 }
+            assertTrue(player.totalBufferedDuration > 8_000)
         } finally {
             run.finish()
         }

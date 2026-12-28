@@ -47,6 +47,10 @@ Playback byte caches live in `playback/MediaCaches.kt` and stay private.
 
 For on-demand playback, `Throughput` times reads while a transfer is in progress. `RungSelection`
 accounts for request latency, playback speed and bytes already received before changing height.
+With less than five seconds of playout buffered, a higher rung must fit a whole segment into
+the available time. A partially loaded segment can get up to three extra seconds during a dip
+while a complete lower-quality replacement still fits. If HLS requires the same segment again
+at the same quality, the player lets the retry proceed.
 Video reads are tracked per period, including across buffered seeks and playlist transitions,
 so audio cannot hide a stuck segment. Media3 can
 resume a partial transfer at the next byte. Recent fast reads can shorten the 5 s timeout to
@@ -54,18 +58,28 @@ resume a partial transfer at the next byte. Recent fast reads can shorten the 5 
 the normal 8 s client and Media3's live selection rules.
 
 A manual pick sets a target. The player can drop below it to avoid a stall and climb back
-when delivery recovers. Changing the target within HLS keeps the current item. Explicit SABR
-and manual picks with high audio quality use the file resolver to preserve those preferences.
+when delivery recovers. On demand, `CeilingTrackSelector` keeps the supported track set stable
+and applies size limits to future segments. Changing the target within the same HLS or indexed
+file ladder keeps queued samples. Explicit SABR and manual picks with high audio quality use
+the file resolver to preserve those preferences.
 
 On both video paths, `Opening` measures how fast the playable buffer grows at the chosen speed.
 At twice the rate playback needs, 0.6 seconds of playout can be enough to start. A shorter
-playout time per segment also allows a one-second start with a smaller margin.
+playout time per segment also allows a one-second start with a smaller margin. At 2× and above,
+manual HLS aims for 2.5 seconds of playout unless the bandwidth budget covers three times
+demand. A switch can require loading the preceding segment at the new quality as well. After
+1.1 seconds of buffer growth the normal 1.5-second threshold is enough. After a sudden
+drop or a lower ceiling, `QuickStart` briefly limits loading ahead at reduced quality to seven
+seconds of playout. Two fast transfers can restore the bandwidth estimate before small
+segments fill the rest of the video at low quality.
 
 Above the HLS ladder or without one, `RungsMediaSource` switches between indexed files at aligned
-segment boundaries. Each height needs its own resolve. A codec change requires a new source.
+segment boundaries. Each height needs its own resolve. A lower H.264 file can join the queue
+if a hardware decoder supports its format. Other codec changes require a new source.
 On unmetered connections without Data Saver, `WarmRungs` can prepare a smaller file alongside
 the opening index. On metered connections and with Data Saver, a measured shortfall can
-still trigger preparation of a suitable file. `Rescue` can request a lower file even after
+still trigger preparation of a suitable file. While buffering, delivery below half the required
+rate can start that resolve after half a second of samples. `Rescue` can request a lower file even after
 a previous video established a fast bandwidth estimate. On marginal connections,
 `Opening` allows up to three extra seconds for the segment or the smaller stream to arrive.
 While a completed segment covers the playhead, the selector can replace the next segment

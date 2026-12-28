@@ -48,6 +48,35 @@ class ThroughputTest {
         assertTrue("already well under what it was: ${throughput.steady()}", throughput.steady()!! < 6_000_000)
     }
 
+    @Test fun aSingleFastReadCannotUndoADropButTwoFastTransfersCan() {
+        read(700_000, 3_000)
+        throughput.doubt(700_000)
+        now += 60
+        throughput.completed(70_000, now - 60)
+        assertTrue(throughput.doubting())
+        assertTrue(throughput.steady()!! < 1_000_000)
+        now += 2_000
+        throughput.completed(70_000, now - 60)
+        assertTrue(!throughput.doubting())
+        assertTrue(throughput.steady()!! > 6_000_000)
+        assertTrue(throughput.lately()!! > 6_000_000)
+    }
+
+    @Test fun oldOrTinyTransfersCannotConfirmRecovery() {
+        read(700_000, 3_000)
+        throughput.doubt(700_000)
+        now += 60
+        throughput.completed(70_000, now - 60)
+        throughput.completed(30_000, now - 20)
+        now += 6_000
+        throughput.completed(70_000, now - 60)
+        assertTrue(throughput.doubting())
+        throughput.reset()
+        read(700_000, 1_000)
+        throughput.completed(70_000, now - 60)
+        assertTrue(throughput.steady()!! < 1_000_000)
+    }
+
     @Test fun aBurstDoesNotRaiseIt() {
         read(500_000, 20_000)
         read(20_000_000, 600)
