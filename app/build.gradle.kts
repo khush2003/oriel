@@ -115,7 +115,11 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
-                if (project.findProperty("roborazzi.test.record") != "true") {
+                val capture = listOf("record", "compare", "verify").any { mode ->
+                    project.findProperty("roborazzi.test.$mode") == "true" ||
+                        gradle.startParameter.taskNames.any { name -> name.substringAfterLast(':').startsWith("${mode}Roborazzi") }
+                }
+                if (!capture) {
                     it.useJUnit { excludeCategories("app.oriel.ui.ScreenshotOnly") }
                 }
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")

@@ -1,6 +1,7 @@
 package app.oriel.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** How a home made on the device goes on past its first page. */
@@ -11,7 +12,9 @@ class HomeSeedsTest {
         assertEquals(listOf("a", "b", "c"), seeds.now)
         assertEquals(listOf("d", "new"), seeds.after(listOf("new")).now)
         assertEquals(listOf("d"), seeds.after(listOf("old")).now)
-        assertEquals(listOf("d"), seeds.after(listOf("a")).now)
+        val last = seeds.after(listOf("a"))
+        assertEquals(listOf("d"), last.now)
+        assertNull(last.after(listOf("d")).token)
     }
 
     @Test fun theTokenStopsGrowingAsMorePagesArrive() {

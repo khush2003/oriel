@@ -24,6 +24,18 @@ class WindowLayoutTest {
         }
     }
 
+    @Test fun tabletGridsFollowTheWindowWidth() {
+        fun checkGrid(width: Int, videos: Int, shorts: Int) {
+            val window = layout(width, 900, smallest = 700)
+            assertEquals("videos at ${width}dp", videos, window.columns(PageWidth.Feed))
+            assertEquals("shorts at ${width}dp", shorts, window.shortColumns(PageWidth.Feed))
+        }
+        checkGrid(560, 1, 3)
+        checkGrid(600, 2, 4)
+        checkGrid(1000, 3, 6)
+        checkGrid(1400, 4, 8)
+    }
+
     @Test fun widePagesAreCentredAndListsStaySingleColumn() {
         val wide = layout(2400, 1500)
         for (kind in PageWidth.entries) {

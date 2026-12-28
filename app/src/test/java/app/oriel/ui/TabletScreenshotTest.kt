@@ -188,7 +188,7 @@ class TabletScreenshotTest {
         window = DpSize(800.dp, 1500.dp)
         settle(20)
         rule.onRoot().captureRoboImage("build/screenshots/tablet_43_turned_portrait.png")
-        assertTrue("the third wraps in a narrower window", y(third) > y(first))
+        assertTrue("two across in a narrower window", y(videos[1].title) == y(first) && y(third) > y(first))
         window = DpSize(412.dp, 1500.dp)
         settle(20)
         assertTrue("one column in a phone-width window", y(videos[1].title) > y(first))

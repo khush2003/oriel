@@ -50,9 +50,14 @@ class ConnectionTest {
     @After fun stop() = scope.cancel()
 
     @Test fun pageAndPictureRetriesWaitForRecovery() = runBlocking {
-        up = false
         connection.start()
-        assertTrue(runCatching { yt.browse("FEfake", fresh = true) }.isFailure)
+        assertTrue(connection.reaches())
+        val unrelated = async(start = CoroutineStart.UNDISPATCHED) { connection.resumed() }
+        delay(500)
+        assertFalse("a healthy connection cannot fix a page error", unrelated.isCompleted)
+
+        up = false
+        assertFalse(connection.reaches())
         withTimeout(5_000) { connection.state.first { it == State.RECONNECTING } }
         val page = async { connection.resumed() }
         val picture = async { connection.pictureAgain(0) }
@@ -61,6 +66,7 @@ class ConnectionTest {
         assertFalse(picture.isCompleted)
         up = true
         withTimeout(10_000) {
+            unrelated.await()
             page.await()
             picture.await()
         }

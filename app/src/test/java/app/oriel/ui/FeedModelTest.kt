@@ -73,11 +73,12 @@ class FeedModelTest {
         settle { m.state.value.feed != null }
         now += 2 * MINUTE
         m.refreshIfStale()
-        shadowOf(Looper.getMainLooper()).idle()
+        m.loadMore()
+        settle { m.state.value.feed?.items?.size == 2 }
         assertEquals("two minutes old, nothing watched", 1, loads)
         graph.library.addHistory(Video("watched", "Watched"))
         m.refreshIfStale()
-        settle { m.state.value.feed?.items?.single()?.id == "v2" }
+        settle { m.state.value.feed?.items?.singleOrNull()?.id == "v2" }
     }
 
     @Test fun aVideoOpenedFromTheFeedStaysInIt() {

@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -63,7 +64,13 @@ class MiniPlayerTest {
         rule.mainClock.autoAdvance = false
         graph.pages.write("home-false", Feed.serializer(), Fixtures.homeFeed)
         rule.setContent { Frame(theme) }
+        rule.awaitFeedCard(Fixtures.videos[4].title)
         settle(28)
+        if (capturingScreenshots) {
+            // Coil starts the crossfade on the first draw.
+            rule.onRoot().captureToImage()
+            settle(3)
+        }
     }
 
     @Composable
@@ -102,7 +109,6 @@ class MiniPlayerTest {
     }
 
     private fun scrollDown() {
-        rule.awaitFeedCard(Fixtures.videos[4].title)
         drag(Offset(dp(200f), dp(600f)), Offset(0f, -dp(300f)), 12)
         lift()
     }
@@ -119,7 +125,6 @@ class MiniPlayerTest {
         capture("80_mini_bar")
         val open = bounds("Now playing")
         assertTrue("the player clears the tabs", open.bottom <= bounds("Home").top)
-        rule.awaitFeedCard(Fixtures.videos[4].title)
         drag(Offset(dp(200f), dp(600f)), Offset(0f, -dp(300f)), 12)
         rule.onRoot().performTouchInput { up() }
         capture("82a_mini_bar_folding")
