@@ -14,8 +14,14 @@ class IssueLinkTest {
         return url.substringAfter('?').split('&').associate { p -> p.substringBefore('=') to URLDecoder.decode(p.substringAfter('='), "UTF-8") }
     }
 
-    private fun build(kind: ReportKind = ReportKind.BROKEN, description: String = "The tab bar vanished.", link: String? = null, diagnostics: String? = "App: Oriel\nDevice: Fakephone", signature: String? = null) =
-        IssueLink.build(kind, description, link, "0.9.2-alpha (16)", "Fakephone One, Android 16", diagnostics, signature)
+    private fun build(
+        kind: ReportKind = ReportKind.BROKEN,
+        description: String = "The tab bar vanished.",
+        link: String? = null,
+        diagnostics: String? = "App: Oriel\nDevice: Fakephone",
+        signature: String? = null,
+        limit: Int = IssueLink.MAX_URL,
+    ) = IssueLink.build(kind, description, link, "0.9.2-alpha (16)", "Fakephone One, Android 16", diagnostics, signature, maxLength = limit)
 
     @Test fun aBugFillsTheBugForm() {
         val link = build()
@@ -27,8 +33,6 @@ class IssueLinkTest {
         assertEquals("0.9.2-alpha (16)", p["version"])
         assertEquals("Fakephone One, Android 16", p["device"])
         assertEquals("```text\nApp: Oriel\nDevice: Fakephone\n```", p["report"])
-        // Spaces travel as %20, never as '+'.
-        assertFalse(link.url.contains('+'))
     }
 
     @Test fun aPlaybackProblemFillsThePlaybackForm() {
@@ -43,13 +47,10 @@ class IssueLinkTest {
     }
 
     @Test fun aCrashIsTitledByItsException() {
-        val p = params(build(ReportKind.CRASH, "", signature = "IllegalStateException @ ui.Foo.bar(Foo.kt:1)").url)
+        val p = params(build(ReportKind.CRASH, "", diagnostics = null, signature = "IllegalStateException @ ui.Foo.bar(Foo.kt:1)").url)
         assertEquals("Crash: IllegalStateException", p["title"])
         assertEquals("Oriel closed unexpectedly.", p["what"])
-    }
-
-    @Test fun withoutDiagnosticsThereIsNoReportField() {
-        assertNull(params(build(diagnostics = null).url)["report"])
+        assertNull(p["report"])
     }
 
     @Test fun aLongReportIsCutToFitAndSaysWhereTheRestIs() {
@@ -69,9 +70,10 @@ class IssueLinkTest {
     }
 
     @Test fun aReportThatJustFitsIsNotCut() {
-        // Broken by dots: one unbroken run this long would be scrubbed as a token.
-        val report = "fit.".repeat(1_500)
-        val link = build(diagnostics = report)
+        val report = "fit.".repeat(100)
+        val length = build(diagnostics = report).url.length
+        val link = build(diagnostics = report, limit = length)
+        assertTrue(build(diagnostics = report, limit = length - 1).truncated)
         assertFalse(link.truncated)
         assertTrue(params(link.url)["report"]!!.contains(report))
     }

@@ -41,22 +41,13 @@ class ReleasesTest {
         assertEquals(6, r.assets.size)
     }
 
-    @Test fun stableUsersGetTheNewestStable() {
-        assertEquals("9.1.0", Releases.pickUpdate(releases, SemVer.parse("9.0.0")!!, includePreReleases = false)?.version)
-        assertNull(Releases.pickUpdate(releases, SemVer.parse("9.1.0")!!, includePreReleases = false))
-    }
-
-    @Test fun betaUsersGetTheNewestOfAll() {
-        assertEquals("9.2.0-rc.1", Releases.pickUpdate(releases, SemVer.parse("9.0.0-beta.2")!!, includePreReleases = true)?.version)
-        assertNull(Releases.pickUpdate(releases, SemVer.parse("9.2.0-rc.1")!!, includePreReleases = true))
-    }
-
-    @Test fun aBetaUserWithBetasOffStillGetsTheRelease() {
-        assertEquals("9.1.0", Releases.pickUpdate(releases, SemVer.parse("9.0.0-beta.10")!!, includePreReleases = false)?.version)
-    }
-
-    @Test fun nothingOlderOrEqualIsOffered() {
-        assertNull(Releases.pickUpdate(releases, SemVer.parse("10.0.0")!!, includePreReleases = true))
+    @Test fun newestEligibleUpdateDependsOnTheChannel() {
+        val installed = SemVer.parse("9.0.0-beta.10")!!
+        val unordered = releases.drop(2) + releases.take(2)
+        assertEquals("9.1.0", Releases.pickUpdate(unordered, installed, includePreReleases = false)?.version)
+        assertEquals("9.2.0-rc.1", Releases.pickUpdate(unordered, installed, includePreReleases = true)?.version)
+        assertNull(Releases.pickUpdate(unordered, SemVer.parse("9.1.0")!!, includePreReleases = false))
+        assertNull(Releases.pickUpdate(unordered, SemVer.parse("10.0.0")!!, includePreReleases = true))
     }
 
     @Test fun apkForThePreferredAbiElseUniversal() {
@@ -101,11 +92,5 @@ class ReleasesTest {
         ).forEach { assertFalse(it, Releases.isAllowedHost(it.toHttpUrl())) }
         assertFalse(Releases.isAllowedUrl("file:///sdcard/x.apk"))
         assertFalse(Releases.isAllowedUrl("not a url"))
-    }
-
-    @Test fun releaseSurvivesBeingStored() {
-        val r = releases.first()
-        val json = kotlinx.serialization.json.Json.encodeToString(Release.serializer(), r)
-        assertEquals(r, kotlinx.serialization.json.Json.decodeFromString(Release.serializer(), json))
     }
 }

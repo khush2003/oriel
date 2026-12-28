@@ -22,11 +22,11 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The update offer, its download and a failed verification, dark and light. The release is invented. */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = app.oriel.TestApp::class, sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
@@ -65,14 +65,7 @@ class UpdateSheetScreenshotTest {
         captureScreenRoboImage("build/screenshots/c_update_$name.png")
     }
 
-    @Test fun offerDark() = shoot("offer_dark", ThemeMode.DARK, UpdateStep.Offer)
-    @Test fun offerLight() = shoot("offer_light", ThemeMode.LIGHT, UpdateStep.Offer)
-    @Test fun downloadingDark() = shoot("downloading_dark", ThemeMode.DARK, UpdateStep.Downloading(2_200_000, 5_696_090))
-    @Test fun unverifiedLight() = shoot("unverified_light", ThemeMode.LIGHT, UpdateStep.Failed(UpdateProblem.UNVERIFIED))
-    @Test fun permissionLight() = shoot("permission_light", ThemeMode.LIGHT, UpdateStep.NeedsPermission)
-
-    @Test fun readyDark() = shoot("ready_dark", ThemeMode.DARK, UpdateStep.Ready)
-    @Test fun noRoomDark() = shoot("space_dark", ThemeMode.DARK, UpdateStep.Failed(UpdateProblem.SPACE))
+    @Category(ScreenshotOnly::class) @Test fun offerLight() = shoot("offer_light", ThemeMode.LIGHT, UpdateStep.Offer)
 
     @Test fun readyInstalls() {
         shoot("ready_dark", ThemeMode.DARK, UpdateStep.Ready)

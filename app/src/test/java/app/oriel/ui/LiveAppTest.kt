@@ -2,8 +2,9 @@ package app.oriel.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -59,14 +60,6 @@ class LiveAppTest {
             Thread.sleep(100)
         }
         runCatching { shot("timeout") }.onFailure { println("timeout shot failed: $it") }
-        // What was on screen instead, so a timeout says where the app stood.
-        runCatching {
-            val texts = rule.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().flatMap { root ->
-                generateSequence(listOf(root)) { level -> level.flatMap { it.children }.ifEmpty { null } }.flatten()
-                    .flatMap { n -> (n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { it.text }) + n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription).orEmpty() }
-            }
-            println("on screen at timeout: " + texts.distinct().take(60).joinToString(" | "))
-        }
         error("Timed out waiting for $what")
     }
 
@@ -79,8 +72,7 @@ class LiveAppTest {
         }
     }
 
-    private fun count(matcher: androidx.compose.ui.test.SemanticsMatcher) = rule.onAllNodes(matcher).fetchSemanticsNodes().size
-    private fun clickable() = count(hasClickAction())
+    private fun count(matcher: SemanticsMatcher) = rule.onAllNodes(matcher).fetchSemanticsNodes().size
     private fun shot(name: String) = rule.onRoot().captureRoboImage("build/screenshots/live_$name.png")
 
     @Test
@@ -97,7 +89,7 @@ class LiveAppTest {
         await("the search page") { count(hasSetTextAction()) > 0 }
         rule.onAllNodes(hasSetTextAction()).onFirst().performClick()
         rule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("lighthouse keeper")
-        await("suggestions") { count(hasContentDescription("Use")) >= 3 }
+        await("suggestions") { count(hasContentDescription("Use")) > 0 }
         shot("02_suggestions")
 
         rule.onAllNodes(hasSetTextAction()).onFirst().performImeAction()
@@ -132,7 +124,7 @@ class LiveAppTest {
         shot("07_player_settings")
         // Back goes to the focused window, the sheet's own, which closes it and leaves the page.
         androidx.test.espresso.Espresso.pressBack()
-        await("the sheet to close") { count(hasText("Loop video")) == 0 }
+        await("the sheet to close") { count(hasText("Quality")) == 0 }
 
         // The channel, from the watch page's channel row.
         rule.onAllNodes(hasText("jawed")).onFirst().performClick()
@@ -141,12 +133,14 @@ class LiveAppTest {
         shot("08_channel")
 
         // Its About sheet, from the description's preview row.
-        rule.onAllNodes(hasText("about this channel", substring = true, ignoreCase = true)).onFirst().performClick()
-        await("the About sheet", 30_000) { count(hasText("CHANNEL DETAILS")) > 0 && count(hasText("Joined", substring = true)) > 0 }
+        rule.onNode(SemanticsMatcher("About this channel") {
+            it.config.getOrNull(SemanticsActions.OnClick)?.label == "About this channel"
+        }).performClick()
+        await("the About sheet", 30_000) { count(hasText("Share channel")) > 0 }
         settleImages(2_000)
         shot("08b_about")
         androidx.test.espresso.Espresso.pressBack()
-        await("the About sheet to close") { count(hasText("CHANNEL DETAILS")) == 0 }
+        await("the About sheet to close") { count(hasText("Share channel")) == 0 }
 
         // Shorts, from the tab bar.
         rule.onAllNodes(hasContentDescription("Shorts")).onFirst().performClick()

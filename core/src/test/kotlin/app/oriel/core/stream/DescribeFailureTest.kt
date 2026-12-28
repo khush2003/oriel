@@ -41,7 +41,7 @@ class DescribeFailureTest {
         assertEquals(StreamResolver.NOT_IN_COUNTRY, StreamResolver.describe(failure(Reason.UNAVAILABLE, "The uploader has not made this video available in your country")))
     }
 
-    @Test fun otherwiseTheReasonsText() {
+    @Test fun fallbackMessagesDistinguishParseErrorsFromOutages() {
         val unavailable = failure(Reason.UNAVAILABLE, "This track is unavailable.", "playability:UNPLAYABLE")
         assertEquals("This video isn't available in your region or was removed.", StreamResolver.describe(unavailable))
         val none = failure(Reason.NO_PLAYABLE_STREAM, "No playable stream found for this track.", "request:IOException")

@@ -34,13 +34,9 @@ class LoginNavigationTest {
     }
 
     @Test fun otherWebPagesGoToTheBrowser() {
-        assertEquals(LoginNavigation.EXTERNAL, nav("https://example.com/help"))
-        // Plain http is never loaded in the sign-in WebView, even for Google's own hosts.
-        assertEquals(LoginNavigation.EXTERNAL, nav("http://accounts.google.com/"))
-    }
-
-    @Test fun lookalikesDontLoad() {
         listOf(
+            "https://example.com/help",
+            "http://accounts.google.com/",
             "https://accounts.google.com.example.net/",
             "https://evilgoogle.com/",
             "https://www.youtube.com.example.net/",

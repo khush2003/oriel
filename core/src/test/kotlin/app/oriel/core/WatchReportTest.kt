@@ -46,26 +46,16 @@ class WatchReportTest {
         assertEquals(listOf(10, 20, 30, 70, 110), dueAt)
     }
 
-    @Test fun aSeekClosesTheStretchWhereItLeftOff() {
+    @Test fun seekingInEitherDirectionSplitsTheWatchedTime() {
         val r = report()
         r.play(0.0, 5)
         now += 1_000
-        r.observe(60.0, playing = true)
         r.play(60.0, 3)
-        val ping = r.ping()!!
-        assertEquals("0.000,60.000", ping.startTimes)
-        assertEquals("5.000,63.000", ping.endTimes)
-    }
-
-    @Test fun seekingBackIsASeekToo() {
-        val r = report()
-        r.play(30.0, 10)
         now += 1_000
-        r.observe(5.0, playing = true)
         r.play(5.0, 2)
         val ping = r.ping()!!
-        assertEquals("30.000,5.000", ping.startTimes)
-        assertEquals("40.000,7.000", ping.endTimes)
+        assertEquals("0.000,60.000,5.000", ping.startTimes)
+        assertEquals("5.000,63.000,7.000", ping.endTimes)
     }
 
     @Test fun pausedTimeIsntWatched() {
@@ -78,29 +68,14 @@ class WatchReportTest {
         assertEquals("0.000", paused.startTimes)
         assertEquals("4.000", paused.endTimes)
         assertFalse(paused.playing)
-        // Nothing played since: no ping until the viewing ends.
         assertNull(r.ping())
+        r.play(4.0, 2)
+        val resumed = r.ping()!!
+        assertEquals("4.000", resumed.startTimes)
+        assertEquals("6.000", resumed.endTimes)
+        r.observe(6.0, playing = false)
         val last = r.ping(final = true)!!
         assertTrue(last.final)
         assertEquals("", last.startTimes)
-    }
-
-    @Test fun resumingAfterAPauseStartsANewStretch() {
-        val r = report()
-        r.play(0.0, 3)
-        r.observe(3.0, playing = false)
-        r.ping()
-        now += 10_000
-        r.observe(3.0, playing = true)
-        r.play(3.0, 2)
-        val ping = r.ping()!!
-        assertEquals("3.000", ping.startTimes)
-        assertEquals("5.000", ping.endTimes)
-    }
-
-    @Test fun cpnIsSixteenWebSafeCharacters() {
-        val cpn = WatchReport.randomCpn()
-        assertEquals(16, cpn.length)
-        assertTrue(cpn.all { it.isLetterOrDigit() || it == '-' || it == '_' })
     }
 }

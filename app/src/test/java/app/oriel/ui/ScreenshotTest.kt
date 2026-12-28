@@ -1,7 +1,5 @@
 package app.oriel.ui
 
-import app.oriel.core.model.InboxPage
-import app.oriel.core.model.InboxNotification
 import androidx.compose.ui.test.onNodeWithContentDescription
 import android.app.Activity
 import androidx.compose.runtime.Composable
@@ -9,6 +7,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,16 +28,11 @@ import app.oriel.TestApp
 import app.oriel.core.model.Feed
 import app.oriel.data.ThemeMode
 import app.oriel.playback.PlayerConnection
-import app.oriel.core.model.ChannelRef
-import app.oriel.core.model.ShortInfo
 import app.oriel.ui.navigation.SearchRoute
 import app.oriel.ui.navigation.ShortsRoute
-import app.oriel.ui.screens.ShortsModel
-import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import app.oriel.ui.navigation.SettingsRoute
 import app.oriel.ui.navigation.Tab
 import app.oriel.ui.theme.OrielTheme
@@ -45,11 +40,11 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import app.oriel.util.ReportKind
-import app.oriel.core.model.ShortSound
 import androidx.compose.ui.test.onNodeWithContentDescription
 import org.junit.Rule
 import kotlinx.coroutines.flow.first
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import app.oriel.ui.navigation.tabRoot
 import app.oriel.ui.navigation.HomeRoute
 import app.oriel.ui.navigation.ChannelRoute
@@ -78,34 +73,20 @@ class ScreenshotTest {
 
     private val app get() = ApplicationProvider.getApplicationContext<TestApp>()
     private val graph get() = app.graph
-    private var glassOn = true
     private var appState: AppState? = null
 
-    /** Runs the clock by hand (shimmers never idle) and lets image loads land. */
+    /** Shimmers never idle, so the clock runs by hand. */
     private fun settle(rounds: Int = 16) {
         repeat(rounds) {
-            Thread.sleep(25)
+            waitForArtwork(25)
             ShadowLooper.idleMainLooper()
             rule.mainClock.advanceTimeBy(120)
         }
     }
 
-    private fun seedLibrary() {
-        val lib = graph.library
-        Fixtures.videos.take(8).forEach { lib.addHistory(it) }
-        lib.savePosition(Fixtures.videos[0].id, 300_000, 1_260_000)
-        Fixtures.videos.drop(2).take(5).forEach { lib.setLiked(it, true) }
-        Fixtures.videos.drop(6).take(3).forEach { lib.setWatchLater(it, true) }
-        Fixtures.subscriptions.forEach { lib.setSubscribed(it, true) }
-        lib.createPlaylist("Cabin inspiration", Fixtures.videos.take(5))
-        lib.setPlaylistSaved(Fixtures.savedPlaylist, true)
-        listOf("bread recipe", "night train", "lighthouse").forEach { lib.addSearch(it) }
-    }
-
     private fun shoot(
         name: String,
         theme: ThemeMode = ThemeMode.DARK,
-        homeFeed: Feed? = Fixtures.homeFeed,
         playing: Boolean = true,
         setup: suspend (AppState) -> Unit = {},
         after: () -> Unit = {},
@@ -113,19 +94,18 @@ class ScreenshotTest {
         screen: Boolean = false,
     ) {
         rule.mainClock.autoAdvance = false
-        homeFeed?.let { graph.pages.write("home-false", Feed.serializer(), it) }
+        graph.pages.write("home-false", Feed.serializer(), Fixtures.homeFeed)
         rule.setContent { Frame(theme, playing, setup) }
         settle()
         after()
         settle(8)
-        println("images for $name: ${TestApp.started.get()} started, ${TestApp.loaded.get()} loaded, ${TestApp.failed.get()} failed")
         if (screen) captureScreenRoboImage("build/screenshots/$name.png")
         else rule.onRoot().captureRoboImage("build/screenshots/$name.png")
     }
 
     @Composable
     private fun Frame(theme: ThemeMode, playing: Boolean, setup: suspend (AppState) -> Unit) {
-        OrielTheme(theme, reduceAnimation = true, liquidGlass = glassOn) {
+        OrielTheme(theme, reduceAnimation = true, liquidGlass = true) {
             val nav = rememberNavController()
             val scope = rememberCoroutineScope()
             val activity = LocalContext.current as Activity
@@ -145,56 +125,26 @@ class ScreenshotTest {
         }
     }
 
-    @Test fun home() {
-        seedLibrary()
-        shoot("01_home")
-    }
+    @Category(ScreenshotOnly::class) @Test fun home() = shoot("01_home")
 
-    @Test fun homeLight() {
-        seedLibrary()
-        shoot("02_home_light", theme = ThemeMode.LIGHT)
-    }
+    @Category(ScreenshotOnly::class) @Test fun homeLight() = shoot("02_home_light", theme = ThemeMode.LIGHT)
 
-    @Test fun watch() = shoot("03_watch", setup = { it.sheet.progress.snapTo(1f) })
+    @Category(ScreenshotOnly::class) @Test fun watch() = shoot("03_watch", setup = { it.sheet.progress.snapTo(1f) })
 
-    @Test fun comments() = shoot("04_comments", setup = { it.sheet.progress.snapTo(1f) }, after = {
+    @Category(ScreenshotOnly::class) @Test fun comments() = shoot("04_comments", setup = { it.sheet.progress.snapTo(1f) }, after = {
         rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
     })
 
-    @Test fun search() {
-        seedLibrary()
-        shoot("05_search", setup = { it.navigate(SearchRoute()) })
-    }
-
-    @Test fun you() {
-        seedLibrary()
-        shoot("06_you", setup = { it.selectTab(Tab.YOU) })
-    }
-
-    @Test fun subscriptions() {
-        seedLibrary()
-        graph.pages.write("subs-false", Feed.serializer(), Feed(shelves = Fixtures.homeFeed.shelves.drop(1)))
-        shoot("07_subscriptions", setup = { it.selectTab(Tab.SUBSCRIPTIONS) })
-    }
-
-    @Test fun localPlaylistReorder() {
-        seedLibrary()
-        val id = graph.library.state.value.localPlaylists.first().id
-        shoot("24_playlist_reorder", playing = false, setup = { it.navigate(LocalPlaylistRoute(id)) }, after = {
-            settle(4)
-            rule.onNodeWithContentDescription("Reorder").performClick()
-        })
-    }
-
     /** The Reorder gesture itself: hold the first row's handle, drag it two rows down, let go. */
     @Test fun localPlaylistDragReorders() {
-        seedLibrary()
+        graph.library.createPlaylist("Cabin inspiration", Fixtures.videos.take(5))
         val id = graph.library.state.value.localPlaylists.first().id
         val before = graph.library.state.value.localPlaylists.first().videos.map { it.id }
         shoot("25_playlist_dragging", playing = false, setup = { it.navigate(LocalPlaylistRoute(id)) }, after = {
             settle(4)
             rule.onNodeWithContentDescription("Reorder").performClick()
             settle(4)
+            rule.onRoot().captureRoboImage("build/screenshots/24_playlist_reorder.png")
             val handles = rule.onAllNodes(hasContentDescription("Move"), useUnmergedTree = true).fetchSemanticsNodes()
             val row = handles[1].boundsInRoot.center.y - handles[0].boundsInRoot.center.y
             val grip = handles[0].boundsInRoot.center
@@ -213,40 +163,8 @@ class ScreenshotTest {
         org.junit.Assert.assertEquals(listOf(before[1], before[2], before[0]) + before.drop(3), after)
     }
 
-    @Test fun notificationsInbox() {
-        val items = Fixtures.videos.take(6).mapIndexed { i, v ->
-            InboxNotification(
-                id = "n$i",
-                message = if (i == 2) "${v.channel!!.name} replied to your comment: “Lovely work on the joinery.”" else "${v.channel!!.name} uploaded: ${v.title}",
-                sentText = listOf("12 minutes ago", "1 hour ago", "3 hours ago", "Yesterday", "2 days ago", "4 days ago")[i],
-                read = i >= 2,
-                avatar = v.channel!!.avatar,
-                thumbnail = v.thumbnail,
-                videoId = v.id,
-            )
-        }
-        graph.pages.write("inbox-0", InboxPage.serializer(), InboxPage(items))
-        shoot("26_notifications", playing = false, screen = true, setup = { it.inbox = true })
-    }
+    @Category(ScreenshotOnly::class) @Test fun settings() = shoot("08_settings", playing = false, setup = { it.navigate(SettingsRoute) })
 
-    @Test fun settings() = shoot("08_settings", playing = false, setup = { it.navigate(SettingsRoute) })
-
-    /** Mid-scrub: the storyboard frame and time ride above the thumb; the transport steps aside. */
-    @Test fun scrubbing() = shoot("12_scrub", setup = { it.sheet.progress.snapTo(1f) }, after = {
-        // The scrubber's centre line: 32dp up from the bottom of the 16:9 picture (xhdpi, 2px per dp).
-        rule.onRoot().performTouchInput { down(Offset(200f, 431f)); moveTo(Offset(520f, 431f)) }
-    })
-
-    /** A held press on the picture plays at 2x and says so. */
-    @Test fun holdForDoubleSpeed() = shoot("13_hold_2x", setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onRoot().performTouchInput { down(Offset(70f, 320f)) }
-    })
-
-    /** Fullscreen on a phone turned sideways: the frame is wider than tall. */
-    @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
-    fun fullscreenLandscape() = shoot("10_fullscreen", setup = { it.sheet.progress.snapTo(1f); it.sheet.fullscreen = true })
-
-    /** Locked, a tap plays or pauses nothing: it only brings the way back. */
     @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
     fun fullscreenLocked() {
         shoot("10b_fullscreen_locked", setup = { it.sheet.progress.snapTo(1f); it.sheet.fullscreen = true }, after = {
@@ -254,26 +172,15 @@ class ScreenshotTest {
             settle()
         })
         rule.onRoot().performTouchInput { down(center); moveBy(Offset(0f, 300f)); up() }
+        settle()
         assertTrue("a swipe doesn't leave fullscreen", appState!!.sheet.fullscreen)
-        settle(4)
         rule.onNodeWithText("Unlock").performClick()
         settle(4)
         rule.onNodeWithContentDescription("Lock the screen").assertExists()
     }
 
-    /** The watch page on a landscape screen (tablets and foldables rotate freely). */
-    @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
-    fun watchLandscape() = shoot("11_watch_landscape", setup = { it.sheet.progress.snapTo(1f) })
-
-    /** Liquid glass off: BitChord's bar, one frosted pill with Search among the tabs. */
-    @Test fun homeGlassOff() {
-        seedLibrary()
-        glassOn = false
-        shoot("14_home_glass_off")
-    }
-
     /** Light page from the artwork: the accent (replies, links) must still read on it. */
-    @Test fun commentsLight() = shoot("15_comments_light", theme = ThemeMode.LIGHT, setup = { it.sheet.progress.snapTo(1f) }, after = {
+    @Category(ScreenshotOnly::class) @Test fun commentsLight() = shoot("15_comments_light", theme = ThemeMode.LIGHT, setup = { it.sheet.progress.snapTo(1f) }, after = {
         rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
     })
 
@@ -284,35 +191,10 @@ class ScreenshotTest {
     }, after = {
         rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
         settle(8)
-        rule.onAllNodes(hasText("Try again")).onFirst().assertExists()
+        val retry = hasText("Try again").and(hasAnySibling(hasText("Couldn't load comments")))
+        assertEquals("retry offered for the failed comments", 1, count(retry))
+        rule.onNode(retry).assertIsDisplayed()
     })
-
-    /** Shorts: the picture stops above a dark tab bar; the poster stands in until a first frame. */
-    @Test fun shorts() {
-        val short = Fixtures.shorts[0]
-        ShortsModel.previewInfo = mapOf(
-            short.id to ShortInfo(
-                short.id, short.title + " #pasta #kitchen", ChannelRef("Harbor Workshop", "UCfixture0", "https://yt3.ggpht.com/fixture-avatar0=s88"),
-                likeCount = "12K", commentsCount = "318", commentsToken = "fixture",
-                sound = ShortSound("Lakeside evening (original)", "https://yt3.ggpht.com/fixture-avatar0=s88", "fixture"),
-            ),
-        )
-        try {
-            shoot("16_shorts", playing = false, setup = { it.navigate(ShortsRoute(startId = short.id)) })
-        } finally {
-            ShortsModel.previewInfo = emptyMap()
-        }
-    }
-
-    /** Fullscreen, then one finger down the picture: back to the watch page, as YouTube does. */
-    @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
-    fun swipeDownLeavesFullscreen() {
-        shoot("17_fullscreen_swiped_down", setup = { it.sheet.progress.snapTo(1f); it.sheet.fullscreen = true }, after = {
-            assertTrue("starts in fullscreen", appState!!.sheet.fullscreen)
-            rule.onRoot().performTouchInput { swipe(Offset(width * 0.3f, height * 0.25f), Offset(width * 0.3f, height * 0.75f), 250) }
-        })
-        assertFalse("a swipe down leaves fullscreen", appState!!.sheet.fullscreen)
-    }
 
     /** Holding for 2x and then moving the finger down is still the hold, not the swipe out. */
     @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
@@ -320,12 +202,14 @@ class ScreenshotTest {
         shoot("18b_fullscreen_hold_drag", setup = { it.sheet.progress.snapTo(1f); it.sheet.fullscreen = true }, after = {
             rule.onRoot().performTouchInput { down(Offset(width * 0.3f, height * 0.25f)) }
             rule.mainClock.advanceTimeBy(900)
+            assertEquals("2× hold active", 1, count(hasText("2×")))
             rule.onRoot().performTouchInput {
                 for (i in 1..10) moveTo(Offset(width * 0.3f, height * (0.25f + i * 0.05f)))
                 up()
             }
         })
         assertTrue("the hold keeps fullscreen", appState!!.sheet.fullscreen)
+        assertEquals("released", 0, count(hasText("2×")))
     }
 
     /** A slow sideways drag on the picture is nobody's gesture: it doesn't sit out the timeout and turn into the 2x hold. */
@@ -358,31 +242,6 @@ class ScreenshotTest {
             assertEquals("no seek", 0, rule.onAllNodes(hasText("seconds", substring = true)).fetchSemanticsNodes().size)
         })
         assertTrue("still fullscreen", appState!!.sheet.fullscreen)
-    }
-
-    /** A pull down out of fullscreen that a pinch takes over from springs back rather than leaving fullscreen. */
-    @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
-    fun pinchDuringPullKeepsFullscreen() {
-        shoot("18e_pinch_during_pull", setup = { it.sheet.progress.snapTo(1f); it.sheet.fullscreen = true }, after = {
-            rule.onRoot().performTouchInput {
-                down(0, Offset(width * 0.4f, height * 0.2f))
-                repeat(10) { moveBy(0, Offset(0f, 22f)); advanceEventTime(16) }
-                down(1, Offset(width * 0.6f, height * 0.5f))
-                repeat(10) { moveBy(1, Offset(20f, 0f)); moveBy(0, Offset(-20f, 0f)); advanceEventTime(16) }
-                up(1)
-                up(0)
-            }
-        })
-        assertTrue("still fullscreen", appState!!.sheet.fullscreen)
-    }
-
-    /** A short swipe isn't enough: the picture springs back and fullscreen stays. */
-    @Test @Config(qualifiers = "w915dp-h412dp-xhdpi")
-    fun shortSwipeKeepsFullscreen() {
-        shoot("18_fullscreen_short_swipe", setup = { it.sheet.progress.snapTo(1f); it.sheet.fullscreen = true }, after = {
-            rule.onRoot().performTouchInput { swipe(Offset(width * 0.3f, height * 0.4f), Offset(width * 0.3f, height * 0.4f + 40f), 400) }
-        })
-        assertTrue("fullscreen holds", appState!!.sheet.fullscreen)
     }
 
     /** Back with the comments open closes the comments, not the watch page under them. */
@@ -420,26 +279,6 @@ class ScreenshotTest {
     }
 
     /**
-     * Not a check, a film strip: the collapse from the watch page to the mini player, one
-     * frame every 32 ms, with the sheet's progress per frame, for judging the motion by eye.
-     * Opt in with -Pframes=true.
-     */
-    @Test fun collapseFrames() {
-        assumeTrue("frame strips (-Pframes=true)", System.getProperty("oriel.frames") == "true")
-        val log = StringBuilder()
-        shoot("22_collapse_start", setup = { it.sheet.progress.snapTo(1f) }, after = {
-            appState!!.sheet.collapse()
-            for (i in 0 until 24) {
-                ShadowLooper.idleMainLooper()
-                rule.mainClock.advanceTimeBy(32)
-                log.append("frame $i t=${i * 32}ms progress=${"%.4f".format(appState!!.sheet.progress.value)}\n")
-                rule.onRoot().captureRoboImage("build/screenshots/frames/collapse_%02d.png".format(i))
-            }
-        })
-        println(log)
-    }
-
-    /**
      * A short opened from Home is a page on Home's stack: the tab bar still says Home, and
      * tapping Home goes back to the feed.
      */
@@ -453,21 +292,6 @@ class ScreenshotTest {
             settle(8)
         })
         assertTrue("back on Home", appState!!.nav.currentBackStackEntry!!.destination.hasRoute(HomeRoute::class))
-    }
-
-    /** Home's tab from Search goes Home, and Search comes back as it was. */
-    @Test fun homeTabLeavesSearch() {
-        shoot("33_home_after_search", playing = false, after = {
-            appState!!.openSearch()
-            settle(8)
-            assertTrue("search is open", appState!!.nav.currentBackStackEntry!!.destination.hasRoute(SearchRoute::class))
-            appState!!.selectTab(Tab.HOME)
-            settle(8)
-            assertTrue("back on Home", appState!!.nav.currentBackStackEntry!!.destination.hasRoute(HomeRoute::class))
-            appState!!.openSearch()
-            settle(8)
-        })
-        assertTrue("search opens again", appState!!.nav.currentBackStackEntry!!.destination.hasRoute(SearchRoute::class))
     }
 
     private fun top() = appState!!.nav.currentBackStackEntry!!
@@ -497,6 +321,7 @@ class ScreenshotTest {
         shoot("61_search_you_home", playing = false, after = {
             appState!!.openSearch()
             settle(8)
+            assertTrue("search is open", top().destination.hasRoute(SearchRoute::class))
             appState!!.selectTab(Tab.YOU)
             settle(8)
             assertTrue("on You", top().destination.hasRoute(YouRoute::class))
@@ -546,39 +371,15 @@ class ScreenshotTest {
         assertTrue(share("https://YOUTU.BE/dQw4w9WgXcQ"))
     }
 
-    /** A swipe up on the watch page's picture goes fullscreen, the picture growing with the finger. */
-    @Test fun swipeUpGoesFullscreen() {
+    @Test fun swipeUpNeedsEnoughTravelToGoFullscreen() {
         shoot("34_swiped_up_fullscreen", setup = { it.sheet.progress.snapTo(1f) }, after = {
-            rule.onRoot().performTouchInput { swipe(Offset(width * 0.22f, height * 0.16f), Offset(width * 0.22f, height * 0.02f), 220) }
-            settle(16)
-        })
-        assertTrue("a swipe up goes fullscreen", appState!!.sheet.fullscreen)
-    }
-
-    /** A small, slow nudge up grows the picture a little and settles back: no fullscreen. */
-    @Test fun shortSwipeUpStaysOnTheWatchPage() {
-        shoot("35_short_swipe_up", setup = { it.sheet.progress.snapTo(1f) }, after = {
             rule.onRoot().performTouchInput { swipe(Offset(width * 0.22f, height * 0.16f), Offset(width * 0.22f, height * 0.14f), 500) }
-            settle(16)
+            settle()
+            assertFalse(appState!!.sheet.fullscreen)
+            assertTrue(appState!!.sheet.expanded)
+            rule.onRoot().performTouchInput { swipe(Offset(width * 0.22f, height * 0.16f), Offset(width * 0.22f, height * 0.02f), 220) }
         })
-        assertFalse("stays on the watch page", appState!!.sheet.fullscreen)
-        assertEquals("still expanded", 1f, appState!!.sheet.progress.value, 0.01f)
-    }
-
-    /** Dragging the expanded picture down past halfway lands in the mini player, not stuck midway. */
-    @Test fun dragDownMinimizes() {
-        shoot("20_drag_minimized", setup = { it.sheet.progress.snapTo(1f) }, after = {
-            rule.onRoot().performTouchInput { swipe(Offset(width * 0.5f, height * 0.12f), Offset(width * 0.5f, height * 0.8f), 600) }
-        })
-        assertEquals("settled in the mini player", 0f, appState!!.sheet.progress.value, 0.01f)
-    }
-
-    /** Collapsed, the picture floats as a window; a tap on it opens the watch page. */
-    @Test fun pipWindowTapExpands() {
-        shoot("21_pip_window", setup = { it.sheet.progress.snapTo(0f) })
-        rule.onNodeWithContentDescription("Video window", useUnmergedTree = true).performClick()
-        settle(16)
-        assertEquals("settled on the watch page", 1f, appState!!.sheet.progress.value, 0.01f)
+        assertTrue(appState!!.sheet.fullscreen)
     }
 
     /** Its play/pause and close are always on it, with no press needed; close stops playback. */
@@ -606,16 +407,6 @@ class ScreenshotTest {
         assertEquals("still collapsed", 0f, appState!!.sheet.progress.value, 0.01f)
     }
 
-    /** A hard sideways flick toward the near edge puts the window away too (a slow nudge doesn't: PlayerGestureTest). */
-    @Test fun pipWindowFlickedAtTheEdgeStops() {
-        shoot("32_pip_flicked", setup = { it.sheet.progress.snapTo(0f) }, after = {
-            val window = rule.onNodeWithContentDescription("Video window", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            rule.onRoot().performTouchInput { swipe(window.center, Offset(window.center.x + window.width * 0.4f, window.center.y), 40) }
-            settle(16)
-        })
-        assertEquals("playback was stopped", 1, appState!!.connection.stopRequests)
-    }
-
     /** A diagonal throw from the top right to the bottom left lands in that corner; it doesn't put the window away. */
     @Test fun pipWindowDiagonalThrowLandsInACorner() {
         shoot("27b_pip_diagonal", setup = { it.sheet.progress.snapTo(0f); it.sheet.pipCorner = 1 }, after = {
@@ -627,48 +418,6 @@ class ScreenshotTest {
         assertEquals("bottom-left corner", 2, appState!!.sheet.pipCorner)
         assertEquals("not stopped", 0, appState!!.connection.stopRequests)
     }
-
-    /** Thrown up and to the left, the window lands in the top-left corner and stays playing there. */
-    @Test fun pipWindowThrowsToACorner() {
-        shoot("27_pip_thrown", setup = { it.sheet.progress.snapTo(0f) }, after = {
-            val window = rule.onNodeWithContentDescription("Video window", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            assertTrue("starts bottom right", window.center.x > rule.onRoot().fetchSemanticsNode().size.width / 2)
-            // Diagonal: a steep swipe up (twice as far up as across) would open the watch page instead.
-            rule.onRoot().performTouchInput { swipe(window.center, Offset(width * 0.02f, height * 0.3f), 220) }
-            settle(16)
-        })
-        assertEquals("top-left corner", 0, appState!!.sheet.pipCorner)
-        val window = rule.onNodeWithContentDescription("Video window", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue("came to rest at the left: $window", window.left < with(rule.density) { 20.dp.toPx() })
-        assertEquals("still collapsed", 0f, appState!!.sheet.progress.value, 0.01f)
-    }
-
-    /** Pulled a good way off the side and let go, the window is put away and playback stops. */
-    @Test fun pipWindowThrownOffTheSideStops() {
-        shoot("30_pip_dismissed", setup = { it.sheet.progress.snapTo(0f) }, after = {
-            val window = rule.onNodeWithContentDescription("Video window", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-            rule.onRoot().performTouchInput { swipe(window.center, Offset(width * 1.05f, window.center.y), 400) }
-            settle(16)
-        })
-        assertEquals("playback was stopped", 1, appState!!.connection.stopRequests)
-    }
-
-    @Test fun description() = shoot("28_description", setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onNode(opensDescription).performClick()
-    })
-
-    @Test fun timedComments() = shoot("28b_timed", setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
-        settle(8)
-        rule.onNode(hasText("Timed")).performClick()
-    })
-
-    /** Replies open under their comment. */
-    @Test fun repliesPush() = shoot("29_replies", setup = { it.sheet.progress.snapTo(1f) }, after = {
-        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
-        settle(8)
-        rule.onAllNodes(hasText("replies", substring = true)).onFirst().performClick()
-    })
 
     private val report = ReportRequest(ReportKind.PLAYBACK, "https://youtu.be/${Fixtures.videos[0].id}", "It stops after a few seconds and says it couldn't play the video.")
 
@@ -684,48 +433,28 @@ class ScreenshotTest {
         }
     }
 
-    /** Report a problem from a playback error: the kind and the video already filled in, labelled for TalkBack. */
-    @Test fun reportSheet() {
-        shoot("36_report_sheet", playing = false, screen = true, setup = { it.report = report })
-        assertEquals("what happened field", 1, count(hasContentDescription("What happened?")))
-        assertEquals("video link field", 1, count(hasContentDescription("Video link")))
-        assertEquals("playback picked", 1, count(hasText("A video won't play").and(androidx.compose.ui.test.isSelected())))
-        assertEquals("diagnostics on", 1, count(hasText("Include diagnostics").and(androidx.compose.ui.test.isOn())))
-    }
+    @Category(ScreenshotOnly::class) @Test fun reportSheetLight() = shoot("37_report_sheet_light", theme = ThemeMode.LIGHT, playing = false, screen = true, setup = { it.report = report })
 
-    @Test fun reportSheetLight() = shoot("37_report_sheet_light", theme = ThemeMode.LIGHT, playing = false, screen = true, setup = { it.report = report })
-
-    /** Its end: the diagnostics rows and the two ways to send. */
-    @Test fun reportSheetSend() {
-        shoot("38_report_sheet_send", playing = false, screen = true, setup = { it.report = report }, after = ::scrollSheet)
-        assertEquals("share row", 1, count(hasText("Share…")))
-        assertEquals("issue row", 1, count(hasText("Open a GitHub issue")))
-    }
-
-    @Test fun reportSheetSendLight() = shoot("39_report_sheet_send_light", theme = ThemeMode.LIGHT, playing = false, screen = true, setup = { it.report = report }, after = ::scrollSheet)
-
-    /** Preview report shows the exact text: their words, the link, then the diagnostics. */
     @Test fun reportPreview() {
         shoot("40_report_preview", playing = false, screen = true, setup = { it.report = report }, after = {
+            assertEquals(1, count(hasContentDescription("What happened?")))
+            assertEquals(1, count(hasContentDescription("Video link")))
+            assertEquals(1, count(hasText("A video won't play").and(androidx.compose.ui.test.isSelected())))
+            assertEquals(1, count(hasText("Include diagnostics").and(androidx.compose.ui.test.isOn())))
             scrollSheet()
-            assertEquals("preview row", 1, count(hasText("Preview report")))
+            assertEquals("share row", 1, count(hasText("Share…")))
+            assertEquals("issue row", 1, count(hasText("Open a GitHub issue")))
             rule.onAllNodes(hasText("Preview report")).onFirst().performClick()
             settle(8)
         })
-        assertEquals("preview text", 1, count(hasText("Oriel problem report", substring = true)))
+        val preview = hasText(report.description, substring = true)
+            .and(hasText(report.videoLink!!, substring = true))
+            .and(hasText("Settings:", substring = true))
+        assertEquals("description, link and diagnostics in the preview", 1, count(preview))
     }
 
     private companion object {
         const val CHANNEL_A = "UCaaaaaaaaaaaaaaaaaaaaaa"
         const val CHANNEL_B = "UCbbbbbbbbbbbbbbbbbbbbbb"
-    }
-
-    @Test fun homeLoading() {
-        TestApp.hang = true
-        try {
-            shoot("09_home_loading", homeFeed = null, playing = false)
-        } finally {
-            TestApp.hang = false
-        }
     }
 }

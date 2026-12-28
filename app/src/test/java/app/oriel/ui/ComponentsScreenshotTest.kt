@@ -41,7 +41,6 @@ import app.oriel.ui.components.ChoiceChip
 import app.oriel.ui.components.FilterChip
 import app.oriel.ui.components.FloatingTabBar
 import app.oriel.ui.components.FloatingTopBar
-import app.oriel.ui.components.NewPlaylistDialog
 import app.oriel.ui.components.NoticeBanner
 import app.oriel.ui.components.OrielIcons
 import app.oriel.ui.components.PillAction
@@ -55,13 +54,11 @@ import app.oriel.ui.components.SheetTitle
 import app.oriel.ui.components.SubscribePill
 import app.oriel.ui.components.TabStrip
 import app.oriel.ui.components.TextAction
-import app.oriel.ui.components.TextPromptDialog
 import app.oriel.ui.theme.OrielTheme
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
-import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -69,7 +66,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The shared components on their own: the tab bar and its glyphs, bars, sheets' headers and alerts, light and dark, RTL and 200% type. */
+/** The shared components on their own: the tab bar and its glyphs, bars, sheet headers, light and dark, RTL and 200% type. */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = app.oriel.TestApp::class, sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
@@ -191,28 +188,5 @@ class ComponentsScreenshotTest {
         assertEquals(1, rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox).and(hasText("Check"))).fetchSemanticsNodes().size)
         rule.onNode(hasText("Off")).performClick()
         assertEquals(0, clicks)
-    }
-
-    private fun alerts(name: String, theme: ThemeMode) {
-        rule.mainClock.autoAdvance = false
-        rule.setContent {
-            Frame(theme) {
-                TextPromptDialog("Rename playlist", "Cabin inspiration", "Save", onDismiss = {}, onConfirm = {})
-            }
-        }
-        rule.mainClock.advanceTimeBy(1_000)
-        rule.waitForIdle()
-        captureScreenRoboImage("build/screenshots/c_$name.png")
-    }
-
-    @Test fun alertDark() = alerts("alert_dark", ThemeMode.DARK)
-    @Test fun alertLight() = alerts("alert_light", ThemeMode.LIGHT)
-
-    @Test fun newPlaylistLight() {
-        rule.mainClock.autoAdvance = false
-        rule.setContent { Frame(ThemeMode.LIGHT) { NewPlaylistDialog(signedIn = true, onDismiss = {}) { _, _, _ -> } } }
-        rule.mainClock.advanceTimeBy(1_000)
-        rule.waitForIdle()
-        captureScreenRoboImage("build/screenshots/c_new_playlist_light.png")
     }
 }

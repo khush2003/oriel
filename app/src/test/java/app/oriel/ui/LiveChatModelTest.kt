@@ -7,6 +7,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -32,7 +35,8 @@ class LiveChatModelTest {
     /** A chat whose page asked for with a token is what [answer] says of it; null is YouTube refusing. */
     private fun model(answer: (token: String) -> String?): LiveChatModel {
         val http = OkHttpClient.Builder().addInterceptor { chain ->
-            val token = Buffer().also { chain.request().body?.writeTo(it) }.readUtf8().substringAfter("\"continuation\":\"").substringBefore('"')
+            val body = Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()
+            val token = Json.parseToJsonElement(body).jsonObject.getValue("continuation").jsonPrimitive.content
             asked += token
             val said = answer(token)
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (said == null) 403 else 200).message("")
@@ -41,25 +45,29 @@ class LiveChatModelTest {
         return LiveChatModel(YouTube(http), retryMs = 1)
     }
 
-    @Test fun itsPagesAreFollowedToItsEnd() = runBlocking {
-        val model = model { if (it == "open") page("m1", "then") else page("m2", null) }
-        withTimeout(10_000) { model.follow("open") }
-        assertEquals(listOf("open", "then"), asked.toList())
-        assertEquals(listOf("m2", "m1"), model.state.value.messages.map { it.id })
-        assertTrue(model.state.value.over)
-        withTimeout(10_000) { model.follow("open") }
-        assertEquals("one that's over isn't asked for again", 2, asked.size)
-    }
-
-    @Test fun oneThatStopsAnsweringSaysSoAndStartsOver() = runBlocking {
-        val model = model { if (it == "open") page("m1", "then") else null }
+    @Test fun aFailedChatRestartsWithoutDuplicatesAndStopsAtTheEnd() = runBlocking {
+        var offline = true
+        val model = model { token ->
+            when {
+                token == "open" -> page("m1", "then")
+                offline -> null
+                else -> page("m2", null)
+            }
+        }
         withTimeout(10_000) { model.follow("open") }
         assertTrue(model.state.value.failed)
         assertEquals("what it had is kept", listOf("m1"), model.state.value.messages.map { it.id })
-        assertEquals(listOf("open", "then", "then", "then", "then"), asked.toList())
+        assertEquals("open", asked.first())
+        assertTrue(asked.size > 2 && asked.drop(1).all { it == "then" })
+        offline = false
         asked.clear()
         withTimeout(10_000) { model.follow("open") }
-        assertEquals("trying again starts from the page's own", "open", asked.first())
+        assertEquals(listOf("open", "then"), asked.toList())
+        assertFalse(model.state.value.failed)
+        assertTrue(model.state.value.over)
+        assertEquals(listOf("m2", "m1"), model.state.value.messages.map { it.id })
+        withTimeout(10_000) { model.follow("open") }
+        assertEquals("an ended chat stays closed", 2, asked.size)
     }
 
     @Test fun aLateAnswerDoesntReachAChatPutAway() = runBlocking {

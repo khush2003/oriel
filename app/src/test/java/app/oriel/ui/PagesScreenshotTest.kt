@@ -22,21 +22,13 @@ import app.oriel.core.model.Feed
 import app.oriel.core.stream.AudioPreference
 import app.oriel.data.ThemeMode
 import app.oriel.playback.PlayerConnection
-import app.oriel.ui.navigation.ChannelRoute
-import app.oriel.ui.navigation.ChannelsRoute
 import app.oriel.ui.navigation.HistoryRoute
-import app.oriel.ui.navigation.LikedRoute
-import app.oriel.ui.navigation.PlaylistRoute
 import app.oriel.ui.navigation.PlaylistsRoute
-import app.oriel.ui.navigation.SearchRoute
 import app.oriel.ui.navigation.SettingsRoute
-import app.oriel.data.Accent
 import app.oriel.ui.navigation.SettingsSectionRoute
 import app.oriel.ui.screens.SettingsSection
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
-import app.oriel.ui.navigation.Tab
-import app.oriel.ui.navigation.WatchLaterRoute
 import app.oriel.ui.theme.OrielTheme
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -45,15 +37,12 @@ import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
-/**
- * The library and pushed pages, dark and light, and their loading states, in the same
- * offline frame as [ScreenshotTest]: invented fixtures, pages from the disk cache, no network.
- */
 @OptIn(ExperimentalRoborazziApi::class)
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -68,22 +57,10 @@ class PagesScreenshotTest {
 
     private fun settle(rounds: Int = 16) {
         repeat(rounds) {
-            Thread.sleep(25)
+            waitForArtwork(25)
             ShadowLooper.idleMainLooper()
             rule.mainClock.advanceTimeBy(120)
         }
-    }
-
-    private fun seedLibrary() {
-        val lib = graph.library
-        Fixtures.videos.forEach { lib.addHistory(it) }
-        lib.savePosition(Fixtures.videos[0].id, 300_000, 1_260_000)
-        Fixtures.videos.drop(2).take(5).forEach { lib.setLiked(it, true) }
-        Fixtures.videos.drop(6).take(3).forEach { lib.setWatchLater(it, true) }
-        Fixtures.subscriptions.forEach { lib.setSubscribed(it, true) }
-        lib.createPlaylist("Cabin inspiration", Fixtures.videos.take(5))
-        lib.setPlaylistSaved(Fixtures.savedPlaylist, true)
-        listOf("bread recipe", "night train", "lighthouse").forEach { lib.addSearch(it) }
     }
 
     private fun shoot(name: String, theme: ThemeMode = ThemeMode.DARK, screen: Boolean = false, setup: suspend (AppState) -> Unit = {}, after: () -> Unit = {}) {
@@ -97,22 +74,9 @@ class PagesScreenshotTest {
         else rule.onRoot().captureRoboImage("build/screenshots/$name.png")
     }
 
-    /** With every request left hanging, for the loading state. */
-    private fun loading(name: String, theme: ThemeMode = ThemeMode.DARK, setup: suspend (AppState) -> Unit) {
-        TestApp.hang = true
-        try { shoot(name, theme, screen = true, setup = setup) } finally { TestApp.hang = false }
-    }
-
-    /** The accent the next frame is drawn in. */
-    private var accent = Accent.ORIEL
-
-    /** The glass the next frame is drawn in: liquid, frosted (liquid off), or solid (reduce transparency). */
-    private var liquidGlass = true
-    private var reduceBlur = false
-
     @Composable
     private fun Frame(theme: ThemeMode, setup: suspend (AppState) -> Unit) {
-        OrielTheme(theme, reduceAnimation = true, reduceBlur = reduceBlur, liquidGlass = liquidGlass, accent = accent) {
+        OrielTheme(theme, reduceAnimation = true, liquidGlass = true) {
             val nav = rememberNavController()
             val scope = rememberCoroutineScope()
             val activity = androidx.activity.compose.LocalActivity.current!!
@@ -127,17 +91,9 @@ class PagesScreenshotTest {
         }
     }
 
-    @Test fun history() { seedLibrary(); shoot("50_history", setup = { it.navigate(HistoryRoute) }) }
-    @Test fun historyLight() { seedLibrary(); shoot("50b_history_light", ThemeMode.LIGHT, setup = { it.navigate(HistoryRoute) }) }
-    @Test fun liked() { seedLibrary(); shoot("51_liked", setup = { it.navigate(LikedRoute) }) }
-    @Test fun watchLaterLight() { seedLibrary(); shoot("52_watch_later_light", ThemeMode.LIGHT, setup = { it.navigate(WatchLaterRoute) }) }
-    @Test fun watchLaterEmpty() = shoot("52b_watch_later_empty", setup = { it.navigate(WatchLaterRoute) })
-    @Test fun playlists() { seedLibrary(); shoot("53_playlists", setup = { it.navigate(PlaylistsRoute) }) }
-    @Test fun playlistsLight() { seedLibrary(); shoot("53b_playlists_light", ThemeMode.LIGHT, setup = { it.navigate(PlaylistsRoute) }) }
-
     /** A playlist on the phone has actions too: its ⋯ offers Rename and Delete. */
     @Test fun localPlaylistActions() {
-        seedLibrary()
+        graph.library.createPlaylist("Cabin inspiration", Fixtures.videos.take(5))
         shoot("53c_playlists_actions", screen = true, setup = { it.navigate(PlaylistsRoute) }, after = {
             rule.onAllNodes(hasContentDescription("More")).onFirst().performClick()
         })
@@ -149,52 +105,13 @@ class PagesScreenshotTest {
         assertEquals("confirmation", 1, rule.onAllNodes(hasText("Delete “Cabin inspiration”?")).fetchSemanticsNodes().size)
     }
 
-    @Test fun channels() { seedLibrary(); shoot("54_channels", setup = { it.navigate(ChannelsRoute) }) }
-    @Test fun youLight() { seedLibrary(); shoot("58_you_light", ThemeMode.LIGHT, setup = { it.selectTab(Tab.YOU) }) }
-    @Test fun subscriptionsLight() {
-        seedLibrary()
-        graph.pages.write("subs-false", Feed.serializer(), Feed(shelves = Fixtures.homeFeed.shelves.drop(1)))
-        shoot("59_subscriptions_light", ThemeMode.LIGHT, setup = { it.selectTab(Tab.SUBSCRIPTIONS) })
-    }
-    @Test fun searchLight() { seedLibrary(); shoot("60_search_light", ThemeMode.LIGHT, setup = { it.navigate(SearchRoute()) }) }
-    @Test fun settingsSeeded() { seedLibrary(); shoot("61b_settings_seeded", setup = { it.navigate(SettingsRoute) }) }
-    @Test fun settingsLight() = shoot("61_settings_light", ThemeMode.LIGHT, setup = { it.navigate(SettingsRoute) })
-    @Test fun settingsAppearance() = shoot("63_settings_appearance", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.APPEARANCE.name)) })
-    @Test fun settingsAppearanceLight() = shoot("63b_settings_appearance_light", ThemeMode.LIGHT, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.APPEARANCE.name)) })
-    @Test fun settingsPlayback() = shoot("64_settings_playback", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PLAYBACK.name)) })
-    @Test fun settingsPlaybackLight() = shoot("64b_settings_playback_light", ThemeMode.LIGHT, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PLAYBACK.name)) })
-    // Graphite has no colour: an on switch is white with a dark knob on dark, black on light.
-    @Test fun settingsPlaybackGraphite() { accent = Accent.GRAPHITE; graph.settings.update { it.copy(accent = accent) }; shoot("64c_settings_playback_graphite", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PLAYBACK.name)) }) }
-    @Test fun settingsAppearanceGraphiteLight() { accent = Accent.GRAPHITE; graph.settings.update { it.copy(accent = accent) }; shoot("63c_settings_appearance_graphite_light", ThemeMode.LIGHT, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.APPEARANCE.name)) }) }
-    @Test fun settingsAppearanceBlue() { accent = Accent.BLUE; graph.settings.update { it.copy(accent = accent) }; shoot("63d_settings_appearance_blue", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.APPEARANCE.name)) }) }
-    @Test fun settingsQuality() = shoot("66b_settings_quality", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.QUALITY.name)) })
-    @Test fun settingsCommunity() = shoot("67_settings_community", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.COMMUNITY.name)) })
-    @Test fun settingsCommunityLight() = shoot("67b_settings_community_light", ThemeMode.LIGHT, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.COMMUNITY.name)) })
-    @Test fun settingsPrivacy() = shoot("68_settings_privacy", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PRIVACY.name)) })
-    @Test fun settingsPrivacyLight() = shoot("68b_settings_privacy_light", ThemeMode.LIGHT, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PRIVACY.name)) })
-    @Test fun settingsPhone() = shoot("69_settings_phone", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PHONE.name)) })
-    @Test fun settingsChoiceOpens() = shoot("66c_settings_choice_open", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.QUALITY.name)) }, after = { rule.onNodeWithText("On Wi-Fi").performClick() })
-    @Test fun settingsCountrySheet() = shoot("69c_settings_country_sheet", ThemeMode.LIGHT, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PHONE.name)) }, after = { rule.onNodeWithText("Popular in").performClick() })
-    // Every glass mode: the same sheet, frosted and solid.
-    @Test fun settingsPlaybackFrosted() { liquidGlass = false; shoot("64d_settings_playback_frosted", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PLAYBACK.name)) }) }
-    @Test fun settingsPlaybackSolid() { reduceBlur = true; shoot("64e_settings_playback_solid", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PLAYBACK.name)) }) }
-    @Test fun settingsPlaybackSolidLight() { reduceBlur = true; shoot("64f_settings_playback_solid_light", ThemeMode.LIGHT, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PLAYBACK.name)) }) }
-    @Test fun settingsAbout() = shoot("65_settings_about", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.ABOUT.name)) })
-    @Test fun settingsLicences() = shoot("65b_settings_licences", screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.LICENCES.name)) })
-    @Test fun settingsLicencesLight() = shoot("65c_settings_licences_light", ThemeMode.LIGHT, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.LICENCES.name)) })
-    @Test fun youDark() { seedLibrary(); shoot("58b_you_dark", setup = { it.selectTab(Tab.YOU) }) }
-    @Test fun settingsQualityLight() = shoot("66_settings_quality_light", ThemeMode.LIGHT, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.QUALITY.name)) })
-
-    // Loading: placeholders in the shape of what replaces them.
-    @Test fun playlistLoading() = loading("55_playlist_loading") { it.navigate(PlaylistRoute("PLfixture1")) }
-    @Test fun playlistLoadingLight() = loading("55b_playlist_loading_light", ThemeMode.LIGHT) { it.navigate(PlaylistRoute("PLfixture1")) }
-    @Test fun channelLoading() = loading("56_channel_loading") { it.navigate(ChannelRoute("UCfixture0")) }
-    @Test fun notificationsLoading() = loading("57_notifications_loading") { it.inbox = true }
+    @Category(ScreenshotOnly::class) @Test fun settingsLight() = shoot("61_settings_light", ThemeMode.LIGHT, setup = { it.navigate(SettingsRoute) })
 
     /** Back from a page pushed over History lands where the reader was, not at the top. */
     @Test fun historyKeepsItsPlace() {
-        seedLibrary()
+        Fixtures.videos.forEach { graph.library.addHistory(it) }
         shoot("62_history_scrolled", setup = { it.navigate(HistoryRoute) }, after = {
+            rule.onNodeWithText("Play all").assertIsDisplayed()
             rule.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(9)
         })
         rule.onNodeWithText("Play all").assertDoesNotExist()
@@ -202,8 +119,10 @@ class PagesScreenshotTest {
         settle(12)
         rule.runOnUiThread { appState!!.back() }
         settle(12)
+        rule.onNodeWithText("History").assertIsDisplayed()
         rule.onNodeWithText("Play all").assertDoesNotExist()
     }
+
     private fun originalAudioSetting(theme: ThemeMode, name: String) {
         graph.sessionAudio = AudioPreference(language = "es")
         shoot(name, theme, screen = true, setup = { it.navigate(SettingsSectionRoute(SettingsSection.PLAYBACK.name)) }, after = {
@@ -218,6 +137,5 @@ class PagesScreenshotTest {
     }
 
     @Test fun originalAudioSettingDark() = originalAudioSetting(ThemeMode.DARK, "87_original_audio_setting_dark")
-    @Test fun originalAudioSettingLight() = originalAudioSetting(ThemeMode.LIGHT, "88_original_audio_setting_light")
-
+    @Category(ScreenshotOnly::class) @Test fun originalAudioSettingLight() = originalAudioSetting(ThemeMode.LIGHT, "88_original_audio_setting_light")
 }

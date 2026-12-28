@@ -7,17 +7,10 @@ import org.junit.Test
 
 /** A short opened from a list carries on through that list. All ids are invented. */
 class ShortsQueueTest {
-    @Test fun theShortsAfterTheTappedOneFollowInOrder() {
-        assertEquals(listOf("c", "d"), shortsAfter("b", listOf("a", "b", "c", "d")))
-    }
-
-    @Test fun aShortNotInTheListHasNoQueue() {
-        assertEquals(emptyList<String>(), shortsAfter("x", listOf("a", "b")))
-    }
-
-    @Test fun theQueueIsCapped() {
-        val feed = (0..200).map { "s$it" }
-        assertEquals(10, shortsAfter("s0", feed, limit = 10).size)
+    @Test fun onlyTheNextShortsAfterTheSelectionAreQueued() {
+        val feed = listOf("a", "b", "c", "d", "e")
+        assertEquals(listOf("c", "d"), shortsAfter("b", feed, limit = 2))
+        assertEquals(emptyList<String>(), shortsAfter("x", feed))
     }
 
     @Test fun theModelStartsWithTheTappedShortThenTheQueue() {
@@ -26,16 +19,10 @@ class ShortsQueueTest {
         assertEquals(emptyList<String>(), ShortsModel.seed(null, emptyList()))
     }
 
-    @Test fun shortsWatchedBeforeAreLeftOutOfABatch() {
-        assertEquals(listOf("c"), ShortsModel.unseen(listed = listOf("a"), batch = listOf("a", "b", "c"), seen = setOf("b"), allowSeen = false))
-    }
-
-    @Test fun aBatchOfNothingButWatchedShortsAddsNothing() {
-        assertEquals(emptyList<String>(), ShortsModel.unseen(listed = emptyList(), batch = listOf("a", "b"), seen = setOf("a", "b"), allowSeen = false))
-    }
-
     @Test fun pastTheLimitWatchedShortsAreBetterThanNone() {
-        assertEquals(listOf("b"), ShortsModel.unseen(listed = listOf("a"), batch = listOf("a", "b", "b"), seen = setOf("a", "b"), allowSeen = true))
+        fun watchedBatch(allowSeen: Boolean) = ShortsModel.unseen(listed = listOf("a"), batch = listOf("a", "b", "b"), seen = setOf("a", "b"), allowSeen = allowSeen)
+        assertEquals(emptyList<String>(), watchedBatch(false))
+        assertEquals(listOf("b"), watchedBatch(true))
         // Still only the unseen ones when the batch has any.
         assertEquals(listOf("c"), ShortsModel.unseen(listed = emptyList(), batch = listOf("b", "c"), seen = setOf("b"), allowSeen = true))
     }

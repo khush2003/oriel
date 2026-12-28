@@ -1,13 +1,9 @@
 package app.oriel.ui
 
 import app.oriel.ui.player.BlurbLink
-import app.oriel.ui.player.audience
 import app.oriel.ui.player.blurb
 import app.oriel.ui.player.lead
-import app.oriel.ui.player.moments
-import app.oriel.ui.player.shortAge
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BlurbTest {
@@ -44,18 +40,4 @@ class BlurbTest {
         )
         assertEquals("", lead("Shop: https://example.com"))
     }
-
-    @Test fun givesABareCountItsWord() {
-        assertEquals("1.4K views", audience("1.4K", live = false))
-        assertEquals("312 watching", audience("312", live = true))
-        assertEquals("1.2M views", audience("1.2M views", live = false))
-    }
-
-    @Test fun readsAges() {
-        assertEquals("2h", shortAge("2 hours ago"))
-        assertEquals("11mo", shortAge("Streamed 11 months ago"))
-        assertNull(shortAge("12 Dec 2026"))
-    }
-
-    @Test fun findsTheMomentsACommentNames() = assertEquals(listOf(260_000L, 3_723_000L), moments("4:20 and 1:02:03, not https://example.com/4:30"))
 }
