@@ -3,20 +3,11 @@ package app.oriel.playback
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The saved queue keeps a window around what's playing, not the first [QueueController.MAX_SAVED]. */
 class SavedQueueWindowTest {
-    @Test fun aShortQueueIsSavedWhole() {
-        assertEquals(0 until 12, QueueController.savedWindow(12, 7))
-    }
-
-    @Test fun deepInALongQueueTheWindowIsCentredOnIt() {
-        val window = QueueController.savedWindow(1_000, 600)
-        assertEquals(450 until 750, window)
-        assertEquals(150, 600 - window.first)
-    }
-
-    @Test fun nearTheEndsTheWindowStaysFull() {
-        assertEquals(0 until 300, QueueController.savedWindow(1_000, 10))
-        assertEquals(700 until 1_000, QueueController.savedWindow(1_000, 990))
+    @Test fun savesAsMuchOfTheQueueAsFitsAroundTheCurrentVideo() {
+        assertEquals(0..2, QueueController.savedWindow(3, 1, max = 5))
+        assertEquals(0..4, QueueController.savedWindow(10, 0, max = 5))
+        assertEquals(4..8, QueueController.savedWindow(10, 6, max = 5))
+        assertEquals(5..9, QueueController.savedWindow(10, 9, max = 5))
     }
 }

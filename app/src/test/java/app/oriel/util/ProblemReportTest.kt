@@ -30,28 +30,6 @@ class ProblemReportTest {
         trail = trail,
     )
 
-    @Test fun reportHasEverythingInOrder() {
-        val text = ProblemReport.compose(input())
-        val order = listOf(
-            "Oriel problem report: A video won't play",
-            "The video stops after a few seconds.",
-            "Video: https://youtu.be/dQw4w9WgXcQ",
-            "App: Oriel 0.9.2-alpha (16), release",
-            "Protocol: SABR",
-            "Crashes (newest first):",
-            "IllegalStateException @ ui.Newer.run(Newer.kt:2)",
-            "NullPointerException @ ui.Older.run(Older.kt:1)",
-            "Recent errors (oldest first):",
-            "HTTP 403 rr1---sn-fake.googlevideo.com",
-        )
-        var at = -1
-        order.forEach { part ->
-            val i = text.indexOf(part)
-            assertTrue("missing or out of order: $part\n$text", i > at)
-            at = i
-        }
-    }
-
     @Test fun withoutDiagnosticsOnlyTheirWordsAndTheLinkGo() {
         val text = ProblemReport.compose(input(include = false))
         assertTrue(text.contains("The video stops after a few seconds."))

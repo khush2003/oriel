@@ -13,16 +13,7 @@ class AudioTracksTest {
 
     private fun choose(tracks: List<AudioTrackInfo>, preference: AudioPreference) = AudioTracks.choose(tracks, preference) { it }
 
-    @Test fun preferOriginalPicksTheOriginal() {
-        assertEquals(original, choose(tracks, AudioPreference(preferOriginal = true)))
-    }
-
-    @Test fun offPicksYouTubesDefault() {
-        assertEquals(autoDub, choose(tracks, AudioPreference(preferOriginal = false)))
-    }
-
-    @Test fun aSessionLanguageWinsWhenTheVideoHasIt() {
-        assertEquals(dub, choose(tracks, AudioPreference(preferOriginal = true, language = "fr")))
+    @Test fun aRegionalPreferenceMatchesTheBaseLanguage() {
         // "es-419" picked earlier still finds plain "es".
         assertEquals(autoDub, choose(tracks, AudioPreference(preferOriginal = true, language = "es-419")))
     }

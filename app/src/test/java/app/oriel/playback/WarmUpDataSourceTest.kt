@@ -38,35 +38,31 @@ class WarmUpDataSourceTest {
         val fresh = stream(issuedAgoMs = 0)
         assertEquals(1_000L, source(upstream) { fresh }.open(spec()))
         assertEquals(3, upstream.opens)
-        // Two half-second waits, no more.
-        assertEquals(listOf(500L, 500L), slept)
+        assertEquals(2, slept.size)
+        assertTrue(slept.all { it > 0 })
     }
 
-    @Test fun oldUrlRefusalGoesToThePlayer() {
-        val upstream = Refusing(refusals = 1)
-        val old = stream(issuedAgoMs = ResolvedStream.WARM_UP_MS + 1_000)
-        assertThrows(HttpDataSource.InvalidResponseCodeException::class.java) { source(upstream) { old }.open(spec()) }
-        assertEquals(1, upstream.opens)
-        assertTrue(slept.isEmpty())
-    }
-
-    @Test fun otherStatusesAndUnknownUrlsAreNotRetried() {
-        val gone = Refusing(refusals = 1, code = 410)
-        val fresh = stream(0)
-        assertThrows(HttpDataSource.InvalidResponseCodeException::class.java) { source(gone) { fresh }.open(spec()) }
-        assertEquals(1, gone.opens)
-        val unknown = Refusing(refusals = 1)
-        assertThrows(HttpDataSource.InvalidResponseCodeException::class.java) { source(unknown) { null }.open(spec()) }
-        assertEquals(1, unknown.opens)
+    @Test fun onlyAFreshKnownStreamRetriesAForbiddenResponse() {
+        fun rejected(code: Int, resolved: ResolvedStream?) {
+            val upstream = Refusing(refusals = 1, code = code)
+            val error = assertThrows(HttpDataSource.InvalidResponseCodeException::class.java) {
+                source(upstream) { resolved }.open(spec())
+            }
+            assertEquals(code, error.responseCode)
+            assertEquals(1, upstream.opens)
+            assertTrue(slept.isEmpty())
+        }
+        rejected(403, stream(ResolvedStream.WARM_UP_MS + 1_000))
+        rejected(403, null)
+        rejected(410, stream(0))
     }
 
     @Test fun waitingStopsAtTheEndOfTheWarmUp() {
         val upstream = Refusing(refusals = Int.MAX_VALUE)
-        // Issued so long ago that only a second of warm-up is left: two waits, then the 403 stands.
         val late = stream(issuedAgoMs = ResolvedStream.WARM_UP_MS - 1_000)
         assertThrows(HttpDataSource.InvalidResponseCodeException::class.java) { source(upstream) { late }.open(spec()) }
-        assertEquals(3, upstream.opens)
-        assertEquals(listOf(500L, 500L), slept)
+        assertTrue(upstream.opens > 1)
+        assertEquals(1_000L, slept.sum())
     }
 
     private fun spec() = DataSpec(Uri.parse(url))

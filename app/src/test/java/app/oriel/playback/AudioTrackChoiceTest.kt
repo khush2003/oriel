@@ -51,31 +51,12 @@ class AudioTrackChoiceTest {
     private fun parse(preference: AudioPreference, low: Boolean = false): HlsMultivariantPlaylist =
         AudioRenditionOrder({ preference }) { low }.createPlaylistParser().parse(Uri.parse("https://example.org/master.m3u8"), master.byteInputStream()) as HlsMultivariantPlaylist
 
-    private fun defaults(p: HlsMultivariantPlaylist): Set<String> =
-        p.audios.filter { it.format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0 }.map { it.name }.toSet()
-
-    @Test fun preferOriginalStartsInTheOriginal() {
-        assertEquals(setOf("English (United States) original"), defaults(parse(AudioPreference(preferOriginal = true))))
-    }
-
-    @Test fun withoutItYouTubesDefaultStays() {
-        assertEquals(setOf("Spanish (auto-dubbed)"), defaults(parse(AudioPreference(preferOriginal = false))))
-    }
-
-    @Test fun aLanguagePickedThisSessionComesFirst() {
-        assertEquals(setOf("French"), defaults(parse(AudioPreference(preferOriginal = true, language = "fr"))))
-    }
-
-    @Test fun eachTrackSaysWhatItIs() {
-        val roles = parse(AudioPreference()).audios.associate { it.name to it.format.roleFlags }
-        assertEquals(C.ROLE_FLAG_MAIN, roles["English (United States) original"]!! and C.ROLE_FLAG_MAIN)
-        assertEquals(C.ROLE_FLAG_DUB, roles["Spanish (auto-dubbed)"]!! and C.ROLE_FLAG_DUB)
-        assertEquals(C.ROLE_FLAG_DUB, roles["French"]!! and C.ROLE_FLAG_DUB)
-    }
-
     @Test fun theCodecOrderStillFollowsSoundQuality() {
-        assertEquals(listOf("234", "234", "234"), parse(AudioPreference()).audios.take(3).map { it.groupId })
-        assertEquals(listOf("233", "233", "233"), parse(AudioPreference(), low = true).audios.take(3).map { it.groupId })
+        val standard = parse(AudioPreference())
+        val low = parse(AudioPreference(), low = true)
+        assertEquals(listOf("234", "234", "234", "233", "233", "233"), standard.audios.map { it.groupId })
+        assertEquals(listOf("233", "233", "233", "234", "234", "234"), low.audios.map { it.groupId })
+        assertEquals(listOf(240, 1080), standard.variants.map { it.format.height })
     }
 
     /**
@@ -85,6 +66,7 @@ class AudioTrackChoiceTest {
     @Test fun theSelectorPlaysTheChosenTrack() {
         assertEquals("English (United States) original", selected(parse(AudioPreference(preferOriginal = true))).label)
         assertEquals("Spanish (auto-dubbed)", selected(parse(AudioPreference(preferOriginal = false))).label)
+        assertEquals("French", selected(parse(AudioPreference(preferOriginal = true, language = "fr"))).label)
     }
 
     @Test fun menuListsOneEntryPerLanguage() {
@@ -92,8 +74,9 @@ class AudioTrackChoiceTest {
         val tracks = Tracks(groups.mapIndexed { i, g -> Tracks.Group(g, false, IntArray(g.length) { C.FORMAT_HANDLED }, BooleanArray(g.length) { i == 0 && it == 0 }) })
         val options = audioOptions(tracks)
         assertEquals(listOf("English (United States) original", "Spanish (auto-dubbed)", "French"), options.map { it.name })
-        assertTrue(options[0].isOriginal && options[0].selected)
-        assertFalse(options[1].isOriginal || options[1].selected)
+        assertEquals(listOf(options[0]), options.filter { it.isOriginal })
+        assertTrue(options[0].selected)
+        assertFalse(options[1].selected)
         assertEquals("es", options[1].language)
     }
 

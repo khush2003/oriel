@@ -29,38 +29,18 @@ import org.robolectric.Shadows
 /** Offline app for screenshot tests: no session warm-up, and artwork drawn locally. The player floats as a window; [app.oriel.ui.MiniPlayerTest] has the bar. */
 class TestApp : OrielApp() {
     override fun onCreate() {
-        // Offline: every request fails at once, or with [hang] never answers (for loading states).
-        AppGraph.testInterceptor = okhttp3.Interceptor {
-            if (hang) Thread.sleep(120_000)
-            throw java.io.IOException("offline test")
-        }
+        AppGraph.testInterceptor = okhttp3.Interceptor { throw java.io.IOException("offline test") }
         // Controls that reach for the player (speed, seeking) bind the service; give it an inert binder, as below.
         Shadows.shadowOf(this).setComponentNameAndServiceForBindService(ComponentName(this, PlaybackService::class.java), Binder())
         super.onCreate()
     }
 
     override fun startGraph(graph: AppGraph) {
-        // The first-run liquid motion question would otherwise pop up over any frame left running a few seconds.
         graph.settings.update { it.copy(miniPlayer = MiniPlayer.WINDOW) }
     }
 
-    companion object {
-        @Volatile var hang = false
-        val started = AtomicInteger()
-        val loaded = AtomicInteger()
-        val failed = AtomicInteger()
-    }
-
     override fun newImageLoader(context: PlatformContext): ImageLoader =
-        ImageLoader.Builder(context).components { add(FakeArt) }
-            .eventListener(object : EventListener() {
-                override fun onStart(request: ImageRequest) { started.incrementAndGet() }
-                override fun onSuccess(request: ImageRequest, result: SuccessResult) { loaded.incrementAndGet() }
-                override fun onError(request: ImageRequest, result: ErrorResult) {
-                    if (failed.getAndIncrement() < 3) println("fake image failed: ${request.data} -> ${result.throwable}")
-                }
-            })
-            .build()
+        ImageLoader.Builder(context).components { add(FakeArt) }.build()
 }
 
 /**

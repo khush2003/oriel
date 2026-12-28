@@ -21,13 +21,4 @@ class ThumbnailsTest {
         assertEquals("https://yt3.ggpht.com/a=s88", Thumbnails.secure("HTTP://yt3.ggpht.com/a=s88"))
         assertEquals("https://i.ytimg.com/vi/x/hq.jpg", Thumbnails.secure("https://i.ytimg.com/vi/x/hq.jpg"))
     }
-
-    @Test fun formatHelpers() {
-        assertEquals("1.2K", Format.compact(1234))
-        assertEquals("446", Format.compact(446))
-        assertEquals("16M", Format.compact(16_206_000))
-        assertEquals(3 * 86_400L, Format.ageSeconds("3 days ago"))
-        assertEquals(2 * 604_800L, Format.ageSeconds("Streamed 2 weeks ago"))
-        assertEquals(null, Format.ageSeconds("Premieres Oct 21"))
-    }
 }

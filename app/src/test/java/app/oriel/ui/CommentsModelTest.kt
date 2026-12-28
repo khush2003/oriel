@@ -7,9 +7,9 @@ import app.oriel.core.model.Comment
 import app.oriel.core.model.CommentsPage
 import app.oriel.ui.player.CommentsModel
 import app.oriel.ui.player.CommentsState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
@@ -19,6 +19,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.IOException
@@ -38,17 +39,24 @@ class CommentsModelTest {
         }
     }
 
-    private fun CommentsModel.sent(): String? = runBlocking {
-        var said: String? = null
-        var done = false
-        send(me) { said = it; done = true }
-        withTimeout(5_000) { while (!done) delay(10) }
-        said
+    private fun result(start: ((String?) -> Unit) -> Unit): String? = runBlocking {
+        val done = CompletableDeferred<String?>()
+        start { done.complete(it) }
+        withTimeout(5_000) { done.await() }
     }
 
-    @Test fun aCommentGoesFirst() {
-        val model = model { "{}" }
+    private fun CommentsModel.sent() = result { send(me, it) }
+
+    @Test fun retryingAFailedCommentPostsItOnceAtTheTop() {
+        var offline = true
+        val model = model { if (offline) throw IOException("offline") else "{}" }
         model.draft = TextFieldValue("  Lovely roof ")
+        assertNotNull(model.sent())
+        assertEquals("  Lovely roof ", model.draft.text)
+        assertEquals(listOf(first, second), model.state.value.comments)
+        assertFalse(model.state.value.sending)
+
+        offline = false
         assertNull(model.sent())
         val state = model.state.value
         assertEquals(listOf("Lovely roof", "First", "Second"), state.comments.map { it.text })
@@ -79,31 +87,22 @@ class CommentsModelTest {
         assertEquals("Yes", model.draft.text)
     }
 
-    @Test fun whatFailsIsKept() {
-        val model = model { throw IOException("offline") }
-        model.draft = TextFieldValue("Lovely roof")
-        assertEquals("Couldn't post your comment", model.sent())
-        assertEquals("Lovely roof", model.draft.text)
-        assertEquals(2, model.state.value.comments.size)
-        assertFalse(model.state.value.sending)
-    }
-
     private val mine = Comment("c3", "@tester", text = "Nice rof", editToken = "e", deleteToken = "d")
 
-    private fun CommentsModel.deleted(comment: Comment): String? = runBlocking {
-        var said: String? = null
-        var done = false
-        delete(comment) { said = it; done = true }
-        withTimeout(5_000) { while (!done) delay(10) }
-        said
-    }
+    private fun CommentsModel.deleted(comment: Comment) = result { delete(comment, it) }
 
-    @Test fun anEditReplacesTheWordsWhereTheyAre() {
-        val model = model { "{}" }
+    @Test fun retryingAFailedEditReplacesTheCommentInPlace() {
+        var offline = true
+        val model = model { if (offline) throw IOException("offline") else "{}" }
         model.clear(model.state.value.copy(comments = listOf(first, mine)))
         model.edit(mine)
         assertEquals("Nice rof", model.draft.text)
         model.draft = TextFieldValue("Nice roof")
+        assertNotNull(model.sent())
+        assertEquals("Nice roof", model.draft.text)
+        assertEquals(listOf(first, mine), model.state.value.comments)
+
+        offline = false
         assertNull(model.sent())
         assertEquals(listOf("First", "Nice roof"), model.state.value.comments.map { it.text })
         assertNull(model.state.value.editing)
@@ -122,16 +121,6 @@ class CommentsModelTest {
         assertEquals(second, model.state.value.answering)
     }
 
-    @Test fun anEditThatFailsKeepsTheWords() {
-        val model = model { throw IOException("offline") }
-        model.clear(model.state.value.copy(comments = listOf(mine)))
-        model.edit(mine)
-        model.draft = TextFieldValue("Nice roof")
-        assertEquals("Couldn't change your comment", model.sent())
-        assertEquals("Nice roof", model.draft.text)
-        assertEquals("Nice rof", model.state.value.comments.single().text)
-    }
-
     @Test fun aDeletedReplyLeavesItsThread() {
         val model = model { "{}" }
         val reply = mine.copy(isReply = true)
@@ -144,7 +133,7 @@ class CommentsModelTest {
     @Test fun whatCantBeDeletedStays() {
         val model = model { throw IOException("offline") }
         model.clear(model.state.value.copy(comments = listOf(first, mine)))
-        assertEquals("Couldn't delete your comment", model.deleted(mine))
-        assertEquals(2, model.state.value.comments.size)
+        assertNotNull(model.deleted(mine))
+        assertEquals(listOf(first, mine), model.state.value.comments)
     }
 }

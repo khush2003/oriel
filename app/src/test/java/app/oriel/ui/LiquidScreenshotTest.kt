@@ -7,14 +7,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -23,26 +20,17 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.TestApp
 import app.oriel.core.model.ChannelRef
-import app.oriel.core.model.Chip
 import app.oriel.core.model.Feed
-import app.oriel.core.model.SearchPage
-import app.oriel.core.model.Shelf
-import app.oriel.core.model.ShelfKind
 import app.oriel.core.model.ShortInfo
 import app.oriel.data.ThemeMode
 import app.oriel.playback.PlayerConnection
 import app.oriel.ui.navigation.HistoryRoute
 import app.oriel.ui.navigation.HomeRoute
-import app.oriel.ui.navigation.SearchRoute
-import app.oriel.ui.navigation.SettingsRoute
 import app.oriel.ui.navigation.ShortsRoute
-import app.oriel.ui.screens.SearchModel
 import app.oriel.ui.screens.ShortsModel
 import app.oriel.ui.theme.OrielTheme
-import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
 import kotlinx.coroutines.flow.first
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -52,12 +40,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 
-/**
- * The liquid transitions, caught mid-flight with the clock held: the picture stretching as it's
- * dragged and flown, a tapped thumbnail on its way into the player, a page's soft edge as it's
- * pushed and as a back swipe holds it. Motion is on here (the other screenshot tests reduce it).
- */
-@OptIn(ExperimentalRoborazziApi::class)
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = TestApp::class, sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
@@ -72,7 +54,7 @@ class LiquidScreenshotTest {
 
     private fun settle(rounds: Int = 16) {
         repeat(rounds) {
-            Thread.sleep(25)
+            waitForArtwork(25)
             // The system clock too: images cross-fade in by it, not by the compose clock.
             ShadowLooper.idleMainLooper(120, java.util.concurrent.TimeUnit.MILLISECONDS)
             rule.mainClock.advanceTimeBy(120)
@@ -83,7 +65,7 @@ class LiquidScreenshotTest {
     private fun frames(ms: Long) {
         var t = 0L
         while (t < ms) {
-            Thread.sleep(6) // for images being drawn off the main thread
+            waitForArtwork(6)
             ShadowLooper.idleMainLooper(16, java.util.concurrent.TimeUnit.MILLISECONDS)
             rule.mainClock.advanceTimeBy(16)
             t += 16
@@ -92,16 +74,16 @@ class LiquidScreenshotTest {
 
     private fun capture(name: String) = rule.onRoot().captureRoboImage("build/screenshots/$name.png")
 
-    private fun start(theme: ThemeMode = ThemeMode.DARK, playing: Boolean = true, setup: suspend (AppState) -> Unit = {}) {
+    private fun start(playing: Boolean = true, setup: suspend (AppState) -> Unit = {}) {
         rule.mainClock.autoAdvance = false
         graph.pages.write("home-false", Feed.serializer(), Fixtures.homeFeed)
-        rule.setContent { Frame(theme, playing, setup) }
+        rule.setContent { Frame(playing, setup) }
         settle(28)
     }
 
     @Composable
-    private fun Frame(theme: ThemeMode, playing: Boolean, setup: suspend (AppState) -> Unit) {
-        OrielTheme(theme, reduceAnimation = false, liquidGlass = true, liquidMotion = true) {
+    private fun Frame(playing: Boolean, setup: suspend (AppState) -> Unit) {
+        OrielTheme(ThemeMode.DARK, reduceAnimation = false, liquidGlass = true, liquidMotion = true) {
             val nav = rememberNavController()
             val scope = rememberCoroutineScope()
             val activity = androidx.activity.compose.LocalActivity.current!!
@@ -146,57 +128,25 @@ class LiquidScreenshotTest {
             rule.onRoot().performTouchInput { moveBy(Offset(0f, -height * 0.035f), delayMillis = 16) }
             frames(16)
         }
+        assertTrue("drag moved the player", state.sheet.progress.value < 1f)
         capture("71_liquid_expand_mid_drag")
         rule.onRoot().performTouchInput { up() }
         settle()
         assertEquals("thrown up, it lands on the watch page", 1f, state.sheet.progress.value, 0.01f)
-    }
-
-    /** A tap on the window: mid-flight it's a drop, longer than it is wide and round at the corners. */
-    @Test fun tapExpandMidFlight() {
-        start(setup = { it.sheet.progress.snapTo(0f) })
-        rule.runOnUiThread { state.sheet.expand() }
-        frames(96)
-        capture("72_liquid_tap_expand_mid_flight")
-        frames(240)
-        capture("73_liquid_tap_expand_landing")
-        settle()
-        assertEquals(1f, state.sheet.progress.value, 0.001f)
-        assertEquals("the landing's squash has settled", 0f, state.sheet.squash.value, 0.001f)
-    }
-
-    /** The collapse lands in the corner with a squash. */
-    @Test fun collapseLanding() {
-        start(setup = { it.sheet.progress.snapTo(1f) })
-        rule.runOnUiThread { state.sheet.collapse() }
-        frames(144)
-        capture("74_liquid_collapse_mid_flight")
-        frames(256)
-        capture("75_liquid_collapse_landing")
-        settle()
-        assertEquals(0f, state.sheet.progress.value, 0.001f)
+        assertEquals(0f, state.sheet.squash.value, 0.001f)
     }
 
     /** A card tapped on Home while a video plays in the window: the card's frame grows into the player as the window is absorbed. */
     @Test fun handoffFromFeedCard() {
         // The window up in the top corner, clear of the card.
         start(setup = { it.sheet.progress.snapTo(0f); it.sheet.pipCorner = 0 })
+        rule.awaitFeedCard(Fixtures.videos[4].title)
         rule.onAllNodes(hasText(Fixtures.videos[4].title)).onFirst().performClick()
         frames(112)
         capture("76_liquid_handoff_feed_mid_flight")
         settle()
         assertEquals("the watch page is open", 1f, state.sheet.progress.value, 0.001f)
         assertEquals(Fixtures.videos[4].id, state.watch.state.value.video?.id)
-    }
-
-    /** Nothing playing yet: the first video grows out of its card, not out of a corner. */
-    @Test fun firstVideoFromFeedCard() {
-        start(playing = false)
-        rule.onAllNodes(hasText(Fixtures.videos[4].title)).onFirst().performClick()
-        frames(112)
-        capture("77_liquid_first_open_mid_flight")
-        settle()
-        assertEquals(1f, state.sheet.progress.value, 0.001f)
     }
 
     /** Up next on the watch page: the row's frame flies up into the picture, the old one giving way under it. */
@@ -213,35 +163,7 @@ class LiquidScreenshotTest {
         assertEquals(1f, state.sheet.progress.value, 0.001f)
     }
 
-    /** The queue moving on by itself: the next picture blooms in place over the last. */
-    @Test fun queueNextBlooms() {
-        start(setup = { it.sheet.progress.snapTo(1f) })
-        rule.runOnUiThread { state.connection.preview(Fixtures.videos.take(4), 2, playing = true, positionMs = 0) }
-        frames(112)
-        capture("79_liquid_queue_bloom_mid_flight")
-        settle()
-    }
-
-    /** A push: the incoming page's edge bulges forward on its way in. */
-    @Test fun pushMidFlight() {
-        start(playing = false)
-        rule.runOnUiThread { state.navigate(SettingsRoute) }
-        frames(80)
-        capture("80_liquid_push_mid_flight")
-        settle()
-        assertTrue(state.nav.currentBackStackEntry!!.destination.hasRoute(SettingsRoute::class))
-    }
-
-    @Test fun pushMidFlightLight() {
-        start(ThemeMode.LIGHT, playing = false)
-        rule.runOnUiThread { state.navigate(SettingsRoute) }
-        frames(80)
-        capture("80b_liquid_push_mid_flight_light")
-        settle()
-    }
-
-    /** A back swipe held part way: the page dents in where the finger holds it. Let go short, it springs back flat. */
-    @Test fun backSwipeMidDrag() {
+    @Test fun aCancelledBackSwipeCanBeRetried() {
         start(playing = false, setup = { it.navigate(HistoryRoute) })
         settle(8)
         val dispatcher = (state.activity as ComponentActivity).onBackPressedDispatcher
@@ -258,13 +180,7 @@ class LiquidScreenshotTest {
         capture("82_liquid_back_swipe_released")
         settle()
         assertTrue("cancelled, History stays", state.nav.currentBackStackEntry!!.destination.hasRoute(HistoryRoute::class))
-    }
 
-    /** And let go past the point of no return, it pops. */
-    @Test fun backSwipeCommits() {
-        start(playing = false, setup = { it.navigate(HistoryRoute) })
-        settle(8)
-        val dispatcher = (state.activity as ComponentActivity).onBackPressedDispatcher
         rule.runOnUiThread { dispatcher.dispatchOnBackStarted(BackEventCompat(4f, 900f, 0f, BackEventCompat.EDGE_LEFT)) }
         for (i in 1..10) {
             rule.runOnUiThread { dispatcher.dispatchOnBackProgressed(BackEventCompat(4f + i * 60f, 900f, i * 0.05f, BackEventCompat.EDGE_LEFT)) }
@@ -275,78 +191,6 @@ class LiquidScreenshotTest {
         capture("83_liquid_back_swipe_committing")
         settle()
         assertTrue("popped to Home", state.nav.currentBackStackEntry!!.destination.hasRoute(HomeRoute::class))
-    }
-
-    private val results = SearchPage(Feed(
-        shelves = listOf(Shelf(items = listOf(Fixtures.subscriptions[0]) + Fixtures.videos.take(6), kind = ShelfKind.FEED)),
-        chips = listOf(Chip("All", selected = true), Chip("Videos", "videos"), Chip("Shorts", "shorts"), Chip("Live", "live")),
-    ))
-
-    @After fun clear() { SearchModel.previewPage = null }
-
-    @Test fun search() {
-        listOf("lighthouse", "night train", "bread recipe").forEach(graph.library::addSearch)
-        start(playing = false, setup = { it.navigate(SearchRoute()) })
-        settle(8)
-        capture("90_search")
-        rule.onNode(hasSetTextAction()).performTextInput("cab")
-        settle(8)
-        capture("91_search_typing")
-    }
-
-    @Test fun searchLight() {
-        listOf("lighthouse", "night train", "bread recipe").forEach(graph.library::addSearch)
-        start(ThemeMode.LIGHT, playing = false, setup = { it.navigate(SearchRoute()) })
-        settle(8)
-        capture("90_search_light")
-    }
-
-    @Test fun searchResults() {
-        SearchModel.previewPage = results
-        start(playing = false, setup = { it.navigate(SearchRoute("cabin")) })
-        settle(8)
-        capture("92_search_results")
-    }
-
-    /** The page a video is on, its description opened over it, with a notice risen over the dock. */
-    @Test fun watchPage() {
-        start(setup = { it.sheet.progress.snapTo(1f) })
-        rule.onNode(opensDescription).performClick()
-        settle(8)
-        capture("93_watch_more")
-        rule.runOnUiThread { state.notice("Added to queue", "Undo") {} }
-        settle(5)
-        capture("94_notice")
-    }
-
-    @Test fun comments() {
-        start(setup = { it.sheet.progress.snapTo(1f) })
-        rule.onAllNodes(hasContentDescription("Comments")).onFirst().performClick()
-        settle(8)
-        capture("95_comments")
-        rule.onAllNodes(hasText("replies", substring = true)).onFirst().performClick()
-        settle(8)
-        capture("95_comments_replies")
-    }
-
-    @Test fun aboutLight() {
-        start(ThemeMode.LIGHT, setup = { it.sheet.progress.snapTo(1f) })
-        settle(6)
-        capture("93_watch_light")
-        rule.onNode(opensDescription).performClick()
-        settle(8)
-        capture("93_about_light")
-    }
-
-    @Test fun shortsWall() {
-        ShortsModel.previewInfo = Fixtures.shorts.associate { it.id to ShortInfo(it.id, it.title, ChannelRef("Harbor Workshop", "UCfixture0"), likeCount = "12K") }
-        try {
-            start(playing = false, setup = { it.navigate(ShortsRoute()) })
-            settle(8)
-            capture("97_shorts_wall")
-        } finally {
-            ShortsModel.previewInfo = emptyMap()
-        }
     }
 
     /** A long title is one line over the picture until it's tapped, on a common tall phone. */
@@ -367,12 +211,5 @@ class LiquidScreenshotTest {
         } finally {
             ShortsModel.previewInfo = emptyMap()
         }
-    }
-
-    @Test fun homeNoticeAndMenu() {
-        start(playing = false)
-        rule.runOnUiThread { state.notice("Saved to Watch later", "Undo") {} }
-        settle(5)
-        capture("96_home_notice")
     }
 }

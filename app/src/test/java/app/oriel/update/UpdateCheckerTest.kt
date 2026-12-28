@@ -50,7 +50,7 @@ class UpdateCheckerTest {
         assertTrue(r.header("Cookie") == null && r.header("Authorization") == null)
     }
 
-    @Test fun rateLimitIsAQuietFailure() {
+    @Test fun aForbiddenReleaseListFailsTheCheck() {
         try {
             checker(code = 403, body = "{}".toByteArray()).releases()
             fail()
@@ -67,22 +67,16 @@ class UpdateCheckerTest {
         assertTrue(file.readBytes().contentEquals(bytes))
     }
 
-    @Test fun moreThanTheReleaseListsIsRefusedAndDeleted() = runBlocking {
-        val file = tmp.newFile()
-        try {
-            checker(body = ByteArray(6_000)).download(apk, file) { _, _ -> }
-            fail()
-        } catch (e: IOException) { /* expected */ }
-        assertFalse(file.exists())
-    }
-
-    @Test fun lessThanTheReleaseListsIsRefusedAndDeleted() = runBlocking {
-        val file = File(tmp.root, "update.apk")
-        try {
-            checker(body = ByteArray(4_000)).download(apk, file) { _, _ -> }
-            fail()
-        } catch (e: IOException) { /* expected */ }
-        assertFalse(file.exists())
+    @Test fun wrongSizeIsRefusedAndDeleted() = runBlocking {
+        for (size in listOf(4_000, 6_000)) {
+            val file = tmp.newFile()
+            try {
+                checker(body = ByteArray(size)).download(apk, file) { _, _ -> }
+                fail("accepted $size bytes")
+            } catch (_: IOException) {
+                assertFalse("kept $size bytes", file.exists())
+            }
+        }
     }
 
     @Test fun cancellingEndsAReadThatIsWaitingOnTheNetwork() = runBlocking {
