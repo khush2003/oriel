@@ -20,6 +20,8 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.test.utils.FakeRenderer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
@@ -28,6 +30,7 @@ import app.oriel.playback.ChunkedDataSource
 import app.oriel.playback.MediaItems
 import app.oriel.playback.OrielMediaSourceFactory
 import app.oriel.playback.Rescue
+import app.oriel.playback.RoutingDataSource
 import app.oriel.playback.RungStreams
 import app.oriel.playback.Rungs
 import app.oriel.playback.mediaClient
@@ -115,15 +118,20 @@ class LabRun(private val context: Context, val scenario: Scenario) {
         if (spec.uri.scheme == "oriel") spec.buildUpon().setUri("$base/master.m3u8".toUri()).build() else spec
     }
 
+    private val sound = scenario.net.audioPauseMs > 0
+    private val files = cached(Lab.network(abr) { ChunkedDataSource(OkHttpDataSource.Factory(client(8)).createDataSource()) { 10L * 1024 * 1024 } })
     private val fixed = ResolvingDataSource.Factory(
-        cached(Lab.network(abr) { ChunkedDataSource(OkHttpDataSource.Factory(client(8)).createDataSource()) { 10L * 1024 * 1024 } }),
+        if (!sound) files else DataSource.Factory {
+            val audio = cached(OkHttpDataSource.Factory(OkHttpClient())).createDataSource()
+            RoutingDataSource(files.createDataSource(), audio) { it.key?.startsWith("v:") == true }
+        },
     ) { spec: DataSpec ->
         val h = spec.uri.getQueryParameter("h")
         when {
             spec.uri.scheme != "oriel" -> spec
             spec.uri.host == "video" -> {
-                if (spec.customData === Rungs.OpeningIndex) rungs.warmOpening(spec.uri.lastPathSegment!!, h!!.toInt(), scenario.speed)
-                spec.buildUpon().setUri("$base/av/$h.mp4".toUri()).setKey("v:${server.port}:$h").build()
+                if (spec.customData is Rungs.OpeningIndex) rungs.warmOpening(spec.uri.lastPathSegment!!, h!!.toInt(), scenario.speed)
+                spec.buildUpon().setCustomData(spec.uri).setUri("$base/av/$h.mp4".toUri()).setKey("v:${server.port}:$h").build()
             }
             else -> spec.buildUpon().setUri("$base/audio.mp4".toUri()).setKey("a:${server.port}").build()
         }
@@ -140,7 +148,10 @@ class LabRun(private val context: Context, val scenario: Scenario) {
         }
     }
 
-    val player: ExoPlayer = Lab.player(context, abr, OrielMediaSourceFactory(fixed, adaptive, adaptive, rungs = rungs), quick = scenario.net === Nets.FAST, hold = !scenario.auto)
+    val player: ExoPlayer = Lab.player(
+        context, abr, OrielMediaSourceFactory(fixed, adaptive, adaptive, rungs = rungs, openingSpeed = { scenario.speed }),
+        quick = scenario.net === Nets.FAST, hold = !scenario.auto, sound = sound,
+    )
     private val rescue = Rescue(player, rungs) { scenario.auto }
 
     private var preparedAt = 0L
@@ -165,7 +176,7 @@ class LabRun(private val context: Context, val scenario: Scenario) {
     private fun now() = server.now()
 
     fun start() {
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !sound).build()
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (rescue.replacing) restarts++
@@ -251,6 +262,7 @@ class LabRun(private val context: Context, val scenario: Scenario) {
             buckets.joinToString(" ") { if (it[0] < BUCKET_MS / 2) "--" else it[1].toString() }, struggled, restarts,
         )
         handler.removeCallbacksAndMessages(null)
+        rescue.release()
         player.release()
         server.close()
         return result
@@ -295,10 +307,21 @@ class LabRun(private val context: Context, val scenario: Scenario) {
 object Lab {
     fun network(abr: Abr, upstream: DataSource.Factory): DataSource.Factory = abr.measured(upstream)
 
-    fun player(context: Context, abr: Abr, sources: OrielMediaSourceFactory, quick: Boolean, hold: Boolean = false): ExoPlayer =
+    private fun renderers(context: Context, sound: Boolean): RenderersFactory {
+        val defaults = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        if (!sound) return defaults
+        // Robolectric's AudioTrack never advances. Consume the real audio sample queue without owning the playback clock.
+        return RenderersFactory { handler, video, audio, text, metadata ->
+            defaults.createRenderers(handler, video, audio, text, metadata).map {
+                if (it.trackType == C.TRACK_TYPE_AUDIO) FakeRenderer(C.TRACK_TYPE_AUDIO) else it
+            }.toTypedArray()
+        }
+    }
+
+    fun player(context: Context, abr: Abr, sources: OrielMediaSourceFactory, quick: Boolean, hold: Boolean, sound: Boolean): ExoPlayer =
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(sources)
-            .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+            .setRenderersFactory(renderers(context, sound))
             .setLoadControl(Abr.loadControl { quick })
             .setBandwidthMeter(abr.meter)
             .setTrackSelector(abr.trackSelector(context, preferVp9 = false) { hold })

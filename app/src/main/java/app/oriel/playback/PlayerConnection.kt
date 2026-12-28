@@ -462,14 +462,27 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     }
     fun setAudioOnly(enabled: Boolean) = withService { it.queue.setAudioOnly(enabled) }
     fun setHeight(height: Int?) = withService { it.queue.setHeight(height) }
-    fun currentHeight(): Int? = PlaybackService.instance.value?.queue?.streamHeight()
+    fun currentHeight(): Int? {
+        val service = PlaybackService.instance.value ?: return null
+        val top = service.queue.streamHeight()
+        val item = service.exoPlayer.currentMediaItem ?: return top
+        if (MediaItems.kind(item) != MediaItems.KIND_AV) return top
+        val showing = minOf(videoSize.value.width, videoSize.value.height)
+        val quality = graph.settings.streamQuality(graph.network.metered.value)
+        val original = graph.resolver.cached(StreamRequest(item.mediaId, quality, top))
+        return if (showing > 0 && original?.video?.height != showing) showing else top
+    }
 
-    /** A ladder's current height comes from the picture on screen, even for a hand-picked target. */
+    /** Fall back to the rendered dimensions when no matching stream details are cached. */
     fun currentAdaptive(): Boolean {
         val player = PlaybackService.instance.value?.exoPlayer ?: return false
         return when (MediaItems.kind(player.currentMediaItem)) {
             MediaItems.KIND_ABR -> true
-            MediaItems.KIND_AV -> player.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected && it.length > 1 }
+            MediaItems.KIND_AV -> {
+                val id = player.currentMediaItem?.mediaId ?: return false
+                val stream = graph.resolver.cached(StreamRequest(id, graph.settings.streamQuality(graph.network.metered.value), currentHeight()))
+                stream?.video?.height != minOf(videoSize.value.width, videoSize.value.height)
+            }
             else -> false
         }
     }

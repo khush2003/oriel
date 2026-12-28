@@ -39,6 +39,12 @@ class OpeningTest {
         assertTrue(opening.ready("one", 3_800, 5_200_000, 2f, true))
     }
 
+    @Test fun aSeekIntoMoreBufferedMediaDoesNotInheritThePreviousWait() {
+        assertFalse(opening.ready("one", 0, 100_000, 1f, false))
+        assertTrue(opening.ready("one", 250, 750_000, 1f, false))
+        assertTrue(opening.ready("one", 30_000, 1_600_000, 1f, true))
+    }
+
     @Test fun noAddedWaitWhenTheLineKeepsUpAtSpeed() {
         assertFalse(opening.ready("one", 0, 100_000, 4f, false))
         assertTrue(opening.ready("one", 500, 2_500_000, 4f, true))

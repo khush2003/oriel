@@ -8,6 +8,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import java.util.concurrent.TimeUnit
+import java.io.IOException
 import kotlin.math.pow
 import okhttp3.OkHttpClient
 
@@ -16,7 +17,12 @@ internal fun OkHttpClient.Builder.mediaClient(throughput: Throughput): OkHttpCli
     readTimeout(5, TimeUnit.SECONDS).addInterceptor { chain ->
         val timeout = throughput.readTimeoutMs()
         val attempt = if (timeout != null) chain.withReadTimeout(timeout, TimeUnit.MILLISECONDS) else chain
-        attempt.proceed(chain.request())
+        try {
+            attempt.proceed(chain.request())
+        } catch (e: java.net.SocketTimeoutException) {
+            throughput.timedOut()
+            throw e
+        }
     }.build()
 
 /**
@@ -26,6 +32,11 @@ internal fun OkHttpClient.Builder.mediaClient(throughput: Throughput): OkHttpCli
  * too late. Shared by everything that plays ([Abr.throughput]).
  */
 class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
+    private var fullTimeoutUntil = 0L
+    private val reads = HashMap<String, Long>()
+    private val progress = object : LinkedHashMap<String, VideoRate>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, VideoRate>?) = size > SIZES
+    }
     private var waiting = 0
     /** Requests sent and not yet answered: silence, but not yet a transfer to time. */
     private var opening = 0
@@ -68,14 +79,19 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     }
 
     @Synchronized
-    fun begin() {
+    fun begin(address: String? = null) {
+        if (address != null) reads[address] = clock()
         advance()
         if (waiting + opening == 0) silentMs = 0
         waiting++
     }
 
     @Synchronized
-    fun end(bytes: Int) {
+    fun end(bytes: Int, address: String? = null) {
+        if (address != null) {
+            val since = reads.remove(address)
+            if (since != null && bytes > 0) progress.getOrPut(address) { VideoRate() }.add(since, clock(), bytes)
+        }
         advance(bytes)
         waiting--
         if (waiting == 0 && bytes <= 0) gapMs = 0
@@ -108,9 +124,21 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
         sliceBytes = 0
     }
 
+    @Synchronized
+    internal fun videoRate(address: String?): Long? = progress[address]?.rate(clock())
+
+    @Synchronized
+    internal fun readingMs(address: String?): Long = reads[address]?.let { clock() - it } ?: 0L
+
+    @Synchronized
+    internal fun timedOut() {
+        fullTimeoutUntil = clock() + FULL_TIMEOUT_MS
+    }
+
     /** Only shorten a read after recent fast transfers. A retry after silence gets the full timeout. */
     @Synchronized
     internal fun readTimeoutMs(): Int? {
+        if (clock() < fullTimeoutUntil) return null
         if (!proven() || latencyMs !in 0.0..QUICK_REPLY_MS || clock() - lastByteMs >= RECENT_MS) return null
         return EARLY_RETRY_MS.takeIf { quick.value >= QUICK_BPS }
     }
@@ -201,6 +229,9 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     /** Another network: what was measured was the last one's. */
     @Synchronized
     fun reset() {
+        fullTimeoutUntil = 0L
+        reads.clear()
+        progress.clear()
         quick.clear()
         slow.clear()
         slices.fill(0)
@@ -213,6 +244,29 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
         silentMs = 0
         at = clock()
         doubtUntil = 0
+    }
+
+    private class VideoRate {
+        private var start = 0L
+        private var last = 0L
+        private var bytes = 0L
+        private var bps: Long? = null
+
+        fun add(since: Long, now: Long, count: Int) {
+            if (now - last > RECENT_MS) {
+                bps = null
+                bytes = 0
+            }
+            if (bytes == 0L) start = since
+            bytes += count
+            last = now
+            if (now - start >= SLICE_MS) {
+                bps = bytes * 8_000 / (now - start)
+                bytes = 0
+            }
+        }
+
+        fun rate(now: Long) = bps?.takeIf { now - last < RECENT_MS }
     }
 
     /** An average that forgets by half every [halfLifeMs] of reading. */
@@ -236,6 +290,7 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     companion object {
         private const val SLICE_MS = 200L
         private const val SLICE_BYTES = 128L * 1024
+        private const val FULL_TIMEOUT_MS = 5_000L
         private const val SHORT_MS = 20L
         private const val SLICES = 16
         private const val SIZES = 16
@@ -262,11 +317,14 @@ class MeasuredDataSource(
     /** Whether an address is still in its first seconds of refusals, waited out below: how long it takes to answer says nothing of the line. */
     private val fresh: (DataSpec) -> Boolean = { false },
 ) : DataSource {
+    private var address: String? = null
+
     override fun addTransferListener(transferListener: TransferListener) = upstream.addTransferListener(transferListener)
 
     override fun open(dataSpec: DataSpec): Long {
         val began = SystemClock.elapsedRealtime()
-        val fresh = fresh(dataSpec)
+        val fresh = fresh(dataSpec) || dataSpec.uri.scheme == "sabr"
+        address = (dataSpec.customData as? Uri ?: dataSpec.uri).toString()
         var answered = false
         throughput.opening()
         try {
@@ -280,13 +338,16 @@ class MeasuredDataSource(
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        throughput.begin()
+        throughput.begin(address)
         var read = 0
         try {
             read = upstream.read(buffer, offset, length)
             return read
+        } catch (e: IOException) {
+            if (generateSequence<Throwable>(e) { it.cause }.any { it is java.net.SocketTimeoutException }) throughput.timedOut()
+            throw e
         } finally {
-            throughput.end(read)
+            throughput.end(read, address)
         }
     }
 

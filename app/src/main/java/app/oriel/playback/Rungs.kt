@@ -45,10 +45,15 @@ interface RungStreams {
     fun ready(videoId: String, height: Int): Boolean
 
     val throughput: Throughput
+    val speculative: Boolean get() = true
+    fun acquire(videoId: String) = Unit
+    fun release(videoId: String) = Unit
+    fun incompatible(videoId: String, height: Int) = Unit
+    fun compatible(videoId: String, height: Int) = true
 
     /** Overlap the two addresses' warm-up on a cold start, before the first index arrives. */
     fun warmOpening(videoId: String, top: Int, speed: Float) {
-        if (throughput.proven()) return
+        if (!speculative || throughput.proven()) return
         val offer = offer(videoId, top) ?: return
         val escape = Rungs.escapeHeight(offer.heights, offer.height, speed) ?: return
         if (!ready(videoId, escape)) warm(videoId, escape, Rungs.HEAD_BYTES)
@@ -59,12 +64,15 @@ interface RungStreams {
 }
 
 /** This stream has no index of its segments in its opening: it plays as one file, at one height. */
-internal class NoIndexIOException : IOException("No segment index")
+internal open class NoIndexIOException(message: String = "No segment index") : IOException(message)
+
+internal class CodecMismatchIOException : NoIndexIOException("Incompatible video codec")
 
 /** One height of a video's fixed-quality streams: a file read a segment at a time, by its own index. */
 @OptIn(UnstableApi::class)
 internal class Rung(val height: Int, val format: Format, val uri: Uri) {
     var index: ChunkIndex? = null
+    var openingExtractor: ChunkExtractor? = null
     var headBytes = Rungs.HEAD_BYTES
     var askedAt = -Rungs.ASK_AGAIN_MS
 
@@ -80,6 +88,9 @@ internal class Ladder(private val videoId: String, private val streams: RungStre
     fun ready(rung: Rung): Boolean = rung === opening || streams.ready(videoId, rung.height)
 
     val throughput get() = streams.throughput
+    val speculative get() = streams.speculative
+    fun compatible(rung: Rung) = rung === opening || streams.compatible(videoId, rung.height)
+    fun reject(rung: Rung) = streams.incompatible(videoId, rung.height)
 
     fun warm(rung: Rung) {
         val now = SystemClock.elapsedRealtime()
@@ -91,14 +102,18 @@ internal class Ladder(private val videoId: String, private val streams: RungStre
 
 @OptIn(UnstableApi::class)
 internal object Rungs {
-    /** Only the first index may trigger another resolve. */
-    object OpeningIndex
+    class OpeningIndex(val speed: Float)
+    object AlternateIndex
 
     const val HEAD_BYTES = 48L * 1024
     const val MOST_HEAD_BYTES = 4L * 1024 * 1024
     const val ASK_AGAIN_MS = 30_000L
     /** Rungs cut their segments at the same times, give or take a frame's rounding. */
     private const val ALIGN_US = 50_000L
+
+    // A peak from the opening file's btrt would override every estimated average.
+    fun openingFormat(picture: Format, height: Int, bitrate: Int): Format =
+        picture.buildUpon().setId(height.toString()).setPeakBitrate(Format.NO_VALUE).setAverageBitrate(bitrate).build()
 
     fun uri(videoId: String, height: Int): Uri = "oriel://video/$videoId?h=$height".toUri()
 
@@ -150,9 +165,9 @@ internal object Rungs {
  * is then ready for the rung's segments; [short] says the opening asked for ended before the index did.
  */
 @OptIn(UnstableApi::class)
-internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private val bytes: Long, format: Format, reason: Int = C.SELECTION_REASON_UNKNOWN, data: Any? = null) :
+internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private val bytes: Long, format: Format, reason: Int = C.SELECTION_REASON_UNKNOWN, data: Any? = null, speed: Float = 1f) :
     Chunk(
-        source, DataSpec.Builder().setUri(uri).setLength(bytes).setCustomData(if (rung == null) Rungs.OpeningIndex else null).build(),
+        source, DataSpec.Builder().setUri(uri).setLength(bytes).setCustomData(if (rung == null) Rungs.OpeningIndex(speed) else Rungs.AlternateIndex).build(),
         C.DATA_TYPE_MEDIA_INITIALIZATION, format, reason, data, C.TIME_UNSET, C.TIME_UNSET, null,
     ) {
     @Volatile private var canceled = false
@@ -164,8 +179,11 @@ internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private v
     val index: ChunkIndex? get() = extractor?.chunkIndex
     val picture: Format? get() = extractor?.sampleFormats?.firstOrNull { MimeTypes.isVideo(it.sampleMimeType) }
 
+    @Synchronized fun takeExtractor(): ChunkExtractor? = extractor.also { extractor = null }
+
     override fun cancelLoad() {
         canceled = true
+        takeExtractor()?.release()
     }
 
     override fun load() {
@@ -173,19 +191,39 @@ internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private v
             val input = DefaultExtractorInput(dataSource, 0, dataSource.open(dataSpec))
             if (dataSource.uri?.scheme == "sabr") throw NoIndexIOException()
             val reading = BundledChunkExtractor(container(input), C.TRACK_TYPE_VIDEO, trackFormat)
-            reading.init({ _, _ -> Tripwire }, C.TIME_UNSET, C.TIME_UNSET)
-            fun known() = reading.chunkIndex != null && reading.sampleFormats != null
-            val media = read(reading, input, ::known)
-            when {
-                canceled -> Unit
-                known() -> if (reading.chunkIndex?.let(Rungs::usable) == true) extractor = reading else throw NoIndexIOException()
-                // Nothing more to ask for: the index isn't there, or the file ended before what was asked.
-                media || bytes >= Rungs.MOST_HEAD_BYTES || dataSource.bytesRead < bytes -> throw NoIndexIOException()
-                else -> short = true
+            var transferred = false
+            try {
+                if (parse(reading, input)) synchronized(this) {
+                    if (!canceled) {
+                        extractor = reading
+                        transferred = true
+                    }
+                }
+            } finally {
+                if (!transferred) reading.release()
             }
         } finally {
             DataSourceUtil.closeQuietly(dataSource)
         }
+    }
+
+    private fun parse(reading: ChunkExtractor, input: DefaultExtractorInput): Boolean {
+        reading.init({ _, _ -> Tripwire }, C.TIME_UNSET, C.TIME_UNSET)
+        fun known() = reading.chunkIndex != null && reading.sampleFormats != null
+        val media = read(reading, input, ::known)
+        when {
+            canceled -> Unit
+            known() -> {
+                if (reading.chunkIndex?.let(Rungs::usable) != true) throw NoIndexIOException()
+                val actual = reading.sampleFormats?.firstOrNull { MimeTypes.isVideo(it.sampleMimeType) }
+                if (rung != null && actual?.sampleMimeType != trackFormat.sampleMimeType) throw CodecMismatchIOException()
+                return true
+            }
+            // Nothing more to ask for: the index isn't there, or the file ended before what was asked.
+            media || bytes >= Rungs.MOST_HEAD_BYTES || dataSource.bytesRead < bytes -> throw NoIndexIOException()
+            else -> short = true
+        }
+        return false
     }
 
     private fun container(input: DefaultExtractorInput): Extractor {
@@ -230,6 +268,7 @@ internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private v
                     type == "sidx" -> return true
                     type == "mdat" || type == "moof" || size < BOX_HEADER -> return false
                     type == "moov" && size > MOST_MOOV_BYTES -> return false
+                    size > Rungs.MOST_HEAD_BYTES -> return false
                 }
                 input.advancePeekPosition((size - BOX_HEADER).toInt())
             }

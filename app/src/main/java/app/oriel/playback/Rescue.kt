@@ -54,28 +54,55 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
 
     private val check = Runnable { check() }
 
+    private var videoAddress: String? = null
+    private var loadingHeight = 0
+    private var requestedAt = -Rungs.ASK_AGAIN_MS
+
+    private val loads = object : AnalyticsListener {
+        override fun onLoadStarted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, retryCount: Int) {
+            if (eventTime.mediaPeriodId != eventTime.currentMediaPeriodId || mediaLoadData.dataType != C.DATA_TYPE_MEDIA) return
+            val uri = loadEventInfo.dataSpec.uri
+            val format = mediaLoadData.trackFormat
+            if (mediaLoadData.trackType == C.TRACK_TYPE_VIDEO || (format?.height ?: 0) > 0 || uri.host == "video") {
+                videoAddress = uri.toString()
+                loadingHeight = format?.let { minOf(it.width, it.height) } ?: 0
+            }
+        }
+
+        override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
+            if (eventTime.mediaPeriodId == null || eventTime.mediaPeriodId != eventTime.currentMediaPeriodId) return
+            if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA && mediaLoadData.trackType == C.TRACK_TYPE_VIDEO) {
+                completeUntilMs = mediaLoadData.mediaEndTimeMs
+            }
+        }
+    }
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                completeUntilMs = C.TIME_UNSET
+                requestedAt = -Rungs.ASK_AGAIN_MS
+                videoAddress = null
+                loadingHeight = 0
+                forget()
+            }
+            if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) tell()
+            if (!watching && active()) {
+                watching = true
+                handler.postDelayed(check, STEP_MS)
+            }
+        }
+    }
+
     init {
-        player.addAnalyticsListener(object : AnalyticsListener {
-            override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData) {
-                if (eventTime.mediaPeriodId == null || eventTime.mediaPeriodId != eventTime.currentMediaPeriodId) return
-                if (mediaLoadData.dataType == C.DATA_TYPE_MEDIA && mediaLoadData.trackType == C.TRACK_TYPE_VIDEO) {
-                    completeUntilMs = mediaLoadData.mediaEndTimeMs
-                }
-            }
-        })
-        player.addListener(object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
-                    completeUntilMs = C.TIME_UNSET
-                    forget()
-                }
-                if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) tell()
-                if (!watching && active()) {
-                    watching = true
-                    handler.postDelayed(check, STEP_MS)
-                }
-            }
-        })
+        player.addAnalyticsListener(loads)
+        player.addListener(listener)
+    }
+
+    fun release() {
+        handler.removeCallbacks(check)
+        player.removeListener(listener)
+        player.removeAnalyticsListener(loads)
     }
 
     /** A height was picked, or Auto: what was lowered before no longer says anything. */
@@ -99,9 +126,9 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
 
     /** Whether the ladder shows a rung under the highest it may. */
     private fun underTheTop(): Boolean {
-        val showing = player.videoFormat?.height?.takeIf { it > 0 } ?: return false
+        val showing = playingHeight() ?: return false
         val group = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return false
-        return (0 until group.length).any { group.isTrackSelected(it) && group.getTrackFormat(it).height > showing }
+        return (0 until group.length).any { group.isTrackSelected(it) && group.getTrackFormat(it).let { f -> minOf(f.width, f.height) > showing } }
     }
 
     /**
@@ -135,28 +162,32 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
         val kind = MediaItems.kind(item)
         if (kind != MediaItems.KIND_ABR && kind != MediaItems.KIND_AV) return
         val waiting = player.playbackState == Player.STATE_BUFFERING
-        // A connection gone dead under a segment the picture has entered, which can't be given up:
-        // asked for again on another, which picks up from the cache.
         val ladder = kind == MediaItems.KIND_ABR || rungs() > 1
-        if (waiting && ladder && throughput.stuckMs() >= DEAD_MS) return rebuild(MediaItems.again(item), now, slow = false)
-        if (pace == null || pace >= KEEPS_UP) return
+        if (completeUntilMs >= player.currentPosition + STEP_MS * player.playbackParameters.speed) return
+        if (waiting && ladder && throughput.readingMs(videoAddress) >= DEAD_MS) return rebuild(MediaItems.again(item), now, slow = false)
+        if (pace == null || pace >= KEEPS_UP || soundBehind()) return
         if (!ladder) {
             if (waiting || player.totalBufferedDuration < SOON_MS * player.playbackParameters.speed) lower(item, pace, now)
-        } else if (waiting && shouldRestart(item)) {
-            rebuild(MediaItems.again(item), now)
+        } else {
+            adapt(item, now, waiting)
         }
     }
 
-    /** While the playhead is inside a complete segment, the selector can still replace the next one. */
-    private fun shouldRestart(item: MediaItem): Boolean {
-        val untilNextCheckMs = (STEP_MS * player.playbackParameters.speed).toLong()
-        if (player.totalBufferedDuration >= untilNextCheckMs && completeUntilMs >= player.currentPosition + untilNextCheckMs) return false
-        return lowerRung(item)
+    /** The merged buffer can be limited by audio while the video file is already ahead. */
+    private fun soundBehind(): Boolean {
+        if (!player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) return false
+        val rate = throughput.videoRate(videoAddress) ?: return true
+        val bitrate = player.videoFormat?.bitrate?.takeIf { it > 0 } ?: return false
+        return rate > bitrate * player.playbackParameters.speed
     }
+
+    private fun playingHeight() = player.videoFormat?.let { minOf(it.width, it.height) }?.takeIf { it > 0 }
+        ?: loadingHeight.takeIf { it > 0 }
 
     private fun lower(item: MediaItem, pace: Double, now: Long) {
         val video = MediaItems.video(item) ?: return
-        val height = lowerHeight(MediaItems.height(item) ?: return, pace) ?: return
+        val ceiling = MediaItems.height(item) ?: return
+        val height = lowerHeight(minOf(playingHeight() ?: ceiling, ceiling), pace) ?: return
         if (!auto()) lowered = item.mediaId
         rebuild(MediaItems.build(video, height), now)
     }
@@ -179,22 +210,38 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     /** How many heights the picture playing can step between. */
     private fun rungs(): Int = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.length ?: 0
 
-    /** A restart before another file is ready just loads the same bytes and delays the next attempt. */
-    private fun lowerRung(item: MediaItem): Boolean {
-        val group = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return false
-        val playing = player.videoFormat?.bitrate?.takeIf { it > 0 } ?: Int.MAX_VALUE
-        if (group.length < 2) return false
-        return (0 until group.length).any {
-            val format = group.getTrackFormat(it)
-            group.isTrackSelected(it) && format.bitrate in 1 until playing && ready(item, format.id)
+    private fun adapt(item: MediaItem, now: Long, waiting: Boolean) {
+        val group = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return
+        val playing = playingHeight() ?: return
+        val files = MediaItems.kind(item) == MediaItems.KIND_AV
+        val lower = (0 until group.length).filter(group::isTrackSelected).map { group.getTrackFormat(it) }
+            .mapNotNull { if (files) it.id?.substringAfterLast(':')?.toIntOrNull() else minOf(it.height, it.width) }
+            .filter { it in 1 until playing }
+        if (lower.isEmpty()) return
+        if (!files) {
+            if (waiting) rebuild(MediaItems.again(item), now)
+            return
         }
+        prepareFile(item, lower, playing, now, waiting)
     }
 
-    private fun ready(item: MediaItem, formatId: String?): Boolean {
-        if (MediaItems.kind(item) == MediaItems.KIND_ABR) return true
-        // MergingMediaPeriod prefixes the height with the child index.
-        val height = formatId?.substringAfterLast(':')?.toIntOrNull() ?: return false
-        return streams.ready(item.mediaId, height)
+    private fun prepareFile(item: MediaItem, lower: List<Int>, playing: Int, now: Long, waiting: Boolean) {
+        val id = item.mediaId
+        val usable = lower.filter { streams.compatible(id, it) }
+        if (usable.isEmpty() && waiting) {
+            // A different codec needs its own source and decoder.
+            val video = MediaItems.video(item) ?: return
+            val height = Rungs.escapeHeight(lower, playing, player.playbackParameters.speed) ?: return
+            if (!auto()) lowered = id
+            return rebuild(MediaItems.build(video, height), now)
+        }
+        val ready = usable.any { streams.ready(id, it) }
+        if (ready && waiting) rebuild(MediaItems.again(item), now)
+        if (ready || now - requestedAt < Rungs.ASK_AGAIN_MS) return
+        // Once the renderer enters a chunk, Media3 stops asking the selector to reconsider it.
+        val backup = Rungs.escapeHeight(usable, playing, player.playbackParameters.speed) ?: return
+        requestedAt = now
+        streams.warm(id, backup, Rungs.HEAD_BYTES)
     }
 
     companion object {

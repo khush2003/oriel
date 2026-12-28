@@ -37,7 +37,7 @@ object InventedMedia {
     private const val FRAME_MS = 40
     private const val FRAMES = (SEGMENT_MS / FRAME_MS).toInt()
 
-    class Rung(val height: Int, val bitrate: Int) {
+    class Rung(val height: Int, val bitrate: Int, val peak: Int = 0) {
         val width = height * 16 / 9
         val segmentBytes = bitrate / 8 * SEGMENT_MS / 1000
     }
@@ -141,6 +141,7 @@ object InventedMedia {
             write(ByteArray(6)); writeShort(1); write(ByteArray(16)); writeShort(rung.width); writeShort(rung.height)
             writeInt(0x480000); writeInt(0x480000); writeInt(0); writeShort(1); write(ByteArray(32)); writeShort(0x18); writeShort(0xFFFF)
         },
+        if (rung.peak > 0) box("btrt", bytes { writeInt(0); writeInt(rung.peak); writeInt(rung.bitrate) }) else ByteArray(0),
         box("vpcC", bytes { writeInt(1 shl 24); writeByte(0); writeByte(40); writeByte(0x82); writeByte(1); writeByte(1); writeByte(1); writeShort(0) }),
     )
 

@@ -95,8 +95,12 @@ selection or recovery, and compare:
 The first-frame column measures when the player starts playing. Sound is off, the server speaks
 HTTP/1.1 and nothing is decoded. A timer models the 4.5 s wait for another file to become usable.
 The waste estimate counts canceled loads retried at a different height and can miss restarts.
-`PlaybackResilienceTest` runs twelve shorter cases in every build, including a fast line at 4×,
+`PlaybackResilienceTest` runs thirteen shorter cases in every build, including a fast line at 4×,
 a bursty start on separate files and a socket going silent during a manually selected HLS video.
+`PlaybackTransitionTest` changes the quality ceiling during an outage and opens a second video
+after a fast first one. It also throttles audio independently, using a fake renderer that
+consumes the audio samples while the player clock advances. `ThroughputTest` simulates
+overlapping reads.
 
 ## Device smoke test
 

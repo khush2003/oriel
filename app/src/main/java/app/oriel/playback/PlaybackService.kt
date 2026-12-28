@@ -115,7 +115,7 @@ class PlaybackService : MediaLibraryService() {
         }
         player.addListener(listener)
 
-        queue = QueueController(player, graph, scope, ready)
+        queue = QueueController(player, graph, scope, ready) { _lastError.value = null }
         reporter = WatchReporter(graph)
 
         session = MediaLibrarySession.Builder(this, player, callback)
@@ -210,7 +210,7 @@ class PlaybackService : MediaLibraryService() {
         applicationContext.graph.let { it.abr.save(it.network.metered.value) }
         savePosition()
         applicationContext.graph.library.flush()
-        queue.saveNow()
+        queue.close()
         reporter.close()
         session.release()
         ready.close()
@@ -460,7 +460,7 @@ class PlaybackService : MediaLibraryService() {
                 val item = player.currentMediaItem
                 // Heights here are the short edge, as the quality menu's are, so a portrait video steps down too.
                 val playing = player.videoFormat?.let { minOf(it.width, it.height) }?.takeIf { it > 0 }
-                val current = minOf(playing ?: 2160, queue.height() ?: 2160)
+                val current = minOf(playing ?: 2160, queue.streamHeight() ?: 2160)
                 val lower = listOf(1440, 1080, 720, 480).firstOrNull { it < current } ?: 360
                 val video = MediaItems.video(item)
                 if (MediaItems.kind(item) == MediaItems.KIND_AV && video != null) {

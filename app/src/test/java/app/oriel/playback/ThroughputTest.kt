@@ -162,6 +162,28 @@ class ThroughputTest {
         assertNull(throughput.readTimeoutMs())
     }
 
+    @Test fun audioProgressCannotHideAStuckVideoReadOrShortenItsRetry() {
+        throughput.opening()
+        throughput.opened(30, true)
+        read(8_000_000, 2_000)
+        throughput.begin("video")
+        repeat(15) {
+            throughput.begin("audio")
+            now += 100
+            throughput.end(50_000, "audio")
+        }
+        assertEquals(1_500L, throughput.readingMs("video"))
+        assertEquals(0L, throughput.readingMs("audio"))
+        assertEquals(4_000_000L, throughput.videoRate("audio"))
+        assertNull(throughput.videoRate("video"))
+        throughput.end(0, "video")
+        throughput.timedOut()
+        read(8_000_000, 1_000)
+        assertNull(throughput.readTimeoutMs())
+        read(8_000_000, 5_000)
+        assertEquals(1_200, throughput.readTimeoutMs())
+    }
+
     @Test fun anotherNetworkStartsOver() {
         read(12_000_000, 10_000)
         throughput.reset()

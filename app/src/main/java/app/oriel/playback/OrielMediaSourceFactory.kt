@@ -31,6 +31,7 @@ class OrielMediaSourceFactory(
     audioPreference: () -> AudioPreference = { AudioPreference() },
     /** The heights a fixed-quality item can step between ([RungsMediaSource]); without it, it plays the one. */
     private val rungs: RungStreams? = null,
+    private val openingSpeed: () -> Float = { 1f },
     /** HE-AAC over AAC-LC when HLS offers both; see [AudioRenditionOrder]. */
     preferLowAudio: () -> Boolean = { false },
 ) : MediaSource.Factory {
@@ -76,7 +77,7 @@ class OrielMediaSourceFactory(
                 val audio = progressive.createMediaSource(mediaItem)
                 val picture = MediaItem.Builder().setMediaId("$id#video").setUri("oriel://video/$id?h=$height".toUri()).build()
                 val flat = progressive.createMediaSource(picture)
-                val video = rungs?.let { RungsMediaSource(picture, height.toIntOrNull() ?: MediaItems.DEFAULT_HEIGHT, dataSourceFactory, it, flat, errors) } ?: flat
+                val video = rungs?.let { RungsMediaSource(picture, height.toIntOrNull() ?: MediaItems.DEFAULT_HEIGHT, dataSourceFactory, it, flat, errors, openingSpeed()) } ?: flat
                 MergingMediaSource(true, true, audio, video)
             }
             else -> progressive.createMediaSource(mediaItem)

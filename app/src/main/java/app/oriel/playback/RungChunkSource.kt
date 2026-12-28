@@ -40,6 +40,11 @@ internal class RungChunkSource(
     private var lookedAt = -LOOK_MS
     private var speed = 1f
 
+    init {
+        extractors[0] = ladder.opening.openingExtractor
+        ladder.opening.openingExtractor = null
+    }
+
     fun select(selection: ExoTrackSelection) {
         this.selection = selection
     }
@@ -68,15 +73,20 @@ internal class RungChunkSource(
         if (loading != null && now - lookedAt < LOOK_MS) return
         lookedAt = now
         // With none of them ready (a ceiling under the height it opened on) the pick is left free: the one it takes is waited for.
-        if (picked().any(ladder::ready)) {
+        if (picked().any { ladder.ready(it) && ladder.compatible(it) }) {
             for (i in 0 until selection.length()) {
-                if (!ladder.ready(ladder.rungs[selection.getIndexInTrackGroup(i)])) selection.excludeTrack(i, NOT_READY_MS)
+                val rung = ladder.rungs[selection.getIndexInTrackGroup(i)]
+                if (!ladder.compatible(rung)) selection.excludeTrack(i, BROKEN_MS)
+                else if (!ladder.ready(rung)) selection.excludeTrack(i, NOT_READY_MS)
             }
         }
         val index = ladder.opening.index ?: return
         val share = RungSelection.transferShare(index.durationUs / index.length, speed, ladder.throughput.latencyMs() ?: 0, thin = false)
         val carries = (meter.bitrateEstimate * RungSelection.FRACTION * share / speed).toLong()
-        Rungs.worth(picked(), carries, ladder::ready)?.let(ladder::warm)
+        val candidates = picked().filter(ladder::compatible)
+        if (candidates.isEmpty()) return
+        val fit = Rungs.worth(candidates, carries, ladder::ready) ?: return
+        if (ladder.speculative || candidates.none(ladder::ready)) ladder.warm(fit)
     }
 
     /** The rungs the pick is made among, highest first: a ceiling leaves some out. */
@@ -112,7 +122,7 @@ internal class RungChunkSource(
         }
         // A second segment is asked for by a video being watched, not one only made ready. On a line
         // not yet measured the first may already be too much for it.
-        if (previous != null || !ladder.throughput.proven()) Rungs.escape(picked(), rung, speed)?.let(ladder::warm)
+        if (ladder.speculative && (previous != null || !ladder.throughput.proven())) Rungs.escape(picked().filter(ladder::compatible), rung, speed)?.let(ladder::warm)
         val startUs = index.timesUs[i]
         out.chunk = ContainerMediaChunk(
             dataSource, rung.segment(index, i), rung.format, selection.selectionReason, selection.selectionData,
@@ -129,10 +139,10 @@ internal class RungChunkSource(
     override fun onChunkLoadCompleted(chunk: Chunk) {
         if (chunk !is RungHead) return
         val rung = chunk.rung ?: return
-        val extractor = chunk.extractor
+        val extractor = chunk.takeExtractor()
         if (extractor != null) {
             extractors[ladder.rungs.indexOf(rung)] = extractor
-            rung.index = chunk.index
+            rung.index = extractor.chunkIndex
         } else if (chunk.short) {
             rung.headBytes = minOf(rung.headBytes * 4, Rungs.MOST_HEAD_BYTES)
         }
@@ -140,6 +150,7 @@ internal class RungChunkSource(
 
     /** A rung that can't be had (no stream at that height after all, no index in it, a file that's gone) is left out, and the others play on. */
     override fun onChunkLoadError(chunk: Chunk, cancelable: Boolean, loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo, loadErrorHandlingPolicy: LoadErrorHandlingPolicy): Boolean {
+        if (loadErrorInfo.exception is NoIndexIOException && chunk is RungHead) chunk.rung?.let(ladder::reject)
         val own = generateSequence<Throwable>(loadErrorInfo.exception) { it.cause }.any {
             it is NoIndexIOException || it is StreamResolveIOException || it is UnplayableIOException ||
                 it is HttpDataSource.InvalidResponseCodeException && it.responseCode in GONE_HTTP

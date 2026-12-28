@@ -12,6 +12,7 @@ import androidx.media3.test.utils.FakeClock
 import androidx.media3.test.utils.robolectric.ShadowMediaCodecConfig
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.playUntilPosition
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.runUntilPlaybackState
+import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.runUntilPendingCommandsAreFullyHandled
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.ui.player.FramedVideo
@@ -75,6 +76,7 @@ class FramedVideoTest {
         playUntilPosition(player, 1, 500)
         assertNotEquals("b", framed.id)
         picture(true)
+        runUntilPendingCommandsAreFullyHandled(player)
         playUntilPosition(player, 1, 1_500)
         assertEquals("b", framed.id)
     }

@@ -6,6 +6,8 @@ import androidx.media3.common.Player
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.TestApp
+import app.oriel.data.AudioQuality
+import app.oriel.data.Transport
 import app.oriel.core.model.Video
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -42,11 +44,13 @@ class QueueSpeedTest {
     }
 
     @After fun close() {
+        queue.close()
         scope.cancel()
         ready.close()
     }
 
     @Test fun changingTheLadderCeilingKeepsTheItemButFallbackUsesTheLatestPick() {
+        app.graph.settings.update { it.copy(audioQuality = AudioQuality.NORMAL) }
         queue.play(listOf(first), positionMs = 12_000)
         val original = player.currentMediaItem
         queue.setHeight(480)
@@ -58,6 +62,23 @@ class QueueSpeedTest {
         assertEquals(MediaItems.KIND_AV, MediaItems.kind(player.currentMediaItem))
         assertEquals(480, MediaItems.height(player.currentMediaItem))
         assertEquals(12_000L, player.currentPosition)
+    }
+
+    @Test fun manualHighAudioAndForcedSabrUseTheFileResolver() {
+        app.graph.settings.update { it.copy(audioQuality = AudioQuality.HIGH, dataSaver = false) }
+        queue.setHeight(720)
+        assertEquals(MediaItems.KIND_AV, MediaItems.kind(queue.item(first)))
+        app.graph.settings.update { it.copy(transport = Transport.SABR, audioQuality = AudioQuality.NORMAL) }
+        queue.setHeight(null)
+        assertEquals(MediaItems.KIND_AV, MediaItems.kind(queue.item(first)))
+    }
+
+    @Test fun loweringTheLadderAfterPlaybackStoppedPreparesItAgain() {
+        app.graph.settings.update { it.copy(audioQuality = AudioQuality.NORMAL, transport = Transport.AUTO) }
+        queue.play(listOf(first))
+        player.stop()
+        queue.setHeight(480)
+        assertEquals(Player.STATE_BUFFERING, player.playbackState)
     }
 
     @Test fun aProgressiveStepDownShowsTheLowerFileAndKeepsTheTarget() {

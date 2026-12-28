@@ -7,6 +7,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import app.oriel.AppGraph
 import app.oriel.core.model.Video
+import app.oriel.data.Transport
+import app.oriel.core.stream.StreamQuality
 import app.oriel.util.AppJson
 import app.oriel.util.AtomicJson
 import app.oriel.util.CrashLog
@@ -65,6 +67,7 @@ class QueueController(
     private val graph: AppGraph,
     private val scope: CoroutineScope,
     private val ready: ReadyVideos,
+    private val clearError: () -> Unit = {},
 ) {
     private val _context = MutableStateFlow(QueueContext())
     val context: StateFlow<QueueContext> = _context.asStateFlow()
@@ -81,6 +84,11 @@ class QueueController(
     internal val recovering get() = rescue.replacing
     /** The line can't carry the height picked, and less is showing for now; see [Rescue]. */
     val struggling: StateFlow<Boolean> get() = rescue.struggling
+
+    fun close() {
+        rescue.release()
+        saveNow()
+    }
 
     private var extending: Job? = null
     /**
@@ -120,8 +128,12 @@ class QueueController(
      * Whether [video] plays YouTube's HLS ladder: Auto adapting as it goes, a picked height held at
      * its rung ([RungSelection]). A height above the ladder's plays the fixed-quality streams.
      */
-    fun adaptive(video: Video): Boolean =
-        !_audioOnly.value && video.id !in noLadder && (!pinned() || (height() ?: 0) <= LADDER_TOP)
+    fun adaptive(video: Video): Boolean {
+        if (_audioOnly.value || video.id in noLadder || graph.settings.current.transport == Transport.SABR) return false
+        if (!pinned()) return true
+        // HLS has no high-quality Opus rendition. Keep the requested audio on manual picks.
+        return (height() ?: 0) <= LADDER_TOP && graph.settings.streamQuality(graph.network.metered.value) != StreamQuality.HIGH
+    }
 
     fun item(video: Video): MediaItem = MediaItems.build(video, height(), adaptive(video))
 
@@ -280,6 +292,7 @@ class QueueController(
 
     /** Picks a height for this session; null goes back to the setting (Auto). */
     fun setHeight(height: Int?) {
+        if (height != null) graph.abr.pickedAtMs = android.os.SystemClock.elapsedRealtime()
         _heightOverride.value = height
         restoreCeiling()
         rescue.picked()
@@ -299,7 +312,11 @@ class QueueController(
         val next = item(videos[index])
         // Changing the ceiling on the same ladder keeps the buffered picture and the chosen audio track.
         val kind = MediaItems.kind(current)
-        if (kind == MediaItems.KIND_HLS || kind == MediaItems.KIND_ABR && MediaItems.kind(next) == kind) return
+        if (player.playerError != null) clearError()
+        if (kind == MediaItems.KIND_HLS || kind == MediaItems.KIND_ABR && MediaItems.kind(next) == kind) {
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            return
+        }
         if (current != next) {
             player.replaceMediaItem(index, next)
             player.seekTo(index, position)

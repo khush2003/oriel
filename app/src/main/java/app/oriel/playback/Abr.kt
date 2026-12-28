@@ -12,6 +12,8 @@ import androidx.media3.common.MimeTypes
 import app.oriel.util.VideoCaps
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultAllocator
@@ -27,13 +29,12 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
  * both players, so a Short's measurement helps the next video and the other way round.
  */
 @UnstableApi
-class Abr(context: Context) {
+class Abr(context: Context, val throughput: Throughput = Throughput()) {
     private val prefs = context.getSharedPreferences("abr", Context.MODE_PRIVATE)
-
-    val throughput = Throughput()
 
     /** Whether the main player holds a height picked by hand ([RungSelection]); [QueueController] says. */
     @Volatile var hold = false
+    @Volatile internal var pickedAtMs = C.TIME_UNSET
 
     private val finished: DefaultBandwidthMeter = DefaultBandwidthMeter.Builder(context).apply {
         val wifi = prefs.getLong(KEY_WIFI, DEFAULT_WIFI)
@@ -67,7 +68,7 @@ class Abr(context: Context) {
      * or 4K screen gets it either way.
      */
     fun trackSelector(context: Context, preferVp9: Boolean = VideoCaps.hardwareVp9(), hold: () -> Boolean = { false }): DefaultTrackSelector =
-        DefaultTrackSelector(context, RungSelection.Factory(RungSelection.Line(throughput, hold))).apply {
+        DefaultTrackSelector(context, RungSelection.Factory(RungSelection.Line(throughput, { pickedAtMs }, hold))).apply {
             if (preferVp9) setParameters(buildUponParameters().setPreferredVideoMimeTypes(MimeTypes.VIDEO_VP9, MimeTypes.VIDEO_H264))
         }
 
@@ -107,19 +108,28 @@ private const val START_US = START_MS * 1_000L
 @UnstableApi
 private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
     DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
-    45_000, 45_000, 90_000, 90_000, START_MS, START_MS, 1_500, 1_500, C.LENGTH_UNSET, false, false, 15_000, true,
+    45_000, 45_000, 90_000, 90_000, START_MS, START_MS, 3_000, 3_000, C.LENGTH_UNSET, false, false, 15_000, true,
 ) {
     private val refill = Refill()
     private val opening = Opening()
     private val period = Timeline.Period()
     private val window = Timeline.Window()
 
+    private var indexed = false
+    private var targetBytes = Int.MAX_VALUE
+
+    override fun onTracksSelected(parameters: LoadControl.Parameters, trackGroups: TrackGroupArray, trackSelections: Array<out ExoTrackSelection?>) {
+        super.onTracksSelected(parameters, trackGroups, trackSelections)
+        targetBytes = calculateTargetBufferBytes(parameters, trackSelections)
+        indexed = trackSelections.any { it != null && it.trackGroup.type == C.TRACK_TYPE_VIDEO && it.length() > 1 }
+    }
+
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
         val onDemand = parameters.targetLiveOffsetUs == C.TIME_UNSET
         val enough = super.shouldStartPlayback(parameters)
-        if (!onDemand) return enough
+        if (!onDemand || kind(parameters) == MediaItems.KIND_HLS) return enough
         if (!parameters.rebuffering) return start(parameters, enough)
-        if (!enough) return false
+        if (getAllocator(parameters.playerId).totalBytesAllocated >= targetBytes) return true
         val need = refill.needUs(parameters.lastRebufferRealtimeMs, SystemClock.elapsedRealtime(), parameters.bufferedDurationUs, parameters.playbackSpeed)
         // In media time, and never more than the buffer may hold at any speed.
         return parameters.bufferedDurationUs >= minOf((need * parameters.playbackSpeed).toLong(), MOST_US)
@@ -132,7 +142,7 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
         if (enough && bufferedUs < START_US * speed) return true
         val canStart = enough || bufferedUs >= 500_000 * speed && quick()
         val separate = when (kind(parameters)) {
-            MediaItems.KIND_AV -> true
+            MediaItems.KIND_AV -> indexed
             MediaItems.KIND_ABR -> false
             else -> return canStart
         }
@@ -161,13 +171,15 @@ internal class Opening {
     private var sinceMs = 0L
     private var sinceUs = 0L
     private var lastUs = 0L
+    private var started = false
     private var passedAtMs = 0L
     private var sampledAtMs = 0L
     private var sampledUs = 0L
     private var trickling = false
 
     fun ready(id: Any, nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean, separate: Boolean = true): Boolean {
-        if (id != item || bufferedUs < lastUs || lastUs == 0L) {
+        val discontinuity = bufferedUs < lastUs || lastUs == 0L
+        if (started || id != item || discontinuity) {
             item = id
             sinceMs = nowMs
             sinceUs = bufferedUs
@@ -175,6 +187,11 @@ internal class Opening {
             trickling = false
         }
         lastUs = bufferedUs
+        started = decide(nowMs, bufferedUs, speed, canStart, separate)
+        return started
+    }
+
+    private fun decide(nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean, separate: Boolean): Boolean {
         val elapsedMs = nowMs - sinceMs
         val pace = (bufferedUs - sinceUs) / (elapsedMs.coerceAtLeast(1) * 1_000 * speed)
         val short = SEGMENT_US <= RESERVE_US * speed

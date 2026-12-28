@@ -43,11 +43,34 @@ class RungsTest {
     fun onlyTheOpeningIndexTriggersBackupPreparation() {
         val bytes = bytes(Rungs.HEAD_BYTES.toInt())
         val first = head(bytes)
-        assertSame(Rungs.OpeningIndex, first.dataSpec.customData)
+        assertTrue(first.dataSpec.customData is Rungs.OpeningIndex)
         val lower = Rung(360, Format.Builder().setHeight(360).build(), Rungs.uri("invented", 360))
         val next = RungHead(ByteArrayDataSource(bytes), lower, lower.uri, lower.headBytes, lower.format)
-        assertNull(next.dataSpec.customData)
+        assertSame(Rungs.AlternateIndex, next.dataSpec.customData)
         assertNull(lower.segment(first.index!!, 0).customData)
+    }
+
+    @Test fun aPeakInTheFileCannotMaskTheRungsEstimatedRates() {
+        val bytes = ByteArray(Rungs.HEAD_BYTES.toInt())
+        InventedMedia.file(InventedMedia.Rung(720, 2_400_000, 6_000_000), 12).read(0, bytes, bytes.size)
+        val picture = head(bytes).picture!!
+        assertEquals(6_000_000, picture.peakBitrate)
+        val opening = Rungs.openingFormat(picture, 720, 2_400_000)
+        assertEquals(2_400_000, opening.bitrate)
+        assertEquals(500_000, opening.buildUpon().setAverageBitrate(500_000).build().bitrate)
+    }
+
+    @Test fun aDifferentCodecIsRejectedBeforeItsMediaEntersTheQueue() {
+        val bytes = bytes(Rungs.HEAD_BYTES.toInt())
+        val lower = Rung(360, Format.Builder().setSampleMimeType("video/avc").build(), Rungs.uri("invented", 360))
+        val next = RungHead(ByteArrayDataSource(bytes), lower, lower.uri, lower.headBytes, lower.format)
+        assertThrows(CodecMismatchIOException::class.java) { next.load() }
+        assertNull(next.extractor)
+    }
+
+    @Test fun anOversizedBoxCannotAllocateAnUnboundedPeekBuffer() {
+        val malformed = java.nio.ByteBuffer.allocate(16).putInt(Int.MAX_VALUE).put("free".toByteArray()).array()
+        assertThrows(NoIndexIOException::class.java) { head(malformed) }
     }
 
     @Test

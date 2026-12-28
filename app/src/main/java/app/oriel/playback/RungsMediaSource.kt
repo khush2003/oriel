@@ -50,6 +50,7 @@ internal class RungsMediaSource(
     private val streams: RungStreams,
     private val flat: MediaSource,
     private val errors: LoadErrorHandlingPolicy,
+    private val speed: Float = 1f,
 ) : CompositeMediaSource<Unit>(), Loader.Callback<RungHead> {
     private val videoId = item.mediaId.substringBefore('#')
     private var loader: Loader? = null
@@ -62,6 +63,7 @@ internal class RungsMediaSource(
     override fun prepareSourceInternal(mediaTransferListener: TransferListener?) {
         super.prepareSourceInternal(mediaTransferListener)
         transfers = mediaTransferListener
+        streams.acquire(videoId)
         loader = Loader("Rungs")
         headBytes = Rungs.HEAD_BYTES
         read()
@@ -70,23 +72,26 @@ internal class RungsMediaSource(
     private fun source(): DataSource = dataSources.createDataSource().also { source -> transfers?.let(source::addTransferListener) }
 
     private fun read() {
-        val head = RungHead(source(), null, Rungs.uri(videoId, top), headBytes, Format.Builder().build())
+        val head = RungHead(source(), null, Rungs.uri(videoId, top), headBytes, Format.Builder().build(), speed = speed)
         loader?.startLoading(head, this, errors.getMinimumLoadableRetryCount(C.DATA_TYPE_MEDIA_INITIALIZATION))
     }
 
     override fun onLoadCompleted(loadable: RungHead, elapsedRealtimeMs: Long, loadDurationMs: Long) {
         val index = loadable.index
         val picture = loadable.picture
-        loadable.extractor?.release()
+        val extractor = loadable.takeExtractor()
         if (index != null && picture != null) {
             val made = ladder(index, picture)
             made.opening.headBytes = headBytes
+            made.opening.openingExtractor = extractor
             ladder = made
             refreshSourceInfo(SinglePeriodTimeline(made.durationUs, true, false, false, null, item))
         } else if (loadable.short) {
+            extractor?.release()
             headBytes = minOf(headBytes * 4, Rungs.MOST_HEAD_BYTES)
             read()
         } else {
+            extractor?.release()
             prepareChildSource(Unit, flat)
         }
     }
@@ -95,17 +100,20 @@ internal class RungsMediaSource(
         val bitrate = (index.sizes.sumOf { it.toLong() } * 8_000_000 / index.durationUs).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
         val offer = streams.offer(videoId, top)
         val own = offer?.height?.takeIf { it > 0 } ?: top
-        val opening = Rung(top, picture.buildUpon().setId(own.toString()).setAverageBitrate(bitrate).build(), Rungs.uri(videoId, top)).also { it.index = index }
+        val opening = Rung(own, Rungs.openingFormat(picture, own, bitrate), Rungs.uri(videoId, top)).also { it.index = index }
         val lower = offer?.heights.orEmpty().filter { it in 1 until own }.sortedDescending().map { height ->
             // Each height is resolved on its own and may come in another codec: only the kind of picture is taken as known.
-            val format = opening.format.buildUpon().setId(height.toString()).setAverageBitrate(Rungs.bitrate(bitrate, height, own)).setCodecs(null).setInitializationData(null)
+            val format = opening.format.buildUpon().setId(height.toString()).setAverageBitrate(Rungs.bitrate(bitrate, height, own))
+                .setCodecs(null).setInitializationData(null).setColorInfo(null).setFrameRate(Format.NO_VALUE.toFloat())
             if (picture.width > 0 && picture.height > 0) format.setWidth(picture.width * height / own).setHeight(picture.height * height / own)
             Rung(height, format.build(), Rungs.uri(videoId, height))
         }
         return Ladder(videoId, streams, listOf(opening) + lower, index.durationUs)
     }
 
-    override fun onLoadCanceled(loadable: RungHead, elapsedRealtimeMs: Long, loadDurationMs: Long, released: Boolean) = Unit
+    override fun onLoadCanceled(loadable: RungHead, elapsedRealtimeMs: Long, loadDurationMs: Long, released: Boolean) {
+        loadable.takeExtractor()?.release()
+    }
 
     override fun onLoadError(loadable: RungHead, elapsedRealtimeMs: Long, loadDurationMs: Long, error: IOException, errorCount: Int): Loader.LoadErrorAction {
         if (error is NoIndexIOException) {
@@ -138,7 +146,9 @@ internal class RungsMediaSource(
         super.releaseSourceInternal()
         loader?.release()
         loader = null
+        ladder?.opening?.openingExtractor?.release()
         ladder = null
+        streams.release(videoId)
     }
 }
 
@@ -179,7 +189,7 @@ internal class RungsPeriod(
     ): Long {
         for (i in selections.indices) {
             val selection = selections[i]
-            if (streams[i] != null && (selection == null || !mayRetainStreamFlags[i])) {
+            if (streams[i] != null && selection == null) {
                 if (streams[i] === stream) {
                     stream?.release()
                     stream = null
@@ -190,6 +200,11 @@ internal class RungsPeriod(
             val kept = stream
             if (kept != null && streams[i] === kept) {
                 kept.chunkSource.select(selection)
+                // A ceiling change invalidates the selection, but both sets use this period's single group.
+                if (!mayRetainStreamFlags[i]) {
+                    kept.seekToUs(positionUs)
+                    streamResetFlags[i] = true
+                }
             } else {
                 // Its own data source: the stream let go above may still be closing its last read.
                 kept?.release()

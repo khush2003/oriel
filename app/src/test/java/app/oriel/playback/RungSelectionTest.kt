@@ -56,15 +56,31 @@ class RungSelectionTest {
         return selection.selectedFormat.height
     }
 
+    private fun segment() = object : MediaChunk(
+        ByteArrayDataSource(byteArrayOf(1)), DataSpec(Rungs.uri("invented", 1080)), group.getFormat(0),
+        C.SELECTION_REASON_INITIAL, null, 0, 5_000_000, 0, null,
+    ) {
+        override fun cancelLoad() = Unit
+        override fun load() = Unit
+        override fun isLoadCompleted() = false
+    }
+
+    @Test fun aCancelledPartialHlsChunkStillInTheQueueForcesALowerRetry() {
+        line(600_000)
+        val chunk = segment()
+        assertTrue(selection.shouldCancelChunkLoad(0, chunk, listOf(chunk)))
+        throughput.doubt(40_000_000)
+        selection.updateSelectedTrack(0, 0, C.TIME_UNSET, listOf(chunk), emptyArray())
+        assertTrue(selection.selectedFormat.height < 1080)
+    }
+
+    @Test fun liveWaitsForItsEdgeWithoutCancellingItAsADeadVodChunk() {
+        line(600_000)
+        selection.updateSelectedTrack(0, 0, 2_000_000, emptyList(), emptyArray())
+        assertFalse(selection.shouldCancelChunkLoad(0, segment(), emptyList()))
+    }
+
     @Test fun aSilentFirstSegmentGetsOneFreshConnection() {
-        fun segment() = object : MediaChunk(
-            ByteArrayDataSource(byteArrayOf(1)), DataSpec(Rungs.uri("invented", 1080)), group.getFormat(0),
-            C.SELECTION_REASON_INITIAL, null, 0, 5_000_000, 0, null,
-        ) {
-            override fun cancelLoad() = Unit
-            override fun load() = Unit
-            override fun isLoadCompleted() = false
-        }
         fun cancel(chunk: MediaChunk) = selection.shouldCancelChunkLoad(0, chunk, emptyList())
         fun waitForReply() {
             now += 1_500
@@ -140,6 +156,7 @@ class RungSelectionTest {
         line(600_000, 10_000)
         pick(3.0)
         assertEquals("a full buffer of the lower rung isn't the line carrying the picked one", 360, pick(15.0))
+        assertEquals(360, pick(21.0))
         line(20_000_000, 20_000)
         assertEquals(1080, pick(15.0))
     }

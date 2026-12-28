@@ -46,7 +46,10 @@ internal class RungSelection(
 ) {
     private val throughput = line.throughput
     private val hold = line.hold
+    private val pickedAtMs = line.pickedAtMs
+    private var applied = C.TIME_UNSET
     private var speed = 1f
+    private var live = false
     /** The picked height's rung while a pick is made under [hold], and whether the buffer can carry it through a dip. */
     private var held: Format? = null
     private var riding = false
@@ -78,6 +81,11 @@ internal class RungSelection(
         queue: List<MediaChunk>,
         mediaChunkIterators: Array<out MediaChunkIterator>,
     ) {
+        live = availableDurationUs != C.TIME_UNSET
+        if (live) {
+            super.updateSelectedTrack(playbackPositionUs, bufferedDurationUs, availableDurationUs, queue, mediaChunkIterators)
+            return
+        }
         val inHandUs = (bufferedDurationUs / speed).toLong()
         segmentUs = segmentUs(queue, mediaChunkIterators)
         withinUs = if (inHandUs < THIN_US) maxOf(inHandUs, QUICK_US) else C.TIME_UNSET
@@ -86,7 +94,7 @@ internal class RungSelection(
         val counted = if (throughput.doubting()) minOf(inHandUs, HOLD_MS * 1_000L - 1) else inHandUs
         val top = if (hold()) (0 until length()).firstOrNull { !isTrackExcluded(it, SystemClock.elapsedRealtime()) } else null
         held = top?.let(::getFormat)
-        under = if ((queue.lastOrNull()?.endTimeUs ?: NOTHING_US) == gaveUpAtUs) gaveUpBitrate else Int.MAX_VALUE
+        under = if ((queue.lastOrNull { it.isLoadCompleted }?.endTimeUs ?: NOTHING_US) == gaveUpAtUs) gaveUpBitrate else Int.MAX_VALUE
         riding = top == selectedIndex && inHandUs >= RIDE_US && !throughput.doubting()
         try {
             super.updateSelectedTrack(playbackPositionUs, counted, availableDurationUs, queue, mediaChunkIterators)
@@ -104,6 +112,7 @@ internal class RungSelection(
         } ?: USUAL_SEGMENT_US
 
     override fun canSelectFormat(format: Format, trackBitrate: Int, effectiveBitrate: Long): Boolean {
+        if (live) return super.canSelectFormat(format, trackBitrate, effectiveBitrate)
         if (trackBitrate >= under) return false
         val picked = format === held
         if (picked && riding) return true
@@ -111,17 +120,17 @@ internal class RungSelection(
         // gone by in full only for a height the person asked for.
         val trust = if (picked || throughput.proven()) 1.0 else UNPROVEN
         val thin = withinUs != C.TIME_UNSET
-        val allowed = allowed(effectiveBitrate, thin) * trust
+        val allowed = allowed(effectiveBitrate, thin, trackBitrate <= selectedFormat.bitrate) * trust
         // A height picked by hand needs no margin once a few seconds are in hand: the buffer is the margin.
         if (trackBitrate > if (picked && !thin) allowed / FRACTION else allowed) return false
         return !thin || startsInTime(trackBitrate, trust)
     }
 
     /** The bitrate the line keeps up with, of [effectiveBitrate] as Media3 has it from the estimate. */
-    private fun allowed(effectiveBitrate: Long, thin: Boolean): Double {
+    private fun allowed(effectiveBitrate: Long, thin: Boolean, keeping: Boolean): Double {
         val estimate = meter.bitrateEstimate
         // With plenty in hand the line's average is what counts, not its last dip: the buffer rides that out.
-        val calm = throughput.calm()?.takeIf { comfortable && estimate > 0 }
+        val calm = throughput.calm()?.takeIf { keeping && comfortable && estimate > 0 }
         // Each segment waits for its answer before a byte of it comes: on a distant server, at speed, that's
         // much of the time it has. With little in hand another rung's playlist may have to be asked for first.
         val reach = transferShare(segmentUs, speed, throughput.latencyMs() ?: 0, thin)
@@ -136,8 +145,21 @@ internal class RungSelection(
         return trackBitrate.toDouble() * startUs <= meter.bitrateEstimate * FRACTION * trust * maxOf(transferUs, withinUs / 4)
     }
 
+    override fun evaluateQueueSize(playbackPositionUs: Long, queue: List<MediaChunk>): Int {
+        if (live || !hold() || queue.isEmpty()) return super.evaluateQueueSize(playbackPositionUs, queue)
+        val picked = pickedAtMs()
+        if (picked == applied || SystemClock.elapsedRealtime() - picked > RISE_MS) return queue.size
+        val top = getFormat(0)
+        val steady = throughput.steady() ?: return queue.size
+        if (throughput.doubting() || isTrackExcluded(0, SystemClock.elapsedRealtime()) || steady * FRACTION < top.bitrate * speed) return queue.size
+        // Keep enough to fetch the replacement even when the user's pick is above 720p.
+        val from = queue.indexOfFirst { it.startTimeUs - playbackPositionUs >= RIDE_US * speed && it.trackFormat.bitrate < top.bitrate }
+        applied = picked
+        return if (from >= 0) from else queue.size
+    }
+
     override fun shouldCancelChunkLoad(playbackPositionUs: Long, loadingChunk: Chunk, queue: List<MediaChunk>): Boolean {
-        if (loadingChunk !is MediaChunk) return false
+        if (live || loadingChunk !is MediaChunk) return false
         // Asked again until the transfer has stopped: the answer stands.
         if (loadingChunk === gaveUp?.get()) return true
         val index = rung(loadingChunk.trackFormat) ?: return false
@@ -158,7 +180,7 @@ internal class RungSelection(
         if (Abandon.dead(slackUs, silentMs)) {
             retriedAtUs = loadingChunk.startTimeUs
         } else {
-            gaveUpAtUs = queue.lastOrNull { it !== loadingChunk }?.endTimeUs ?: NOTHING_US
+            gaveUpAtUs = queue.lastOrNull { it.isLoadCompleted }?.endTimeUs ?: NOTHING_US
             gaveUpBitrate = getFormat(index).bitrate
             now.takeIf { it > 0 }?.let(throughput::doubt)
         }
@@ -182,7 +204,7 @@ internal class RungSelection(
             watchedBytes = bytes
             movedAt = now
         }
-        val silence = minOf(throughput.silentMs(), now - movedAt)
+        val silence = now - movedAt
         // After one fresh connection, leave a slow reply to the socket timeout instead of canceling forever.
         if (loading.startTimeUs == retriedAtUs) return 0
         return Abandon.overdueMs(silence, bytes, throughput.latencyMs() ?: 0)
@@ -199,7 +221,7 @@ internal class RungSelection(
         indexOf(loading).takeIf { it >= 0 } ?: (0 until length()).firstOrNull { getFormat(it).let { f -> f.bitrate == loading.bitrate && f.height == loading.height } }
 
     /** What every pick goes by: the line, and whether a height picked by hand is to be held. */
-    class Line(val throughput: Throughput, val hold: () -> Boolean = { false })
+    class Line(val throughput: Throughput, val pickedAtMs: () -> Long = { C.TIME_UNSET }, val hold: () -> Boolean = { false })
 
     class Factory(private val line: Line) : AdaptiveTrackSelection.Factory(RISE_MS, HOLD_MS, RETAIN_MS, FRACTION) {
         override fun createAdaptiveTrackSelection(

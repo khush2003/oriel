@@ -22,6 +22,7 @@ class Net(
     val rate: (Long) -> Long,
     val latencyMs: (Long) -> Long = { 20 },
     val resetAt: Long? = null,
+    val audioPauseMs: Long = 0,
     val silentAfterMs: (Int) -> Long? = { null },
 )
 
@@ -116,6 +117,7 @@ class ShapedServer(private val net: Net, private val segments: Int) : AutoClosea
                 val n = blob.read(at, buffer, minOf(buffer.size.toLong(), to - at).toInt())
                 write(out, if (n == buffer.size) buffer else buffer.copyOf(n), silentAt)
                 at += n
+                if (path == "/audio.mp4" && net.audioPauseMs > 0) pause(net.audioPauseMs, silentAt)
             }
         }
     }

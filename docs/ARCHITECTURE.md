@@ -47,18 +47,24 @@ Playback byte caches live in `playback/MediaCaches.kt` and stay private.
 
 For on-demand playback, `Throughput` times reads while a transfer is in progress. `RungSelection`
 accounts for request latency, playback speed and bytes already received before changing height.
-If a transfer goes silent partway through, Media3 can resume at the next byte. After recent fast
-reads on a low-latency connection, the next request times out after 1.2 s of silence. Otherwise
-it gets 5 s. A manual pick sets a target. The player can drop below it to avoid a stall and
-climb back when the line recovers. Changing the target on the same HLS ladder keeps the current item.
+Video reads have their own progress clock so audio cannot hide a stuck segment. Media3 can
+resume a partial transfer at the next byte. Recent fast reads can shorten the 5 s timeout to
+1.2 s on a low-latency link. A timeout restores the full allowance for retries. Live HLS uses
+the normal 8 s client and Media3's live selection rules.
+
+A manual pick sets a target. The player can drop below it to avoid a stall and climb back
+when delivery recovers. Changing the target within HLS keeps the current item. Explicit SABR
+and manual picks with high audio quality use the file resolver to preserve those preferences.
 
 On both video paths, `Opening` measures how fast the playable buffer grows at the chosen speed.
 At twice the rate playback needs, 0.6 seconds of playout can be enough to start. A shorter
 playout time per segment also allows a one-second start with a smaller margin.
 
 Above the HLS ladder or without one, `RungsMediaSource` switches between indexed files at aligned
-segment boundaries. Each height needs its own resolve. On a cold start, a smaller stream warms up
-while the first video index loads. If delivery is marginal or slows to a trickle mid-segment,
+segment boundaries. Each height needs its own resolve. A codec change requires a new source.
+On unmetered connections without Data Saver, `WarmRungs` can prepare a smaller file alongside
+the opening index. On any connection `Rescue` can request one if the current file falls behind,
+even after a previous video established a fast bandwidth estimate. On marginal connections,
 `Opening` allows up to three extra seconds for the segment or the smaller stream to arrive.
 While a completed segment covers the playhead, the selector can replace the next segment
 without losing the first. For a slow segment already being played, `Rescue` can restart at
