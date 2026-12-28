@@ -91,6 +91,9 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     val playWhenReady: StateFlow<Boolean> = _playWhenReady.asStateFlow()
     private val _buffering = MutableStateFlow(false)
     val buffering: StateFlow<Boolean> = _buffering.asStateFlow()
+    private val _watching = MutableStateFlow(false)
+    /** A video with a picture is playing, or stopped only to load more: the screen stays on for it. */
+    val watching: StateFlow<Boolean> = _watching.asStateFlow()
     private val _ended = MutableStateFlow(false)
     val ended: StateFlow<Boolean> = _ended.asStateFlow()
     private val _repeat = MutableStateFlow(Player.REPEAT_MODE_OFF)
@@ -220,6 +223,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         _ended.value = player.playbackState == Player.STATE_ENDED
         _duration.value = player.duration
         _isLive.value = player.isCurrentMediaItemLive
+        _watching.value = player.isUnderWay && MediaItems.hasPicture(player.currentMediaItem)
     }
 
     private fun syncAll(player: Player) {
@@ -239,6 +243,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         _hasNext.value = player.hasNextMediaItem()
         _hasPrevious.value = player.hasPreviousMediaItem()
         _isLive.value = player.isCurrentMediaItemLive
+        _watching.value = player.isUnderWay && MediaItems.hasPicture(player.currentMediaItem)
     }
 
     /** The queue in play order. */
@@ -291,6 +296,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         _hasPrevious.value = index > 0
         _isPlaying.value = playing
         _playWhenReady.value = playing
+        _watching.value = playing
         _duration.value = (queue.getOrNull(index)?.durationSec ?: 0) * 1000L
         _queueTitle.value = title
         _audioTracks.value = audioTracks
@@ -379,9 +385,14 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
 
     fun next() = withController { it.seekToNextMediaItem() }
 
-    /** Restarts the video past its first seconds, otherwise goes back one. */
+    /** Restarts the video past its first seconds, otherwise goes back one. A live stream has no start to go back to. */
     fun previous() = withController { c ->
-        if (c.currentPosition > 4_000 || !c.hasPreviousMediaItem()) seekTo(0) else c.seekToPreviousMediaItem()
+        val live = c.isCurrentMediaItemLive
+        when {
+            c.hasPreviousMediaItem() && (live || c.currentPosition <= 4_000) -> c.seekToPreviousMediaItem()
+            live -> c.seekToDefaultPosition()
+            else -> seekTo(0)
+        }
     }
 
     fun seekTo(positionMs: Long) {
@@ -423,7 +434,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     fun seekToLiveEdge() = withController { it.seekToDefaultPosition() }
 
     fun skipToIndex(index: Int) = withController { c ->
-        c.seekTo(index, 0)
+        c.seekToDefaultPosition(index)
         c.play()
     }
 
@@ -506,6 +517,11 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
 
     fun currentMediaItem(): MediaItem? = controller?.currentMediaItem
 }
+
+/** Playing, or about to once more has loaded: not paused, ended, failed, or silenced by another app. */
+internal val Player.isUnderWay: Boolean
+    get() = playWhenReady && playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+        (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
 
 /** [tracks]' sound tracks a menu can offer: one per language (Media3 groups each language's codecs). */
 internal fun audioOptions(tracks: Tracks): List<AudioTrackOption> =

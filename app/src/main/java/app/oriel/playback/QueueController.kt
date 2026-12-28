@@ -1,8 +1,10 @@
 package app.oriel.playback
 
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import app.oriel.AppGraph
@@ -109,6 +111,9 @@ class QueueController(
     fun item(video: Video): MediaItem = MediaItems.build(video, height(), adaptive(video))
 
     init {
+        player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) = startRecording()
+        })
         // Auto's ceiling follows the network as it changes, without rebuilding anything:
         // the data saver holds the ladder at 480p, and lifting it lets it climb again.
         scope.launch {
@@ -130,6 +135,27 @@ class QueueController(
     private fun startPosition(video: Video): Long =
         if (graph.settings.current.resumePlayback && !video.isLive) graph.library.position(video.id) ?: 0L else 0L
 
+    /**
+     * The place asked for in a video marked live. It means something only in a finished stream's
+     * recording, and which of the two this is isn't known until the player has its timeline.
+     */
+    private var recordingStart: Pair<String, Long>? = null
+
+    /** Where the player should open [video] when [positionMs] is asked for. In a live window 0 is the oldest moment, not the start. */
+    private fun startAt(video: Video, positionMs: Long): Long {
+        recordingStart = (video.id to positionMs).takeIf { video.isLive && positionMs > 0 }
+        return if (video.isLive) C.TIME_UNSET else positionMs
+    }
+
+    private fun startRecording() {
+        val (id, position) = recordingStart ?: return
+        if (player.currentMediaItem?.mediaId != id) return
+        val window = player.currentTimeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
+        if (window.isPlaceholder) return
+        recordingStart = null
+        if (!window.isLive) player.seekTo(position)
+    }
+
     // ---- starting playback --------------------------------------------------------------
 
     /** Plays [videos] from [startIndex]; the context says how to continue past the end. */
@@ -142,7 +168,7 @@ class QueueController(
         _context.value = context
         player.shuffleModeEnabled = shuffle
         val start = if (shuffle && startIndex == 0) videos.indices.random() else startIndex.coerceIn(videos.indices)
-        val from = positionMs ?: startPosition(videos[start])
+        val from = startAt(videos[start], positionMs ?: startPosition(videos[start]))
         val loaded = if (videos.size == 1) ready.take(item(videos[0]), from) else null
         if (loaded != null) player.setMediaSource(loaded, from) else player.setMediaItems(videos.map(::item), start, from)
         applySpeed()
@@ -171,8 +197,12 @@ class QueueController(
 
     /** Plays one video, keeping the playlist it's part of when there is one. */
     fun playVideo(video: Video, context: QueueContext = QueueContext(), positionMs: Long? = null) {
-        if (player.currentMediaItem?.mediaId == video.id) {
-            positionMs?.let { player.seekTo(it) }
+        val current = player.currentMediaItem
+        if (current?.mediaId == video.id) {
+            if (positionMs != null && !player.isCurrentMediaItemLive) {
+                player.seekTo(startAt(MediaItems.video(current) ?: video, positionMs))
+                startRecording()
+            }
             player.play()
             return
         }
@@ -291,17 +321,19 @@ class QueueController(
         player.replaceMediaItem(index, MediaItems.asProgressive(item))
         player.seekTo(index, position)
         player.prepare()
-        player.play()
     }
 
     /** A progressive item turned out to be live: swap it for its HLS manifest. */
     fun switchToLive(index: Int) {
         if (index !in 0 until player.mediaItemCount) return
-        player.replaceMediaItem(index, MediaItems.asLive(player.getMediaItemAt(index)))
+        val live = MediaItems.asLive(player.getMediaItemAt(index))
+        // Some clients answer a finished stream's recording this way too: that keeps its place.
+        val position = if (index == player.currentMediaItemIndex) player.currentPosition else 0L
+        MediaItems.video(live)?.let { startAt(it, position) }
+        player.replaceMediaItem(index, live)
         player.seekToDefaultPosition(index)
         followLive()
         player.prepare()
-        player.play()
     }
 
     // ---- persistence ---------------------------------------------------------------------
@@ -328,7 +360,9 @@ class QueueController(
         val index = player.currentMediaItemIndex.coerceIn(0, (videos.size - 1).coerceAtLeast(0))
         // A window around what's playing, so a long queue played deep into still restores to it.
         val window = savedWindow(videos.size, index)
-        return SavedQueue(videos.subList(window.first, window.last + 1), index - window.first, player.currentPosition, _context.value, _audioOnly.value)
+        val waiting = recordingStart?.takeIf { it.first == player.currentMediaItem?.mediaId }?.second
+        val position = waiting ?: if (player.isCurrentMediaItemLive) 0L else player.currentPosition
+        return SavedQueue(videos.subList(window.first, window.last + 1), index - window.first, position, _context.value, _audioOnly.value)
     }
 
     /** From the main thread's [saveNow] and the IO dispatcher's scheduled saves alike, one at a time. */
@@ -365,7 +399,8 @@ class QueueController(
         _context.value = saved.context
         _audioOnly.value = saved.audioOnly
         player.playWhenReady = false
-        player.setMediaItems(saved.videos.map(::item), saved.index.coerceIn(saved.videos.indices), saved.positionMs)
+        val index = saved.index.coerceIn(saved.videos.indices)
+        player.setMediaItems(saved.videos.map(::item), index, startAt(saved.videos[index], saved.positionMs))
         applySpeed()
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -397,7 +432,8 @@ class QueueController(
 
     fun savedQueue(): Pair<List<MediaItem>, Pair<Int, Long>>? {
         val saved = readSaved() ?: return null
-        return saved.videos.map(::item) to (saved.index.coerceIn(saved.videos.indices) to saved.positionMs)
+        val index = saved.index.coerceIn(saved.videos.indices)
+        return saved.videos.map(::item) to (index to startAt(saved.videos[index], saved.positionMs))
     }
 
     internal companion object {
