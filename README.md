@@ -12,7 +12,7 @@ Oriel is an independent project made by [khush2003](https://github.com/khush2003
 
 <sub>Rendered from Oriel's own interface code. The videos, channels, comments and pictures are invented.</sub>
 
-https://github.com/user-attachments/assets/48a1dd59-88fd-4fa7-85c3-9198801dd98b
+https://github.com/user-attachments/assets/d00ba5c1-be41-46a1-a014-58ee14e59791
 
 ## Install
 
