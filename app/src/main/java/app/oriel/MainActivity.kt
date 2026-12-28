@@ -24,23 +24,28 @@ import app.oriel.playback.MediaItems
 import app.oriel.playback.PlayerConnection
 import app.oriel.ui.AppState
 import app.oriel.ui.OrielRoot
+import app.oriel.ui.player.PipActions
 import app.oriel.ui.player.defaultOrientation
 import app.oriel.ui.player.pipParams
 import app.oriel.ui.player.supportsPip
 import app.oriel.ui.theme.OrielTheme
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 class MainActivity : ComponentActivity() {
     private lateinit var connection: PlayerConnection
     private var app: AppState? = null
     private var pending: Intent? = null
     private val inPip = mutableStateOf(false)
+    private lateinit var pipActions: PipActions
+    private var leftForSound = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         requestedOrientation = defaultOrientation(this)
         connection = PlayerConnection(this, graph)
+        pipActions = PipActions(this, connection, ::leaveForSound).also { it.register() }
         // A recreated activity has already handled the intent that launched it.
         if (savedInstanceState == null) pending = intent
         inPip.value = isInPictureInPictureMode
@@ -74,6 +79,11 @@ class MainActivity : ComponentActivity() {
                         if (supportsPip(this@MainActivity)) runCatching { setPictureInPictureParams(pipParams(size, autoEnter = auto)) }
                     }
                 }
+                LaunchedEffect(Unit) {
+                    if (supportsPip(this@MainActivity)) combine(connection.playWhenReady, connection.ended, connection.hasNext) { wanted, ended, next -> (wanted && !ended) to next }
+                        .distinctUntilChanged()
+                        .collect { (playing, next) -> pipActions.show(playing, next) }
+                }
                 OrielRoot(state, inPip.value)
             }
         }
@@ -81,6 +91,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        leftForSound = false
         connection.connect()
         connection.setVideoVisible(true)
         graph.account.syncIfStale()
@@ -89,6 +100,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         when {
+            // Asked for by name, so it holds whatever the background play setting says.
+            leftForSound -> connection.setVideoVisible(false)
             // A stop while in picture-in-picture is the window being closed: that ends playback, as on YouTube.
             isInPictureInPictureMode -> connection.pause()
             isChangingConfigurations -> {}
@@ -101,7 +114,13 @@ class MainActivity : ComponentActivity() {
         graph.saveSession()
     }
 
+    /** Puts the picture-in-picture window away and lets the sound carry on. */
+    private fun leaveForSound() {
+        if (isInPictureInPictureMode) leftForSound = moveTaskToBack(true)
+    }
+
     override fun onDestroy() {
+        pipActions.unregister()
         connection.dispose()
         app = null
         super.onDestroy()
