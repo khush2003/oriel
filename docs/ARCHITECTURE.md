@@ -47,7 +47,8 @@ Playback byte caches live in `playback/MediaCaches.kt` and stay private.
 
 For on-demand playback, `Throughput` times reads while a transfer is in progress. `RungSelection`
 accounts for request latency, playback speed and bytes already received before changing height.
-Video reads have their own progress clock so audio cannot hide a stuck segment. Media3 can
+Video reads are tracked per period, including across buffered seeks and playlist transitions,
+so audio cannot hide a stuck segment. Media3 can
 resume a partial transfer at the next byte. Recent fast reads can shorten the 5 s timeout to
 1.2 s on a low-latency link. A timeout restores the full allowance for retries. Live HLS uses
 the normal 8 s client and Media3's live selection rules.
@@ -63,8 +64,9 @@ playout time per segment also allows a one-second start with a smaller margin.
 Above the HLS ladder or without one, `RungsMediaSource` switches between indexed files at aligned
 segment boundaries. Each height needs its own resolve. A codec change requires a new source.
 On unmetered connections without Data Saver, `WarmRungs` can prepare a smaller file alongside
-the opening index. On any connection `Rescue` can request one if the current file falls behind,
-even after a previous video established a fast bandwidth estimate. On marginal connections,
+the opening index. On metered connections and with Data Saver, a measured shortfall can
+still trigger preparation of a suitable file. `Rescue` can request a lower file even after
+a previous video established a fast bandwidth estimate. On marginal connections,
 `Opening` allows up to three extra seconds for the segment or the smaller stream to arrive.
 While a completed segment covers the playhead, the selector can replace the next segment
 without losing the first. For a slow segment already being played, `Rescue` can restart at

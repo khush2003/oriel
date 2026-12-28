@@ -162,7 +162,7 @@ internal class RungSelection(
         if (live || loadingChunk !is MediaChunk) return false
         // Asked again until the transfer has stopped: the answer stands.
         if (loadingChunk === gaveUp?.get()) return true
-        val index = rung(loadingChunk.trackFormat) ?: return false
+        val bitrate = loadingChunk.trackFormat.bitrate
         // Even the very first connection can die before there's a bitrate to measure.
         val lately = throughput.lately() ?: 0L
         val slackUs = ((loadingChunk.startTimeUs - playbackPositionUs).coerceAtLeast(0) / speed).toLong()
@@ -171,28 +171,28 @@ internal class RungSelection(
         // With enough in hand a dip is ridden out: the line is taken to do at least half its average again.
         val rate = if (slackUs >= RIDE_US) maxOf(lately, (throughput.calm() ?: 0) / 2) else (lately + now) / 2
         // A rung left out for now is no rung to give this one up for.
-        val open = (0 until length()).filter { it == index || !isTrackExcluded(it, SystemClock.elapsedRealtime()) }
-        val segment = segment(loadingChunk, open.indexOf(index), slackUs)
+        val open = alternatives(bitrate) ?: return false
+        val segment = segment(loadingChunk, slackUs)
         val silentMs = silentMs(loadingChunk)
-        if (!Abandon.should(IntArray(open.size) { getFormat(open[it]).bitrate }, segment, rate, silentMs)) return false
+        if (!Abandon.should(open, segment, rate, silentMs)) return false
         gaveUp = WeakReference(loadingChunk)
         // A connection gone dead says nothing of the line: the same rung is asked for again, on another.
         if (Abandon.dead(slackUs, silentMs)) {
             retriedAtUs = loadingChunk.startTimeUs
         } else {
             gaveUpAtUs = queue.lastOrNull { it.isLoadCompleted }?.endTimeUs ?: NOTHING_US
-            gaveUpBitrate = getFormat(index).bitrate
+            gaveUpBitrate = bitrate
             now.takeIf { it > 0 }?.let(throughput::doubt)
         }
         return true
     }
 
-    private fun segment(loading: MediaChunk, index: Int, slackUs: Long): Abandon.Segment {
+    private fun segment(loading: MediaChunk, slackUs: Long): Abandon.Segment {
         val durationUs = loading.endTimeUs - loading.startTimeUs
         val bytes = loading.dataSpec.length.takeIf { it > 0 } ?: throughput.sizeOf(loading.dataSpec.uri.toString()) ?: 0
         // On a distant server another rung is two answers away: its index or playlist, then the segment.
         val againUs = maxOf(Abandon.AGAIN_US, (throughput.latencyMs() ?: 0) * 2_000)
-        return Abandon.Segment(index, loading.bytesLoaded(), bytes, durationUs, slackUs, slackUs + (durationUs / speed).toLong(), againUs)
+        return Abandon.Segment(0, loading.bytesLoaded(), bytes, durationUs, slackUs, slackUs + (durationUs / speed).toLong(), againUs)
     }
 
     /** How long [loading] itself has gone without a byte: the line's own silence may be another transfer's (the sound, a rung being made ready). */
@@ -216,9 +216,13 @@ internal class RungSelection(
         gaveUpAtUs = C.TIME_UNSET
     }
 
-    /** The rung [loading] is: HLS loads a variant under the playlist's own Format, not the track group's. */
-    private fun rung(loading: Format): Int? =
-        indexOf(loading).takeIf { it >= 0 } ?: (0 until length()).firstOrNull { getFormat(it).let { f -> f.bitrate == loading.bitrate && f.height == loading.height } }
+    /** A ceiling change can leave the in-flight chunk above every track in the new selection. */
+    private fun alternatives(bitrate: Int): IntArray? {
+        if (bitrate <= 0) return null
+        val now = SystemClock.elapsedRealtime()
+        val lower = (0 until length()).filter { getFormat(it).bitrate in 1 until bitrate && !isTrackExcluded(it, now) }
+        return IntArray(lower.size + 1) { if (it == 0) bitrate else getFormat(lower[it - 1]).bitrate }
+    }
 
     /** What every pick goes by: the line, and whether a height picked by hand is to be held. */
     class Line(val throughput: Throughput, val pickedAtMs: () -> Long = { C.TIME_UNSET }, val hold: () -> Boolean = { false })

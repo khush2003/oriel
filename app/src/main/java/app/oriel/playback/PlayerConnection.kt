@@ -467,7 +467,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         val top = service.queue.streamHeight()
         val item = service.exoPlayer.currentMediaItem ?: return top
         if (MediaItems.kind(item) != MediaItems.KIND_AV) return top
-        val showing = minOf(videoSize.value.width, videoSize.value.height)
+        val showing = videoSize.value.height
         val quality = graph.settings.streamQuality(graph.network.metered.value)
         val original = graph.resolver.cached(StreamRequest(item.mediaId, quality, top))
         return if (showing > 0 && original?.video?.height != showing) showing else top
@@ -481,7 +481,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
             MediaItems.KIND_AV -> {
                 val id = player.currentMediaItem?.mediaId ?: return false
                 val stream = graph.resolver.cached(StreamRequest(id, graph.settings.streamQuality(graph.network.metered.value), currentHeight()))
-                stream?.video?.height != minOf(videoSize.value.width, videoSize.value.height)
+                stream?.video?.height != videoSize.value.height || videoSize.value.width < videoSize.value.height
             }
             else -> false
         }

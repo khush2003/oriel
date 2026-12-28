@@ -1,8 +1,12 @@
 package app.oriel.playback
 
 import android.os.Looper
+import android.net.Uri
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.oriel.TestApp
@@ -13,11 +17,14 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /** Which speed a video starts at, through the real queue and player. */
 @RunWith(AndroidJUnit4::class)
@@ -47,6 +54,44 @@ class QueueSpeedTest {
         queue.close()
         scope.cancel()
         ready.close()
+    }
+
+    @Test fun liveUpdatesAnEstimateProvenByAnEarlierVideo() {
+        val abr = app.graph.abr
+        val step = Duration.ofMillis(100)
+        repeat(12) {
+            abr.throughput.begin()
+            ShadowSystemClock.advanceBy(step)
+            abr.throughput.end(500_000)
+        }
+        val fast = abr.meter.bitrateEstimate
+        val source = app.graph.dataSources.liveSource {
+            object : DataSource by ByteArrayDataSource(ByteArray(200_000)) {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    ShadowSystemClock.advanceBy(step)
+                    return length
+                }
+            }
+        }.createDataSource()
+        try {
+            source.open(DataSpec(Uri.parse("https://example.invalid/invented")))
+            val buffer = ByteArray(5_000)
+            repeat(40) { source.read(buffer, 0, buffer.size) }
+            assertTrue(abr.meter.bitrateEstimate < fast / 2)
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test fun anIncompatibleFileCanReopenOnItsOwnCodecWithoutLosingPosition() {
+        app.graph.settings.update { it.copy(audioQuality = AudioQuality.HIGH) }
+        queue.setHeight(1440)
+        queue.play(listOf(first), positionMs = 12_000)
+        assertTrue(queue.reopenFile(480))
+        assertEquals(480, queue.streamHeight())
+        assertEquals(1440, queue.height())
+        assertEquals(12_000L, player.currentPosition)
+        assertEquals(false, queue.reopenFile(480))
     }
 
     @Test fun changingTheLadderCeilingKeepsTheItemButFallbackUsesTheLatestPick() {

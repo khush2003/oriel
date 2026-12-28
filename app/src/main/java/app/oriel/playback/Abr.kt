@@ -12,8 +12,10 @@ import androidx.media3.common.MimeTypes
 import app.oriel.util.VideoCaps
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultAllocator
@@ -68,9 +70,21 @@ class Abr(context: Context, val throughput: Throughput = Throughput()) {
      * or 4K screen gets it either way.
      */
     fun trackSelector(context: Context, preferVp9: Boolean = VideoCaps.hardwareVp9(), hold: () -> Boolean = { false }): DefaultTrackSelector =
-        DefaultTrackSelector(context, RungSelection.Factory(RungSelection.Line(throughput, { pickedAtMs }, hold))).apply {
+        DefaultTrackSelector(context, selectionFactory(hold)).apply {
             if (preferVp9) setParameters(buildUponParameters().setPreferredVideoMimeTypes(MimeTypes.VIDEO_VP9, MimeTypes.VIDEO_H264))
         }
+
+    private fun selectionFactory(hold: () -> Boolean): ExoTrackSelection.Factory {
+        val vod = RungSelection.Factory(RungSelection.Line(throughput, { pickedAtMs }, hold))
+        val live = AdaptiveTrackSelection.Factory()
+        return ExoTrackSelection.Factory { definitions, meter, id, timeline ->
+            // The first live chunk has no known distance from the live edge yet.
+            val i = timeline.getIndexOfPeriod(id.periodUid)
+            val item = if (i == C.INDEX_UNSET) null else timeline.getWindow(timeline.getPeriod(i, Timeline.Period()).windowIndex, Timeline.Window()).mediaItem
+            val factory = if (MediaItems.kind(item) == MediaItems.KIND_HLS) live else vod
+            factory.createTrackSelections(definitions, meter, id, timeline)
+        }
+    }
 
     /** Remembers this network's measured bandwidth for the next session's first pick. */
     fun save(metered: Boolean) {
@@ -120,6 +134,7 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
 
     override fun onTracksSelected(parameters: LoadControl.Parameters, trackGroups: TrackGroupArray, trackSelections: Array<out ExoTrackSelection?>) {
         super.onTracksSelected(parameters, trackGroups, trackSelections)
+        if (parameters.playerId == PlayerId.PRELOAD) return
         targetBytes = calculateTargetBufferBytes(parameters, trackSelections)
         indexed = trackSelections.any { it != null && it.trackGroup.type == C.TRACK_TYPE_VIDEO && it.length() > 1 }
     }

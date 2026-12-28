@@ -63,14 +63,16 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
 
     /** A request goes out; [opened] when its answer begins, or it fails. */
     @Synchronized
-    fun opening() {
+    fun opening(address: String? = null) {
+        if (address != null) reads[address] = clock()
         advance()
         if (waiting + opening == 0) silentMs = 0
         opening++
     }
 
     @Synchronized
-    fun opened(tookMs: Long, answered: Boolean) {
+    fun opened(tookMs: Long, answered: Boolean, address: String? = null) {
+        if (address != null) reads.remove(address)
         advance()
         opening--
         if (!answered) return
@@ -326,14 +328,15 @@ class MeasuredDataSource(
         val fresh = fresh(dataSpec) || dataSpec.uri.scheme == "sabr"
         address = (dataSpec.customData as? Uri ?: dataSpec.uri).toString()
         var answered = false
-        throughput.opening()
+        val timed = address.takeUnless { fresh }
+        throughput.opening(timed)
         try {
             return upstream.open(dataSpec).also {
                 answered = !fresh
                 if (it > 0) throughput.size(dataSpec.uri.toString(), dataSpec.position + it)
             }
         } finally {
-            throughput.opened(SystemClock.elapsedRealtime() - began, answered)
+            throughput.opened(SystemClock.elapsedRealtime() - began, answered, timed)
         }
     }
 

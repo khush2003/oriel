@@ -85,6 +85,8 @@ class QueueController(
     /** The line can't carry the height picked, and less is showing for now; see [Rescue]. */
     val struggling: StateFlow<Boolean> get() = rescue.struggling
 
+    internal fun reopenFile(height: Int) = rescue.reopenFile(height)
+
     fun close() {
         rescue.release()
         saveNow()

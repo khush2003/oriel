@@ -35,6 +35,8 @@ internal class WarmRungs(private val graph: AppGraph, private val cache: CacheDa
     override fun offer(videoId: String, top: Int): RungStreams.Offer? =
         stream(videoId, top)?.takeUnless { it.isSabr }?.let { RungStreams.Offer(it.video?.height ?: return null, it.availableHeights) }
 
+    override fun videoBitrate(videoId: String, height: Int) = stream(videoId, height)?.video?.bitrate
+
     @Synchronized override fun ready(videoId: String, height: Int): Boolean {
         val stream = stream(videoId, height) ?: return false
         return stream.video != null && !stream.isSabr && (!stream.isWarmingUp() || opened.containsKey(stream))
@@ -88,14 +90,18 @@ internal class WarmRungs(private val graph: AppGraph, private val cache: CacheDa
         job.start()
     }
 
+    fun cacheOpening(spec: DataSpec, stream: ResolvedStream, epoch: Int) {
+        CacheWriter(cache.createDataSource(), spec, null) { _, _, newBytes ->
+            // Bytes cached under an earlier URL don't establish readiness of this URL.
+            if (newBytes > 0 && spec.key?.startsWith("v:") == true) synchronized(this) {
+                if (graph.account.epoch == epoch) opened[stream] = true
+            }
+        }.cache()
+    }
+
     private suspend fun read(spec: DataSpec, stream: ResolvedStream, epoch: Int) {
         try {
-            runInterruptible {
-                CacheWriter(cache.createDataSource(), spec, null) { _, _, newBytes ->
-                    // Bytes cached under an earlier URL don't establish readiness of this URL.
-                    if (newBytes > 0 && graph.account.epoch == epoch) synchronized(this) { opened[stream] = true }
-                }.cache()
-            }
+            runInterruptible { cacheOpening(spec, stream, epoch) }
         } catch (_: IOException) {
             // The foreground loader owns retries and refusal handling.
         }
