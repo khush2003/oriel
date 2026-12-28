@@ -14,7 +14,7 @@ Oriel is an Android client, not a hosted service. Start with [SCOPE.md](SCOPE.md
 | UI and feed state | [OrielRoot.kt](../app/src/main/java/app/oriel/ui/OrielRoot.kt), [TabDeck.kt](../app/src/main/java/app/oriel/ui/TabDeck.kt) (the kept tab pages), [AppState.kt](../app/src/main/java/app/oriel/ui/AppState.kt), [FeedModel.kt](../app/src/main/java/app/oriel/ui/screens/FeedModel.kt) | [UI tests](../app/src/test/java/app/oriel/ui/) |
 | Player sheet and watch page | [PlayerHost.kt](../app/src/main/java/app/oriel/ui/player/PlayerHost.kt) (sheet, floating window, gestures), [MiniBar.kt](../app/src/main/java/app/oriel/ui/player/MiniBar.kt) (the collapsed bar), [VideoPlayer.kt](../app/src/main/java/app/oriel/ui/player/VideoPlayer.kt) (controls and their gestures), [ControlBars.kt](../app/src/main/java/app/oriel/ui/player/ControlBars.kt) (their layout), [WatchContent.kt](../app/src/main/java/app/oriel/ui/player/WatchContent.kt), [WatchModel.kt](../app/src/main/java/app/oriel/ui/player/WatchModel.kt), [CommentsModel.kt](../app/src/main/java/app/oriel/ui/player/CommentsModel.kt) (shared with Shorts) | PlayerControlsTest, PlayerGestureTest, MiniPlayerTest, ScreenshotTest |
 | Shared UI | [components](../app/src/main/java/app/oriel/ui/components/) (top bar in Chrome.kt, tab bar in FloatingTabBar.kt, sheets in Sheets.kt and their rows in SheetRows.kt, controls, video cards in FeedCards.kt and their rows in Mosaic.kt), [screens/Scaffold.kt](../app/src/main/java/app/oriel/ui/screens/Scaffold.kt) (page chrome), [theme](../app/src/main/java/app/oriel/ui/theme/), [glass](../app/src/main/java/app/oriel/ui/glass/) (`backdrop/` is vendored), [Adaptive.kt](../app/src/main/java/app/oriel/ui/Adaptive.kt) (tablet layout), [Routes.kt](../app/src/main/java/app/oriel/ui/navigation/Routes.kt) | screenshot tests in [UI tests](../app/src/test/java/app/oriel/ui/) |
-| Media sources | [StreamDataSources.kt](../app/src/main/java/app/oriel/playback/StreamDataSources.kt), [AdaptiveSources.kt](../app/src/main/java/app/oriel/playback/AdaptiveSources.kt) (Auto's HLS ladder), [SabrDataSource.kt](../app/src/main/java/app/oriel/playback/SabrDataSource.kt), [Abr.kt](../app/src/main/java/app/oriel/playback/Abr.kt) (bandwidth, buffering), [WatchReporter.kt](../app/src/main/java/app/oriel/playback/WatchReporter.kt) (history pings) | [playback tests](../app/src/test/java/app/oriel/playback/) |
+| Media sources | [StreamDataSources.kt](../app/src/main/java/app/oriel/playback/StreamDataSources.kt), [AdaptiveSources.kt](../app/src/main/java/app/oriel/playback/AdaptiveSources.kt) (Auto's HLS ladder), [SabrDataSource.kt](../app/src/main/java/app/oriel/playback/SabrDataSource.kt), [Abr.kt](../app/src/main/java/app/oriel/playback/Abr.kt) (bandwidth, buffering), [RungSelection.kt](../app/src/main/java/app/oriel/playback/RungSelection.kt) (Auto's pick of a rung), [RungsMediaSource.kt](../app/src/main/java/app/oriel/playback/RungsMediaSource.kt) (the fixed-quality streams as a ladder), [Rescue.kt](../app/src/main/java/app/oriel/playback/Rescue.kt), [WatchReporter.kt](../app/src/main/java/app/oriel/playback/WatchReporter.kt) (history pings) | [playback tests](../app/src/test/java/app/oriel/playback/); shaped networks in [lab](../app/src/test/java/app/oriel/playback/lab/) |
 | Persistence and account storage | [data](../app/src/main/java/app/oriel/data/) (notification choices in NotificationRules.kt), [Stored.kt](../app/src/main/java/app/oriel/util/Stored.kt), [AtomicJson.kt](../app/src/main/java/app/oriel/util/AtomicJson.kt) | [data tests](../app/src/test/java/app/oriel/data/), [invented storage fixtures](../app/src/test/resources/stored/) |
 | Diagnostics | [CrashLog.kt](../app/src/main/java/app/oriel/util/CrashLog.kt), [Scrubber.kt](../app/src/main/java/app/oriel/util/Scrubber.kt), [ProblemReport.kt](../app/src/main/java/app/oriel/util/ProblemReport.kt) | [util tests](../app/src/test/java/app/oriel/util/) |
 | Verified app updates | [update](../app/src/main/java/app/oriel/update/) | [update tests](../app/src/test/java/app/oriel/update/) |
@@ -43,7 +43,50 @@ anything that failed (a page, a picture, a video in either player) waits on it. 
 reader (`data/Ahead.kt`, `PlayerConnection.warmAhead`) happens only while it says there's room.
 The opening of a video likely to be tapped is loaded by `playback/ReadyVideos.kt`, in the main player's own
 pipeline; the Shorts player is made ahead by `ui/screens/ShortsStandby.kt`.
-Playback byte caches live in `playback/MediaCaches.kt` and stay private. Persisted user data
+Playback byte caches live in `playback/MediaCaches.kt` and stay private.
+
+For on-demand playback, `Throughput` times reads while a transfer is in progress. `RungSelection`
+accounts for request latency, playback speed and bytes already received before changing height.
+With less than five seconds of playout buffered, a higher rung must fit a whole segment into
+the available time. A partially loaded segment can get up to three extra seconds during a dip
+while a complete lower-quality replacement still fits. If HLS requires the same segment again
+at the same quality, the player lets the retry proceed.
+Video reads are tracked per period, including across buffered seeks and playlist transitions,
+so audio cannot hide a stuck segment. Media3 can
+resume a partial transfer at the next byte. Recent fast reads can shorten the 5 s timeout to
+1.2 s on a low-latency link. A timeout restores the full allowance for retries. Live HLS uses
+the normal 8 s client and Media3's live selection rules.
+
+A manual pick sets a target. The player can drop below it to avoid a stall and climb back
+when delivery recovers. On demand, `CeilingTrackSelector` keeps the supported track set stable
+and applies size limits to future segments. Changing the target within the same HLS or indexed
+file ladder keeps queued samples. Explicit SABR and manual picks with high audio quality use
+the file resolver to preserve those preferences.
+
+On both video paths, `Opening` measures how fast the playable buffer grows at the chosen speed.
+At twice the rate playback needs, 0.6 seconds of playout can be enough to start. A shorter
+playout time per segment also allows a one-second start with a smaller margin. At 2× and above,
+manual HLS aims for 2.5 seconds of playout unless the bandwidth budget covers three times
+demand. A switch can require loading the preceding segment at the new quality as well. After
+1.1 seconds of buffer growth the normal 1.5-second threshold is enough. After a sudden
+drop or a lower ceiling, `QuickStart` briefly limits loading ahead at reduced quality to seven
+seconds of playout. Two fast transfers can restore the bandwidth estimate before small
+segments fill the rest of the video at low quality.
+
+Above the HLS ladder or without one, `RungsMediaSource` switches between indexed files at aligned
+segment boundaries. Each height needs its own resolve. A lower H.264 file can join the queue
+if a hardware decoder supports its format. Other codec changes require a new source.
+On unmetered connections without Data Saver, `WarmRungs` can prepare a smaller file alongside
+the opening index. On metered connections and with Data Saver, a measured shortfall can
+still trigger preparation of a suitable file. While buffering, delivery below half the required
+rate can start that resolve after half a second of samples. `Rescue` can request a lower file even after
+a previous video established a fast bandwidth estimate. On marginal connections,
+`Opening` allows up to three extra seconds for the segment or the smaller stream to arrive.
+While a completed segment covers the playhead, the selector can replace the next segment
+without losing the first. For a slow segment already being played, `Rescue` can restart at
+the same position once a lower height is ready. This continues the same viewing.
+SABR and unindexed files play progressively and require a restart to step down. `Refill` controls resumes after a stall.
+Measure any change to these with the playback lab ([QA.md](QA.md#playback-lab)). Persisted user data
 has migration rules in CONTRIBUTING; disposable cached pages use a cache version instead.
 
 Network credentials must stay behind the credential guard. Diagnostics pass through the

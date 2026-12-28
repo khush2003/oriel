@@ -337,8 +337,7 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
         if (!graph.settings.current.prefetching || !graph.connection.steady) return false
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastQuietWarm < if (graph.connection.roomy) ROOMY_WARM_INTERVAL_MS else QUIET_WARM_INTERVAL_MS) return false
-        val playing = PlaybackService.instance.value?.exoPlayer
-        if (playing != null && playing.isPlaying && playing.totalBufferedDuration < 30_000) return false
+        if (PlaybackService.instance.value?.exoPlayer?.needsBandwidth() == true) return false
         lastQuietWarm = now
         return true
     }
@@ -463,10 +462,30 @@ class PlayerConnection(private val context: Context, private val graph: AppGraph
     }
     fun setAudioOnly(enabled: Boolean) = withService { it.queue.setAudioOnly(enabled) }
     fun setHeight(height: Int?) = withService { it.queue.setHeight(height) }
-    fun currentHeight(): Int? = PlaybackService.instance.value?.queue?.height()
+    fun currentHeight(): Int? {
+        val service = PlaybackService.instance.value ?: return null
+        val top = service.queue.streamHeight()
+        val item = service.exoPlayer.currentMediaItem ?: return top
+        if (MediaItems.kind(item) != MediaItems.KIND_AV) return top
+        val showing = videoSize.value.height
+        val quality = graph.settings.streamQuality(graph.network.metered.value)
+        val original = graph.resolver.cached(StreamRequest(item.mediaId, quality, top))
+        return if (showing > 0 && original?.video?.height != showing) showing else top
+    }
 
-    /** Whether what's playing is Auto's HLS ladder, its height moving with the connection. */
-    fun currentAdaptive(): Boolean = MediaItems.kind(PlaybackService.instance.value?.exoPlayer?.currentMediaItem) == MediaItems.KIND_ABR
+    /** Fall back to the rendered dimensions when no matching stream details are cached. */
+    fun currentAdaptive(): Boolean {
+        val player = PlaybackService.instance.value?.exoPlayer ?: return false
+        return when (MediaItems.kind(player.currentMediaItem)) {
+            MediaItems.KIND_ABR -> true
+            MediaItems.KIND_AV -> {
+                val id = player.currentMediaItem?.mediaId ?: return false
+                val stream = graph.resolver.cached(StreamRequest(id, graph.settings.streamQuality(graph.network.metered.value), currentHeight()))
+                stream?.video?.height != videoSize.value.height || videoSize.value.width < videoSize.value.height
+            }
+            else -> false
+        }
+    }
     fun undoSkip() = withService { it.undoSkip() }
     fun retry() = withService { it.retry() }
 

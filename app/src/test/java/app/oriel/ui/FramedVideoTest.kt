@@ -10,6 +10,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.test.utils.FakeClock
 import androidx.media3.test.utils.robolectric.ShadowMediaCodecConfig
+import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.advance
+import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.play
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.playUntilPosition
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.runUntilPlaybackState
 import androidx.test.core.app.ApplicationProvider
@@ -65,17 +67,21 @@ class FramedVideoTest {
         playUntilPosition(player, 0, 500)
         player.seekToNextMediaItem()
         assertNotEquals("the last one's picture isn't the new one's", "b", framed.id)
-        playUntilPosition(player, 1, 500)
+        play(player).untilFirstFrameIsRendered()
         assertEquals("b", framed.id)
     }
 
     @Test
     fun runningOnWhileThePictureIsOff() {
         picture(false)
-        playUntilPosition(player, 1, 500)
+        play(player).untilStartOfMediaItem(1)
+        // With no enabled tracks the fake clock can finish the clip before the decoder restarts.
+        player.pause()
+        advance(player).untilPendingCommandsAreFullyHandled()
+        assertEquals("b", player.currentMediaItem?.mediaId)
         assertNotEquals("b", framed.id)
         picture(true)
-        playUntilPosition(player, 1, 1_500)
+        advance(player).untilFirstFrameIsRendered()
         assertEquals("b", framed.id)
     }
 
