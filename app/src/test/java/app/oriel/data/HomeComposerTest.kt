@@ -27,7 +27,9 @@ import org.robolectric.annotation.Config
 class HomeComposerTest {
     private val library get() = ApplicationProvider.getApplicationContext<OrielApp>().graph.library
 
-    private fun video(id: String) = """{"videoRenderer":{"videoId":"${id.padEnd(11, '0')}","title":{"simpleText":"Fixture $id"}}}"""
+    private fun videoId(id: String) = id.padEnd(11, '0')
+
+    private fun video(id: String) = """{"videoRenderer":{"videoId":"${videoId(id)}","title":{"simpleText":"Fixture $id"}}}"""
 
     private fun rail(title: String, ids: List<String>) =
         """{"itemSectionRenderer":{"contents":[{"shelfRenderer":{"title":{"simpleText":"$title"},"content":{"horizontalListRenderer":{"items":[${ids.joinToString(",", transform = ::video)}]}}}}]}}"""
@@ -50,19 +52,20 @@ class HomeComposerTest {
         val home = composer { browse(rail("New", List(8) { "a$it" }), rail("Popular", List(8) { "b$it" })) }
         val feed = home.topic(Topic.MUSIC)
         assertTrue("no rails", feed.shelves.none { it.kind == ShelfKind.CAROUSEL })
-        assertEquals(listOf("a0", "b0", "a1", "b1"), feed.items.take(4).map { it.id.trimEnd('0').padEnd(2, '0') })
+        assertEquals(listOf("a0", "b0", "a1", "b1").map(::videoId), feed.items.take(4).map { it.id })
         assertEquals(16, feed.items.size)
         assertNotNull("and it goes on", feed.continuation)
     }
 
     @Test fun aBareTopicIsFilledOutBySearching() = runBlocking {
         val home = composer { path -> if (path.endsWith("search")) found("s1", "s2") else browse() }
-        assertEquals(2, home.topic(Topic.GAMING).items.size)
+        assertEquals(listOf("s1", "s2").map(::videoId), home.topic(Topic.GAMING).items.map { it.id })
     }
 
     @Test fun aChipWithNoPageIsSearchedFor() = runBlocking {
         val home = composer { path -> if (path.endsWith("search")) found("s1") else "{}" }
-        assertEquals(1, home.filter(Chip("Jazz", "stale-token")).items.size)
-        assertEquals(1, home.filter(Chip("Jazz", null)).items.size)
+        for (token in listOf("stale-token", null)) {
+            assertEquals(videoId("s1"), home.filter(Chip("Jazz", token)).items.single().id)
+        }
     }
 }

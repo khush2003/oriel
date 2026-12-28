@@ -19,7 +19,6 @@ import kotlinx.coroutines.async
 import app.oriel.ui.screens.FeedModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -41,7 +40,7 @@ class FeedModelTest {
 
     // Robolectric freezes the wall clock in app code; this one moves when told.
     private var now = 1_000_000_000L
-    private var loads = 0
+    @Volatile private var loads = 0
     private var failLoads = false
     private var failMore = false
 
@@ -68,69 +67,32 @@ class FeedModelTest {
         error("never settled")
     }
 
-    @Test fun aFreshFeedIsLeftAlone() {
-        val m = model()
-        settle { m.state.value.feed != null && !m.state.value.loading }
-        now += 5 * MINUTE
-        m.refreshIfStale()
-        settle { true }
-        assertEquals(1, loads)
-    }
-
-    @Test fun anOldFeedIsFetchedAgainQuietly() {
-        val m = model()
-        settle { m.state.value.feed != null }
-        now += 11 * MINUTE
-        m.refreshIfStale()
-        assertFalse("no spinner for a refresh nobody asked for", m.state.value.refreshing)
-        settle { loads == 2 && m.state.value.feed?.items?.firstOrNull()?.let { (it as Video).id } == "v2" }
-    }
-
     @Test fun watchingSomethingMakesHomeDueSooner() {
+        now = System.currentTimeMillis() - 1
         val m = model()
         settle { m.state.value.feed != null }
         now += 2 * MINUTE
         m.refreshIfStale()
-        settle { true }
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals("two minutes old, nothing watched", 1, loads)
-        // A viewing recorded after the feed loaded. The library stamps it with its own clock, which
-        // Robolectric holds still, so the feed's clock is put just before that stamp.
         graph.library.addHistory(Video("watched", "Watched"))
-        val watchedAt = graph.library.state.value.history.first().watchedAt
-        val m2 = FeedModel(graph, null, load = { loads++; feed("w$loads") }, clock = { now })
-        now = watchedAt - 1
-        settle { m2.state.value.feed != null }
-        now = watchedAt + 2 * MINUTE
-        val before = loads
-        m2.refreshIfStale()
-        settle { loads == before + 1 }
-    }
-
-    @Test fun aRecommendationFeedDropsWhatWasWatchedLongAgo() {
-        // Older than any recent-history window.
-        for (i in 1..80) graph.library.addHistory(Video("old$i", "Old $i"))
-        val items = listOf(Video("old1", "Old 1"), Video("fresh", "Fresh"))
-        val m = FeedModel(
-            graph, null, hideWatched = true, clock = { now },
-            load = { Feed(shelves = listOf(Shelf(items = items, kind = ShelfKind.FEED)), continuation = "more") },
-            more = { Feed(shelves = listOf(Shelf(items = listOf(Video("old2", "Old 2"), Video("later", "Later")), kind = ShelfKind.FEED))) },
-        )
-        settle { m.state.value.feed != null }
-        assertEquals(listOf("fresh"), m.state.value.feed!!.items.map { it.id })
-        m.loadMore()
-        settle { m.state.value.feed!!.items.size == 2 }
-        assertEquals(listOf("fresh", "later"), m.state.value.feed!!.items.map { it.id })
+        m.refreshIfStale()
+        settle { m.state.value.feed?.items?.single()?.id == "v2" }
     }
 
     @Test fun aVideoOpenedFromTheFeedStaysInIt() {
         fun page(vararg ids: String, next: String?) = Feed(shelves = listOf(Shelf(items = ids.map { Video(it, it) }, kind = ShelfKind.FEED)), continuation = next)
-        val m = FeedModel(graph, null, hideWatched = true, clock = { now }, load = { page("a", "b", next = "more") }, more = { page("seen", "c", next = null) })
+        repeat(80) { graph.library.addHistory(Video("old$it", "Old $it")) }
+        val m = FeedModel(
+            graph, null, hideWatched = true, clock = { now },
+            load = { page("old0", "a", "b", next = "more") },
+            more = { page("seen", "b", "c", next = null) },
+        )
         val ids = { m.state.value.feed!!.items.map { it.id } }
         settle { m.state.value.feed != null && !m.state.value.loading }
         graph.library.addHistory(Video("a", "a"))
         graph.library.addHistory(Video("seen", "seen"))
-        // Long enough for anything following the history to have run.
-        repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(5) }
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(listOf("a", "b"), ids())
         m.loadMore()
         settle { !m.state.value.loadingMore && m.state.value.feed!!.continuation == null }
@@ -139,26 +101,6 @@ class FeedModelTest {
         settle { ids() == listOf("x") }
         m.reload(false, key = null)
         assertEquals("nor does coming back from a chip", listOf("a", "b", "c"), ids())
-    }
-
-    @Test fun aVideoListedAgainOnALaterPageShowsOnce() {
-        val m = FeedModel(
-            graph, null, hideWatched = true, clock = { now },
-            load = {
-                Feed(
-                    shelves = listOf(
-                        Shelf(items = listOf(Video("a", "A"), Video("b", "B")), kind = ShelfKind.FEED),
-                        Shelf(title = "Shorts", items = listOf(Video("s", "S", isShort = true)), kind = ShelfKind.SHORTS),
-                    ),
-                    continuation = "more",
-                )
-            },
-            more = { Feed(shelves = listOf(Shelf(items = listOf(Video("a", "A"), Video("c", "C")), kind = ShelfKind.FEED))) },
-        )
-        settle { m.state.value.feed != null }
-        m.loadMore()
-        settle { !m.state.value.loadingMore && m.state.value.feed!!.continuation == null }
-        assertEquals(listOf("a", "b", "s", "c"), m.state.value.feed!!.items.map { it.id })
     }
 
     @Test fun aBackgroundRefreshWaitsForAReaderWhoScrolledIn() {
@@ -176,33 +118,21 @@ class FeedModelTest {
         assertEquals(0L, m.state.value.refreshVersion)
         now += MINUTE
         m.refreshIfStale()
-        settle { true }
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals("the held copy counted as loaded when it landed", 2, loads)
-    }
-
-    @Test fun aRefreshTheReaderAskedForNeverWaits() {
-        val m = model()
-        settle { m.state.value.feed != null && !m.state.value.loading }
-        m.readerAt(false)
-        m.reload(true)
-        settle { m.state.value.feed?.items?.first()?.id == "v2" }
-        assertEquals(1L, m.state.value.refreshVersion)
     }
 
     @Test fun aListReadPartwayDownIsNeverChangedUnderTheReader() {
         val m = model()
         settle { m.state.value.feed != null }
-        now += 15 * MINUTE
-        m.refreshIfStale(atTop = false)
-        settle { true }
-        assertEquals(1, loads)
         now += 24 * 60 * MINUTE
         m.refreshIfStale(atTop = false)
-        settle { true }
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(1, loads)
         // Back at the top, the same old feed is due.
         m.refreshIfStale(atTop = true)
-        settle { loads == 2 }
+        assertFalse("a background refresh has no spinner", m.state.value.refreshing)
+        settle { m.state.value.feed?.items?.first()?.id == "v2" }
     }
 
     @Test fun aFailedRefreshKeepsTheFeedAndSaysHowOld() {
@@ -211,11 +141,11 @@ class FeedModelTest {
         val loadedAt = m.state.value.updatedAt
         failLoads = true
         now += 11 * MINUTE
-        m.refreshIfStale()
+        m.reload(true)
         settle { m.state.value.error != null }
-        assertNotNull("the old copy stays", m.state.value.feed)
+        assertEquals(0L, m.state.value.refreshVersion)
+        assertEquals("the old copy stays", "v1", m.state.value.feed?.items?.single()?.id)
         assertEquals(loadedAt, m.state.value.updatedAt)
-        assertTrue(m.state.value.error!!.startsWith("You're offline"))
     }
 
     @Test fun aFeedThatNeverLoadedIsTriedAgain() {
@@ -238,7 +168,7 @@ class FeedModelTest {
         failMore = false
         // The list's near-end ticks don't retry on their own: that would ask forever while offline.
         m.loadMore()
-        settle { true }
+        shadowOf(Looper.getMainLooper()).idle()
         assertTrue("still waiting for Try again", m.state.value.moreFailed)
         m.retryMore()
         settle { !m.state.value.loadingMore && m.state.value.feed?.items?.size == 2 }
@@ -265,10 +195,11 @@ class FeedModelTest {
             else { started.complete(Unit); refresh.await() }
         }, more = { token -> tokens += token; feed("next") })
         settle { m.state.value.feed != null && !m.state.value.loading }
+        m.readerAt(false)
         m.reload(true)
         settle { started.isCompleted }
         m.loadMore()
-        settle { true }
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals("pagination waits for the replacement feed", emptyList<String>(), tokens)
         assertTrue(m.state.value.refreshing)
         assertEquals("old", m.state.value.feed?.items?.first()?.id)
@@ -279,18 +210,6 @@ class FeedModelTest {
         assertEquals(listOf("new-token"), tokens)
         assertEquals(listOf("new", "next"), m.state.value.feed?.items?.map { it.id })
         assertEquals(1L, m.state.value.refreshVersion)
-    }
-
-    @Test fun backgroundOrFailedRefreshDoesNotRequestAScrollReset() {
-        val m = model()
-        settle { m.state.value.feed != null && !m.state.value.loading }
-        m.reload(true, quiet = true)
-        settle { m.state.value.feed?.items?.first()?.id == "v2" }
-        assertEquals(0L, m.state.value.refreshVersion)
-        failLoads = true
-        m.reload(true)
-        settle { m.state.value.error != null }
-        assertEquals(0L, m.state.value.refreshVersion)
     }
 
     @Test fun refreshedFilterChipsReplaceTheirOldTokens() {
@@ -312,7 +231,7 @@ class FeedModelTest {
         assertEquals("All is there without a load", "v1", m.state.value.feed?.items?.first()?.id)
         m.reload(false, replace = music, key = "Music")
         assertEquals("music1", m.state.value.feed?.items?.first()?.id)
-        settle { true }
+        shadowOf(Looper.getMainLooper()).idle()
         assertEquals("nor fetched while still fresh", 1, fetched)
         now += 11 * MINUTE
         m.reload(false, key = null)

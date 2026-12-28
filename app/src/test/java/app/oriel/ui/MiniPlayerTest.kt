@@ -8,9 +8,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,6 +19,7 @@ import app.oriel.core.model.Feed
 import app.oriel.data.MiniPlayer
 import app.oriel.data.ThemeMode
 import app.oriel.playback.PlayerConnection
+import app.oriel.ui.navigation.SearchRoute
 import app.oriel.ui.theme.OrielTheme
 import com.github.takahirom.roborazzi.captureRoboImage
 import java.util.concurrent.TimeUnit
@@ -27,6 +28,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -46,7 +48,7 @@ class MiniPlayerTest {
     private val density = 2f
 
     private fun settle(rounds: Int = 16) = repeat(rounds) {
-        Thread.sleep(20)
+        waitForArtwork(20)
         ShadowLooper.idleMainLooper(120, TimeUnit.MILLISECONDS)
         rule.mainClock.advanceTimeBy(120)
     }
@@ -100,18 +102,12 @@ class MiniPlayerTest {
     }
 
     private fun scrollDown() {
+        rule.awaitFeedCard(Fixtures.videos[4].title)
         drag(Offset(dp(200f), dp(600f)), Offset(0f, -dp(300f)), 12)
         lift()
     }
 
-    @Test fun standsOnTheTabBar() {
-        start()
-        capture("80_mini_bar")
-        val bar = bounds("Now playing")
-        assertEquals("8dp over the tab bar", dp(8f), bounds("Home").top - dp(6f) - bar.bottom, dp(1f))
-    }
-
-    @Test fun light() {
+    @Category(ScreenshotOnly::class) @Test fun light() {
         start(ThemeMode.LIGHT)
         capture("81_mini_bar_light")
         scrollDown()
@@ -120,7 +116,10 @@ class MiniPlayerTest {
 
     @Test fun scrollingDownFoldsItIntoTheDockAndATapBringsTheTabsBack() {
         start()
+        capture("80_mini_bar")
         val open = bounds("Now playing")
+        assertTrue("the player clears the tabs", open.bottom <= bounds("Home").top)
+        rule.awaitFeedCard(Fixtures.videos[4].title)
         drag(Offset(dp(200f), dp(600f)), Offset(0f, -dp(300f)), 12)
         rule.onRoot().performTouchInput { up() }
         capture("82a_mini_bar_folding")
@@ -142,22 +141,6 @@ class MiniPlayerTest {
         rule.onRoot().performTouchInput { down(bounds("Now playing").center); up() }
         settle()
         assertEquals(1f, state.sheet.progress.value, 0.001f)
-        rule.runOnUiThread { state.sheet.collapse() }
-        settle()
-        assertEquals("and back on the dock", 0f, state.sheet.progress.value, 0.001f)
-        capture("84_mini_bar_after_collapse")
-    }
-
-    @Test fun theWatchPageIsKeptMadeBehindTheBar() {
-        start()
-        rule.runOnUiThread { state.sheet.expand() }
-        settle()
-        rule.runOnUiThread { state.sheet.collapse() }
-        settle()
-        rule.runOnUiThread { state.sheet.expand() }
-        // Built afresh, what to watch next would still be a few frames off.
-        frames(32)
-        rule.onNodeWithText("Next").assertExists()
     }
 
     @Test fun aSwipeUpOpensIt() {
@@ -168,15 +151,11 @@ class MiniPlayerTest {
         assertEquals(1f, state.sheet.progress.value, 0.001f)
     }
 
-    @Test fun aNudgeDownSpringsBack() {
+    @Test fun pullingDownStopsPlaybackOnlyPastTheThreshold() {
         start()
         drag(bounds("Now playing").center, Offset(0f, dp(24f)), 24, 32)
         lift()
         assertEquals("not put away", 0, state.connection.stopRequests)
-    }
-
-    @Test fun pulledDownItStops() {
-        start()
         drag(bounds("Now playing").center, Offset(0f, dp(60f)), 24, 32)
         lift()
         assertEquals("put away", 1, state.connection.stopRequests)
@@ -185,11 +164,13 @@ class MiniPlayerTest {
     @Test fun searchOpensFromTheFoldedBar() {
         start()
         scrollDown()
-        rule.runOnUiThread { state.openSearch() }
+        assertEquals(1f, state.dock.fold.value, 0.01f)
+        rule.onRoot().performTouchInput { down(bounds("Search").center); up() }
         frames(160)
         capture("86_search_from_folded")
         settle()
         assertEquals(0f, state.dock.fold.value, 0.01f)
+        assertTrue(state.nav.currentBackStackEntry!!.destination.hasRoute(SearchRoute::class))
         capture("87_search_with_mini_bar")
     }
 }

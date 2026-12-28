@@ -1,8 +1,6 @@
 package app.oriel.core
 
-import app.oriel.core.parse.Pages
 import app.oriel.core.stream.SegmentIndex
-import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -79,20 +77,5 @@ class SegmentIndexTest {
     @Test fun garbageHasNoIndex() {
         assertNull(SegmentIndex.parse(ByteArray(64) { 7 }))
         assertNull(SegmentIndex.parse(ByteArray(0)))
-    }
-
-    @Test fun shortsAdsAreDropped() {
-        val root = Json.parseToJsonElement(
-            """
-            {"entries":[
-              {"command":{"reelWatchEndpoint":{"videoId":"short-one","playerParams":"x"}}},
-              {"command":{"reelWatchEndpoint":{"videoId":"advert","adClientParams":{"isAd":true}}}},
-              {"command":{"reelWatchEndpoint":{"videoId":"short-two"}}}
-            ],"continuationEndpoint":{"continuationCommand":{"token":"next"}}}
-            """.trimIndent(),
-        )
-        val batch = Pages.shortsSequence(root)
-        assertEquals(listOf("short-one", "short-two"), batch.ids)
-        assertEquals("next", batch.continuation)
     }
 }

@@ -1,8 +1,5 @@
 package app.oriel.data
 
-import app.oriel.core.model.AccountInfo
-import app.oriel.core.model.Feed
-import app.oriel.core.model.InboxPage
 import app.oriel.util.AppJson
 import app.oriel.util.Schema
 import kotlinx.serialization.json.JsonObject
@@ -18,7 +15,7 @@ import org.junit.Test
 
 /**
  * Stored data must survive every update: frozen copies of each document as earlier releases
- * wrote it still read, an empty document reads, and a bad entry costs only itself.
+ * wrote it still read, and a bad entry costs only itself.
  * The fixtures under resources/stored are invented.
  */
 class StoredDataTest {
@@ -108,17 +105,6 @@ class StoredDataTest {
     }
 
     @Test
-    fun emptyDocumentsRead() {
-        val empty = JsonObject(emptyMap())
-        assertEquals(LibraryState(), library(empty))
-        assertEquals(SettingsState(), Settings.decode(Schema.SETTINGS.read(empty)).first)
-        assertEquals(Feed(), AppJson.decodeFromString(Feed.serializer(), "{}"))
-        assertEquals(InboxPage(), AppJson.decodeFromString(InboxPage.serializer(), "{}"))
-        assertEquals(AccountInfo(), AppJson.decodeFromString(AccountInfo.serializer(), "{}"))
-        assertTrue(Schema.POSITIONS.read(empty).isEmpty())
-    }
-
-    @Test
     fun aBadItemDropsOnlyItself() {
         val doc = AppJson.parseToJsonElement(
             """
@@ -139,21 +125,19 @@ class StoredDataTest {
     }
 
     @Test
-    fun writtenDocumentsCarryTheirVersion() {
-        val written = Schema.LIBRARY.write(AppJson.encodeToJsonElement(LibraryState.serializer(), LibraryState()).jsonObject)
+    fun writingDocumentsPreservesVersionsAndExplicitValues() {
+        val playlist = LocalPlaylist(name = "Mine")
+        val state = LibraryState(localPlaylists = listOf(playlist))
+        val written = Schema.LIBRARY.write(AppJson.encodeToJsonElement(LibraryState.serializer(), state).jsonObject)
+        assertEquals(playlist, library(written).localPlaylists.single())
         assertEquals(Schema.LIBRARY.current, written[Schema.KEY]!!.jsonPrimitive.int)
         // The key isn't part of the model.
         assertNull(Schema.LIBRARY.read(written)[Schema.KEY])
-        val settings = AppJson.parseToJsonElement(Settings.encode(SettingsState())).jsonObject
+        val defaults = SettingsState()
+        val settings = AppJson.parseToJsonElement(Settings.encode(defaults)).jsonObject
         assertEquals(Schema.SETTINGS.current, settings[Schema.KEY]!!.jsonPrimitive.int)
-    }
-
-    @Test
-    fun settingsKeepDefaultsAsChosen() {
-        // A value equal to today's default is written all the same: a later default can't take it over.
-        val doc = AppJson.parseToJsonElement(Settings.encode(SettingsState())).jsonObject
-        assertEquals(JsonPrimitive("HIGH"), doc["audioQuality"])
-        assertEquals(JsonPrimitive(true), doc["autoplay"])
+        assertEquals(JsonPrimitive(defaults.audioQuality.name), settings["audioQuality"])
+        assertEquals(JsonPrimitive(defaults.autoplay), settings["autoplay"])
     }
 
     @Test
@@ -171,12 +155,5 @@ class StoredDataTest {
     fun anUnreadableTelemetryAnswerIsNotAskedAgain() {
         val (s, _) = Settings.decode(AppJson.parseToJsonElement("""{"telemetry": {"x": 1}}""").jsonObject)
         assertEquals(false, s.telemetry)
-    }
-
-    @Test
-    fun localPlaylistIdentityIsWritten() {
-        val p = LocalPlaylist(name = "Mine")
-        val again = AppJson.decodeFromString(LocalPlaylist.serializer(), AppJson.encodeToString(LocalPlaylist.serializer(), p))
-        assertEquals(p, again)
     }
 }

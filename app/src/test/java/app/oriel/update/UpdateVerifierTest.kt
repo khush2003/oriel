@@ -1,28 +1,16 @@
 package app.oriel.update
 
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/**
- * The decision on a downloaded APK. Reading a real archive's certificates needs PackageManager
- * on a device, so the identities come from a fake [PackageInspector], the seam the app reads them through.
- */
 class UpdateVerifierTest {
     private val ours = setOf("1f".repeat(32))
     private val installed = ApkIdentity("app.oriel", 18, ours)
     private val good = ApkIdentity("app.oriel", 19, ours)
     private val sha = "ab".repeat(32)
 
-    private class FakeInspector(val installed: ApkIdentity?, val archive: ApkIdentity?) : PackageInspector {
-        override fun installed() = installed
-        override fun archive(file: File) = archive
-    }
-
-    private fun decide(archive: ApkIdentity?, expected: String? = sha, actual: String = sha, mine: ApkIdentity? = installed): Verdict {
-        val pm = FakeInspector(mine, archive)
-        return UpdateVerifier.decide(expected, actual, pm.archive(File("update.apk")), pm.installed())
-    }
+    private fun decide(archive: ApkIdentity?, expected: String? = sha, actual: String = sha, mine: ApkIdentity? = installed) =
+        UpdateVerifier.decide(expected, actual, archive, mine)
 
     @Test fun aMatchingUpdatePasses() {
         assertEquals(Verdict.OK, decide(good))

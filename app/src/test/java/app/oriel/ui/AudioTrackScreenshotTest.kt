@@ -35,6 +35,7 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -52,7 +53,7 @@ class AudioTrackScreenshotTest {
 
     private fun settle() {
         repeat(20) {
-            Thread.sleep(25)
+            waitForArtwork(25)
             ShadowLooper.idleMainLooper()
             rule.mainClock.advanceTimeBy(120)
         }
@@ -111,5 +112,5 @@ class AudioTrackScreenshotTest {
     }
 
     @Test fun audioTracksDark() = shoot(ThemeMode.DARK, "85_audio_dark")
-    @Test fun audioTracksLight() = shoot(ThemeMode.LIGHT, "86_audio_light")
+    @Category(ScreenshotOnly::class) @Test fun audioTracksLight() = shoot(ThemeMode.LIGHT, "86_audio_light")
 }

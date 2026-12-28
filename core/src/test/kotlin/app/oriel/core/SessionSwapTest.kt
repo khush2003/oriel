@@ -35,7 +35,7 @@ class SessionSwapTest {
     private val a = Session("SAPISID=fakeA; PREF=hl=en", "fake-channel-a", "fake-visitor-a")
     private val b = Session("SAPISID=fakeB; PREF=hl=en", "fake-channel-b", "fake-visitor-b")
 
-    private fun client(seen: MutableList<Seen>, reply: () -> String = { "{}" }, hold: CountDownLatch? = null) = OkHttpClient.Builder().addInterceptor { chain ->
+    private fun client(seen: MutableList<Seen>, reply: () -> String = { "{}" }) = OkHttpClient.Builder().addInterceptor { chain ->
         val body = Buffer().also { chain.request().body!!.writeTo(it) }.readUtf8()
         val context = Json.parseToJsonElement(body).jsonObject["context"]!!.jsonObject
         seen += Seen(
@@ -43,7 +43,6 @@ class SessionSwapTest {
             context["user"]?.jsonObject?.get("onBehalfOfUser")?.jsonPrimitive?.content,
             context["client"]?.jsonObject?.get("visitorData")?.jsonPrimitive?.content,
         )
-        hold?.await(5, TimeUnit.SECONDS)
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
             .body(reply().toResponseBody("application/json".toMediaType())).build()
     }.build()
@@ -63,12 +62,17 @@ class SessionSwapTest {
 
     @Test fun anAnswerToTheLastSessionDoesntGiveItsVisitorToTheNext() = runBlocking {
         val seen = Collections.synchronizedList(ArrayList<Seen>())
+        val started = CountDownLatch(1)
         val hold = CountDownLatch(1)
-        val yt = YouTube(client(seen, reply = { """{"responseContext":{"visitorData":"fake-visitor-of-a"}}""" }, hold = hold))
+        val yt = YouTube(client(seen) {
+            started.countDown()
+            check(hold.await(5, TimeUnit.SECONDS))
+            """{"responseContext":{"visitorData":"fake-visitor-of-a"}}"""
+        })
         // Signed in as A with no visitor id yet: the answer would bring one.
         yt.setSession(a.cookie, a.channel, null)
-        val call = async(Dispatchers.IO) { runCatching { yt.browse("FEfake", fresh = true) } }
-        while (seen.isEmpty()) Thread.sleep(5)
+        val call = async(Dispatchers.IO) { yt.browse("FEfake", fresh = true) }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
         yt.setSession(b.cookie, b.channel, null)
         hold.countDown()
         call.await()

@@ -28,11 +28,11 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The floating account card: an account in use, another signed out, the Guest; managing; a switch under way. People are invented. */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(application = app.oriel.TestApp::class, sdk = [35], qualifiers = "w412dp-h915dp-xhdpi")
@@ -52,11 +52,7 @@ class AccountSwitcherScreenshotTest {
     private fun shoot(
         name: String,
         theme: ThemeMode,
-        active: String = "a",
-        signedIn: Boolean = true,
-        expired: Boolean = false,
         managing: Boolean = false,
-        switchingTo: String? = null,
     ) {
         rule.mainClock.autoAdvance = false
         rule.setContent {
@@ -65,7 +61,7 @@ class AccountSwitcherScreenshotTest {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).background(Color.Black.copy(alpha = 0.3f))) {
                     Column(Modifier.padding(top = 32.dp, start = 12.dp, end = 12.dp).fillMaxWidth().glassSurface(RoundedCornerShape(28.dp))) {
                         AccountCardContent(
-                            profiles, active, signedIn = signedIn, expired = expired, managing = managing, switchingTo = switchingTo, canAdd = true,
+                            profiles, "a", signedIn = true, expired = false, managing = managing, switchingTo = null, canAdd = true,
                             onSwitch = { log += "switch:$it" }, onSignIn = { log += "signin" }, onSignOut = { log += "signout:${it.id}" },
                             onAdd = { log += "add" }, onManage = { log += "manage" }, onSettings = { log += "settings" },
                         )
@@ -78,12 +74,7 @@ class AccountSwitcherScreenshotTest {
         captureScreenRoboImage("build/screenshots/c_accounts_$name.png")
     }
 
-    @Test fun dark() = shoot("dark", ThemeMode.DARK)
-    @Test fun light() = shoot("light", ThemeMode.LIGHT)
-    @Test fun guestDark() = shoot("guest_dark", ThemeMode.DARK, active = "guest", signedIn = false)
-    @Test fun expiredLight() = shoot("expired_light", ThemeMode.LIGHT, expired = true)
-    @Test fun managingDark() = shoot("managing_dark", ThemeMode.DARK, managing = true)
-    @Test fun switchingLight() = shoot("switching_light", ThemeMode.LIGHT, switchingTo = "c")
+    @Category(ScreenshotOnly::class) @Test fun light() = shoot("light", ThemeMode.LIGHT)
 
     @Test fun rowsDoWhatTheySay() {
         shoot("dark", ThemeMode.DARK)

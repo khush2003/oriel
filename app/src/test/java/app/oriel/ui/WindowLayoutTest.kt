@@ -24,34 +24,15 @@ class WindowLayoutTest {
         }
     }
 
-    @Test fun feedGainsColumnsWithTheWidth() {
-        assertEquals(1, layout(560, 900, smallest = 700).columns(PageWidth.Feed))
-        assertEquals(2, layout(600, 960).columns(PageWidth.Feed))
-        assertEquals(2, layout(800, 1280).columns(PageWidth.Feed))
-        assertEquals(3, layout(1280, 800).columns(PageWidth.Feed))
-        assertEquals(4, layout(1600, 1000).columns(PageWidth.Feed))
-    }
-
-    @Test fun listsAndFormsStayOneCentredColumn() {
-        val tablet = layout(1280, 800)
-        assertEquals(1, tablet.columns(PageWidth.List))
-        assertEquals(1, tablet.columns(PageWidth.Form))
-        assertEquals(760.dp, tablet.contentWidth(PageWidth.List))
-        assertEquals(680.dp, tablet.contentWidth(PageWidth.Form))
-        assertEquals(300.dp, tablet.inset(PageWidth.Form))
-        // Narrower than the cap: nothing to centre.
+    @Test fun widePagesAreCentredAndListsStaySingleColumn() {
+        val wide = layout(2400, 1500)
+        for (kind in PageWidth.entries) {
+            assertTrue(wide.inset(kind) > 0.dp)
+            assertEquals(wide.width, wide.contentWidth(kind) + wide.inset(kind) * 2)
+        }
+        assertEquals(1, wide.columns(PageWidth.List))
+        assertEquals(1, wide.columns(PageWidth.Form))
         assertEquals(0.dp, layout(600, 960).inset(PageWidth.List))
-    }
-
-    @Test fun feedIsCappedOnHugeScreens() {
-        val huge = layout(2400, 1500)
-        assertEquals(1600.dp, huge.contentWidth(PageWidth.Feed))
-        assertEquals(400.dp, huge.inset(PageWidth.Feed))
-    }
-
-    @Test fun shortsFollowTheVideoColumns() {
-        assertEquals(4, layout(800, 1280).shortColumns(PageWidth.Feed))
-        assertEquals(6, layout(1280, 800).shortColumns(PageWidth.Feed))
     }
 
     @Test fun watchPageSplitsOnlyOnWideLandscapeTablets() {

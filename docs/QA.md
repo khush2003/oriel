@@ -66,15 +66,15 @@ link targets, documented script entry points and the targeted test-class paths; 
 prove the prose stays accurate or that every Gradle command works. Always run `scripts/verify.sh`
 before handoff, even if a targeted test passes. None of these commands enable live tests.
 
-Live tests and probes are opt-in Gradle properties:
+Optional test runs use these Gradle properties.
 
 | Property | Effect |
 | --- | --- |
-| `-Plive=true` | Runs the tests that talk to YouTube (`*LiveTest`, `LiveAppTest`, `AdaptivePlaybackTest`, `PlaybackQualityTest`, `SabrPlaybackTest`). |
-| `-Pprobe=true` | With `-Plive=true`, runs the `*ProbeTest` classes, which print measurements and assert nothing. |
-| `-Pids=a,b` | The video IDs those tests play. |
+| `-Plive=true` | Runs the tests that talk to YouTube in both modules. |
+| `-Proborazzi.test.record=true` | Includes manual screenshot captures. Behaviour checks and the shared component image comparisons run by default. |
+| `-Pids=a,b` | The video IDs the live playback tests play. |
 | `-Plink=URL` | The link `LiveAppTest.sharedLink` opens. |
-| `-Pframes=true` | Runs the frame-strip captures (`LiquidMotionStripTest`, `LiquidAppStripTest`). |
+| `-Pframes=true` | Runs the gesture profiling in `FrameCostTest`. |
 | `-Precord=true` | Replaces the reference images in `app/src/test/screenshots/`, which `ComponentsScreenshotTest` otherwise compares its renders with. |
 
 ## Device smoke test

@@ -7,22 +7,23 @@ import app.oriel.core.YouTube
 import app.oriel.data.Connection.State
 import app.oriel.util.NetworkMonitor
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,54 +49,37 @@ class ConnectionTest {
 
     @After fun stop() = scope.cancel()
 
-    private suspend fun fail() { up = false; runCatching { yt.browse("FEfake", fresh = true) } }
-
-    @Test fun aFailedPageIsAskedForAgainOnceYouTubeAnswers() = runBlocking {
+    @Test fun pageAndPictureRetriesWaitForRecovery() = runBlocking {
+        up = false
         connection.start()
-        fail()
-        withTimeout(2_000) { connection.state.first { it == State.RECONNECTING } }
-        val again = async(Dispatchers.Default) { connection.resumed() }
-        assertNull("not while it's still down", withTimeoutOrNull(300) { again.await() })
+        assertTrue(runCatching { yt.browse("FEfake", fresh = true) }.isFailure)
+        withTimeout(5_000) { connection.state.first { it == State.RECONNECTING } }
+        val page = async { connection.resumed() }
+        val picture = async { connection.pictureAgain(0) }
+        delay(2_500)
+        assertFalse(page.isCompleted)
+        assertFalse(picture.isCompleted)
         up = true
-        withTimeout(10_000) { again.await() }
+        withTimeout(10_000) {
+            page.await()
+            picture.await()
+        }
         assertTrue(connection.state.value == State.ONLINE)
     }
 
-    @Test fun nothingIsTriedWhileTheAppIsAway() = runBlocking {
-        connection.start()
-        connection.onShown(false)
-        fail()
-        // The start's own look at the picture host is through by then.
-        Thread.sleep(300)
-        val before = asked.get()
-        Thread.sleep(2_500)
-        assertTrue("asked ${asked.get() - before} times", asked.get() == before)
-    }
-
-    @Test fun playbackIsWaitedForEvenWithTheAppAway() = runBlocking {
-        connection.start()
+    @Test fun inTheBackgroundOnlyPlaybackRestartsProbes() = runBlocking {
         connection.onShown(false)
         up = false
-        assertFalse(connection.reaches())
-        val back = async(Dispatchers.Default) { connection.reached() }
-        assertNull("not while it's still down", withTimeoutOrNull(300) { back.await() })
-        up = true
-        withTimeout(10_000) { back.await() }
-        assertTrue(connection.reaches())
-    }
-
-    @Test fun aLostPictureWaitsForYouTubeToAnswer() = runBlocking {
         connection.start()
-        fail()
-        val again = async(Dispatchers.Default) { connection.pictureAgain(0) }
-        assertNull("not while it's still down", withTimeoutOrNull(2_500) { again.await() })
-        up = true
-        withTimeout(10_000) { again.await() }
-    }
+        withTimeout(5_000) { connection.state.first { it == State.RECONNECTING } }
+        val before = asked.get()
+        delay(2_500)
+        assertEquals("no background probes", before, asked.get())
 
-    @Test fun aFailureThatWasntTheConnectionsWaits() = runBlocking {
-        connection.start()
-        yt.browse("FEfake", fresh = true)
-        assertNull(withTimeoutOrNull(600) { connection.resumed() })
+        val playback = async(start = CoroutineStart.UNDISPATCHED) { connection.reached() }
+        assertFalse(playback.isCompleted)
+        up = true
+        withTimeout(10_000) { playback.await() }
+        assertTrue(asked.get() > before)
     }
 }

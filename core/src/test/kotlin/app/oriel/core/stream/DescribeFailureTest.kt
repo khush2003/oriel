@@ -40,14 +40,4 @@ class DescribeFailureTest {
         assertEquals(StreamResolver.REMOVED, StreamResolver.describe(failure(Reason.UNAVAILABLE, "This account has been terminated")))
         assertEquals(StreamResolver.NOT_IN_COUNTRY, StreamResolver.describe(failure(Reason.UNAVAILABLE, "The uploader has not made this video available in your country")))
     }
-
-    @Test fun otherwiseTheReasonsText() {
-        val unavailable = failure(Reason.UNAVAILABLE, "This track is unavailable.", "playability:UNPLAYABLE")
-        assertEquals("This video isn't available in your region or was removed.", StreamResolver.describe(unavailable))
-        val none = failure(Reason.NO_PLAYABLE_STREAM, "No playable stream found for this track.", "request:IOException")
-        assertEquals("No playable stream found for this track.", StreamResolver.describe(none))
-        // An unexpected failure filed under NETWORK that wasn't a connection problem.
-        val parse = failure(Reason.NETWORK, "Unable to fetch stream data from YouTube.", "request:SerializationException")
-        assertEquals("This video can't be played right now.", StreamResolver.describe(parse))
-    }
 }

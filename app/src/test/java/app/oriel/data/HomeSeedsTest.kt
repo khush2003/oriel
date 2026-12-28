@@ -1,31 +1,26 @@
 package app.oriel.data
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** How a home made on the device goes on past its first page. */
 class HomeSeedsTest {
-    @Test fun aTokenReadsBackAsItWasWritten() {
-        val seeds = HomeSeeds.read(HomeSeeds(listOf("a", "b", "c", "d"), listOf("x")).token!!)
+    @Test fun resumingAPageSkipsPreviouslyUsedSeeds() {
+        val original = HomeSeeds(listOf("a", "b", "c", "d"), listOf("old"))
+        val seeds = HomeSeeds.read(original.token!!)
         assertEquals(listOf("a", "b", "c"), seeds.now)
-        assertEquals("composed:a,b,c,d;x", seeds.token)
+        assertEquals(listOf("d", "new"), seeds.after(listOf("new")).now)
+        assertEquals(listOf("d"), seeds.after(listOf("old")).now)
+        assertEquals(listOf("d"), seeds.after(listOf("a")).now)
     }
 
-    @Test fun aPagesVideosSeedTheNextOnes() {
-        val next = HomeSeeds(listOf("a", "b", "c", "d"), emptyList()).after(listOf("p", "q", "r", "s", "t", "u"))
-        assertEquals(listOf("d", "p", "u"), next.now)
-    }
-
-    @Test fun itNeverSeedsFromTheSameVideoTwice() {
-        val next = HomeSeeds(listOf("a", "b", "c"), listOf("old")).after(listOf("a", "1", "2", "3", "4", "old"))
-        assertNull("nothing new to go on from", next.token)
-    }
-
-    @Test fun itStaysShort() {
+    @Test fun theTokenStopsGrowingAsMorePagesArrive() {
         var seeds = HomeSeeds(listOf("s"), emptyList())
-        repeat(100) { page -> seeds = seeds.after(List(60) { "v$page-$it" }) }
-        assertTrue(seeds.token!!.length < 1_000)
+        fun advance(from: Int): Int {
+            repeat(100) { page -> seeds = seeds.after(List(60) { "v${from + page}-$it" }) }
+            return seeds.token!!.length
+        }
+        val length = advance(100)
+        assertEquals(length, advance(200))
     }
 }

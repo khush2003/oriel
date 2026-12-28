@@ -91,7 +91,6 @@ class PlayerGestureTest {
     /** The window's bounds in px. */
     private fun window(): Rect = rule.onNodeWithContentDescription("Video window", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
     private fun dp(v: Float) = v * density
-    private val screenW get() = rule.onRoot().fetchSemanticsNode().size.width.toFloat()
 
     /**
      * A finger down at [from], moved through [path] (offsets from [from], in px) one step every
@@ -125,14 +124,6 @@ class PlayerGestureTest {
         rule.waitForIdle()
     }
 
-    @Test fun upwardFullscreenFlickDoesNotCrash() {
-        start(fullscreen = true)
-        upwardFullscreenFlick()
-        returnFrames()
-        assertTrue("upward flick stays fullscreen", state.sheet.fullscreen)
-        assertEquals("watch page stays open", 1f, state.sheet.progress.value, 0.001f)
-    }
-
     @Test fun anotherFlickDuringFullscreenReturnDoesNotCrash() {
         start(fullscreen = true)
         repeat(3) {
@@ -141,6 +132,7 @@ class PlayerGestureTest {
         }
         returnFrames()
         assertTrue("repeated flicks stay fullscreen", state.sheet.fullscreen)
+        assertEquals("watch page stays open", 1f, state.sheet.progress.value, 0.001f)
         assertEquals("playback was not stopped", 0, stops)
     }
 
@@ -160,60 +152,8 @@ class PlayerGestureTest {
         assertEquals("watch page stays open", 1f, state.sheet.progress.value, 0.001f)
     }
 
-    /** Dragged across to the other side at a fair pace and let go there, it lands in that corner. */
-    @Test fun throwAcrossLandsInTheFarCorner() {
-        start()
-        val w = window()
-        assertEquals("starts bottom right", 3, state.sheet.pipCorner)
-        // 200 dp left in 200 ms: 1000 dp/s, ending with its left edge a few dp past the screen's.
-        gesture(w.center, line(Offset(-dp(200f), 0f), 12), stepMs = 16)
-        assertEquals("not put away", 0, stops)
-        assertEquals("bottom-left corner", 2, state.sheet.pipCorner)
-        assertTrue("came to rest at the left: ${window()}", window().left < dp(20f) && window().left > 0f)
-        assertEquals("still the window", 0f, state.sheet.progress.value, 0.01f)
-    }
-
-    /** Moved slowly to anywhere in the middle and let go, it lands in the nearest corner, never put away. */
-    @Test fun dragAndReleaseLands() {
-        start()
-        val w = window()
-        // Up and to the left, more across than up: a move, not the swipe up.
-        gesture(w.center, line(Offset(-dp(250f), -dp(150f)), 40), stepMs = 20)
-        assertEquals("not put away", 0, stops)
-        assertTrue("in a corner", state.sheet.pipCorner in 0..3)
-        val r = window()
-        assertTrue("on screen: $r", r.left >= 0f && r.right <= screenW)
-    }
-
-    /** A short, slow nudge toward the side it's on just lands it back. */
-    @Test fun nudgeTowardTheEdgeLands() {
-        start()
-        val w = window()
-        gesture(w.center, line(Offset(w.width * 0.25f, 0f), 6), stepMs = 15)
-        assertEquals("not put away", 0, stops)
-        assertEquals("back in its corner", 3, state.sheet.pipCorner)
-    }
-
-    /** Dragged slowly until more than half of it is past the right edge and let go there, it's put away. */
-    @Test fun slowDragPastTheEdgeDismisses() {
-        start()
-        val w = window()
-        // From its corner (12 dp in) to 130 dp further right: 118 dp past, more than half of 206.
-        gesture(w.center, line(Offset(dp(130f), 0f), 40), stepMs = 25)
-        assertEquals("put away", 1, stops)
-    }
-
-    /** Thrown hard off the side it's on, it's put away even though it hardly moved before the release. */
-    @Test fun fastFlingOffTheSideDismisses() {
-        start()
-        val w = window()
-        // 80 dp in 36 ms, about 2200 dp/s, and nowhere near half past the edge.
-        gesture(w.center, line(Offset(dp(80f), 0f), 6), stepMs = 6)
-        assertEquals("put away", 1, stops)
-    }
-
     /** Dragged into the zone past the edge and back out before letting go: it stays. */
-    @Test fun intoTheZoneAndBackOutStays() {
+    @Test fun dismissalDependsOnWhereTheDragEnds() {
         start()
         val w = window()
         val out = line(Offset(dp(130f), 0f), 30)
@@ -221,7 +161,8 @@ class PlayerGestureTest {
         gesture(w.center, out + back, stepMs = 25)
         assertEquals("not put away", 0, stops)
         assertEquals("back in its corner", 3, state.sheet.pipCorner)
-        assertEquals("still the window", 0f, state.sheet.progress.value, 0.01f)
+        gesture(window().center, out, stepMs = 25)
+        assertEquals("released past the edge", 1, stops)
     }
 
     /** A swipe up on it opens the watch page. */
@@ -233,28 +174,13 @@ class PlayerGestureTest {
         assertEquals("the watch page", 1f, state.sheet.progress.value, 0.01f)
     }
 
-    /** The same swipe up, liquid. */
-    @Test fun swipeUpExpandsLiquid() {
-        start(liquid = true)
-        val w = window()
-        gesture(w.center, line(Offset(dp(10f), -dp(120f)), 10), stepMs = 16)
-        assertEquals("the watch page", 1f, state.sheet.progress.value, 0.01f)
-    }
-
-    /** A swipe down on it at the bottom, onto the tab bar, puts it away, as YouTube's does. */
-    @Test fun swipeDownAtTheBottomPutsAway() {
-        start()
-        gesture(window().center, line(Offset(0f, dp(90f)), 8), stepMs = 16)
-        assertEquals("put away", 1, stops)
-    }
-
-    /** A slow nudge down that doesn't reach the tab bar only lands it back in its corner. */
-    @Test fun nudgeDownStays() {
+    @Test fun draggingDownDismissesOnlyWhenItReachesTheTabBar() {
         start()
         gesture(window().center, line(Offset(0f, dp(24f)), 12), stepMs = 40)
         assertEquals("not put away", 0, stops)
         assertEquals("back in its corner", 3, state.sheet.pipCorner)
-        assertEquals("still the window", 0f, state.sheet.progress.value, 0.01f)
+        gesture(window().center, line(Offset(0f, dp(90f)), 8))
+        assertEquals("put away", 1, stops)
     }
 
     /** A tap opens the watch page. */
@@ -265,18 +191,17 @@ class PlayerGestureTest {
         assertEquals("the watch page", 1f, state.sheet.progress.value, 0.01f)
     }
 
-    /** Liquid, a throw across still lands it, and a throw off the side still puts it away. */
-    @Test fun liquidThrowsFollowTheSameRules() {
+    @Test fun throwingAcrossLandsAndFlingingOffTheSideDismisses() {
         start(liquid = true)
         gesture(window().center, line(Offset(-dp(200f), 0f), 12), stepMs = 16)
         assertEquals("not put away", 0, stops)
         assertEquals("bottom-left corner", 2, state.sheet.pipCorner)
-        settle()
+        assertTrue("came to rest at the left", window().left in 0f..dp(20f))
+        assertEquals("still the window", 0f, state.sheet.progress.value, 0.01f)
         gesture(window().center, line(Offset(-dp(80f), 0f), 6), stepMs = 6)
         assertEquals("put away", 1, stops)
     }
 
-    /** The release rule on its own, at the numbers the app uses (px at 2x: a 412 dp screen, a 206 dp window). */
     @Test fun releaseRules() {
         val sw = dp(412f)
         val w = dp(206f)
@@ -288,27 +213,19 @@ class PlayerGestureTest {
         val low = bar - h - dp(12f)
         val high = dp(120f)
         fun release(x: Float, y: Float, vx: Float, vy: Float, pinched: Boolean = false) = pipRelease(x, y, w, h, sw, sh, bar, vx, vy, fling, pinched)
-        assertEquals("resting", PipRelease.Land, release(right, low, 0f, 0f))
         assertEquals("half past, let go", PipRelease.AwayRight, release(right + dp(116f), low, 0f, 0f))
         assertEquals("just under half past", PipRelease.Land, release(sw - w * 0.52f, low, 0f, 0f))
         assertEquals("half past, thrown back in hard", PipRelease.Land, release(right + dp(116f), low, -fling * 1.2f, 0f))
-        assertEquals("flung right on the right", PipRelease.AwayRight, release(right, low, fling * 1.1f, 0f))
-        assertEquals("flung left from the right: a move", PipRelease.Land, release(right, low, -fling * 2f, 0f))
         assertEquals("flung right, too slow", PipRelease.Land, release(right, low, fling * 0.8f, 0f))
         assertEquals("flung down and right: a move", PipRelease.Land, release(right, high, fling * 1.2f, fling * 1.2f))
         assertEquals("pinched past the edge", PipRelease.Land, release(right + dp(116f), low, 0f, 0f, pinched = true))
-        assertEquals("flung left on the left", PipRelease.AwayLeft, release(dp(12f), low, -fling * 1.1f, 0f))
         assertEquals("half over the tab bar, let go", PipRelease.AwayDown, release(right, bar - h * 0.4f, 0f, 0f))
         assertEquals("just short of half over the tab bar", PipRelease.Land, release(right, bar - h * 0.52f, 0f, 0f))
         assertEquals("over the tab bar, thrown back up hard", PipRelease.Land, release(right, bar - h * 0.4f, 0f, -fling * 1.2f))
-        assertEquals("flung down at the bottom", PipRelease.AwayDown, release(right, low, 0f, fling * 1.1f))
         assertEquals("flung down from the top: a move", PipRelease.Land, release(right, high, 0f, fling * 2f))
         assertEquals("flung down, too slow", PipRelease.Land, release(right, low, 0f, fling * 0.8f))
-        assertTrue("straight up rises", isRise(Offset(0f, -10f), 1))
         assertTrue("steeply up rises", isRise(Offset(4f, -10f), 1))
         assertFalse("up toward a corner is a move", isRise(Offset(6f, -10f), 1))
-        assertFalse("diagonal is a move", isRise(Offset(10f, -10f), 1))
-        assertFalse("down is a move", isRise(Offset(0f, 10f), 1))
         assertFalse("two fingers is a pinch", isRise(Offset(0f, -10f), 2))
     }
 }

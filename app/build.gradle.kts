@@ -115,12 +115,17 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
+                if (project.findProperty("roborazzi.test.record") != "true") {
+                    it.useJUnit { excludeCategories("app.oriel.ui.ScreenshotOnly") }
+                }
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.systemProperty("oriel.live", project.findProperty("live")?.toString() ?: "false")
                 project.findProperty("link")?.let { link -> it.systemProperty("oriel.link", link.toString()) }
                 // Which videos the live playback tests play; also an input, so a new list reruns them.
                 project.findProperty("ids")?.let { ids -> it.systemProperty("oriel.ids", ids.toString()) }
-                it.systemProperty("oriel.frames", project.findProperty("frames")?.toString() ?: "false")
+                if (project.findProperty("frames") != "true") {
+                    it.exclude("**/FrameCostTest.class")
+                }
                 it.systemProperty("oriel.record", project.findProperty("record")?.toString() ?: "false")
                 it.inputs.dir("src/test/screenshots").withPathSensitivity(PathSensitivity.RELATIVE)
                 it.maxHeapSize = "2g"

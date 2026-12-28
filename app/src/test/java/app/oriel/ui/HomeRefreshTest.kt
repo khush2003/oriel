@@ -30,9 +30,11 @@ import app.oriel.ui.screens.HomeScreen
 import app.oriel.ui.theme.OrielTheme
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.experimental.categories.Category
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -52,9 +54,17 @@ class HomeRefreshTest {
     private fun feed(items: List<Video>) = Feed(shelves = listOf(Shelf(items = items, kind = ShelfKind.FEED)))
 
     private fun settle() = repeat(16) {
-        Thread.sleep(10)
+        waitForArtwork(10)
         ShadowLooper.idleMainLooper()
         rule.mainClock.advanceTimeBy(120)
+    }
+
+    private fun awaitPage(model: FeedModel) {
+        rule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            model.state.value.feed == page
+        }
+        settle()
     }
 
     private fun start(theme: ThemeMode): FeedModel {
@@ -66,11 +76,13 @@ class HomeRefreshTest {
         })["home:${graph.account.active.value.id}:false", FeedModel::class.java]
         rule.mainClock.autoAdvance = false
         rule.setContent { Frame(theme) }
-        settle()
+        awaitPage(model)
         rule.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
         settle()
         return model
     }
+
+    @After fun clear() = owner.viewModelStore.clear()
 
     @Composable private fun Frame(theme: ThemeMode) {
         OrielTheme(theme, reduceAnimation = true, liquidGlass = false) {
@@ -90,23 +102,21 @@ class HomeRefreshTest {
         rule.onRoot().captureRoboImage("build/screenshots/${name}_before.png")
         page = feed(listOf(Video("new-first", "Fresh first recommendation")) + videos.reversed())
         rule.runOnIdle { model.reload(fresh = true) }
-        settle()
+        awaitPage(model)
         rule.onNodeWithText("Fresh first recommendation").assertIsDisplayed()
         rule.onRoot().captureRoboImage("build/screenshots/${name}_after.png")
-        owner.viewModelStore.clear()
     }
 
     @Test fun manualRefreshShowsTheNewFirstRecommendationDark() = manualRefresh(ThemeMode.DARK, "refresh_home_dark")
-    @Test fun manualRefreshShowsTheNewFirstRecommendationLight() = manualRefresh(ThemeMode.LIGHT, "refresh_home_light")
+    @Category(ScreenshotOnly::class) @Test fun manualRefreshShowsTheNewFirstRecommendationLight() = manualRefresh(ThemeMode.LIGHT, "refresh_home_light")
 
     @Test fun backgroundRefreshKeepsTheReadersPosition() {
         val model = start(ThemeMode.DARK)
         val visible = rule.onNodeWithText("Fixture video 8").fetchSemanticsNode().boundsInRoot
         page = feed(listOf(Video("new-first", "Fresh first recommendation")) + videos)
         rule.runOnIdle { model.reload(fresh = true, quiet = true) }
-        settle()
+        awaitPage(model)
         val after = rule.onNodeWithText("Fixture video 8").fetchSemanticsNode().boundsInRoot
         assertTrue("the retained row stays anchored during a quiet refresh", kotlin.math.abs(visible.top - after.top) < 2f)
-        owner.viewModelStore.clear()
     }
 }

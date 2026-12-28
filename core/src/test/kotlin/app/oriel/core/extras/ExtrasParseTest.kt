@@ -3,7 +3,6 @@ package app.oriel.core.extras
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /** Community servers' answers are kept only when they make sense. Invented answers. */
 class ExtrasParseTest {
@@ -16,15 +15,6 @@ class ExtrasParseTest {
         val body = bucket(
             """{"segment":[30.5,60],"category":"sponsor"}""",
             """{"segment":[5,10],"category":"intro"}""",
-        )
-        assertEquals(
-            listOf(Segment(5_000, 10_000, "intro"), Segment(30_500, 60_000, "sponsor")),
-            SponsorBlock.parse(body, "fakeVideo01", all),
-        )
-    }
-
-    @Test fun dropsSegmentsThatWouldBreakPlayback() {
-        val body = bucket(
             """{"segment":[0,1e300],"category":"sponsor"}""",
             """{"segment":[-5,10],"category":"sponsor"}""",
             """{"segment":[50,40],"category":"sponsor"}""",
@@ -32,14 +22,16 @@ class ExtrasParseTest {
             """{"segment":["x",10],"category":"sponsor"}""",
             """{"segment":[10],"category":"sponsor"}""",
             """{"segment":[1,2],"category":"not_asked_for"}""",
-            """{"segment":[100,110],"category":"sponsor"}""",
         )
-        assertEquals(listOf(Segment(100_000, 110_000, "sponsor")), SponsorBlock.parse(body, "fakeVideo01", all))
+        assertEquals(
+            listOf(Segment(5_000, 10_000, "intro"), Segment(30_500, 60_000, "sponsor")),
+            SponsorBlock.parse(body, "fakeVideo01", all),
+        )
     }
 
     @Test fun capsHowManyAreKept() {
         val many = (0 until 1000).map { """{"segment":[${it * 2},${it * 2 + 1}],"category":"sponsor"}""" }
-        assertTrue(SponsorBlock.parse(bucket(*many.toTypedArray()), "fakeVideo01", all).size <= 64)
+        assertEquals(64, SponsorBlock.parse(bucket(*many.toTypedArray()), "fakeVideo01", all).size)
     }
 
     @Test fun garbageIsNoSegments() {
