@@ -812,12 +812,12 @@ fun PlayerHost(app: AppState, withTabBar: Boolean, hidden: Boolean, inPip: Boole
                 motion(androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 380f)),
                 label = "fillZoom",
             )
+            VideoSurface(connection, video, Modifier.scaledPicture(fullW, fullH, aspect) { zoom }, contentScale = ContentScale.Fit, audioOnly = audioOnly)
             val controlsShown by remember { derivedStateOf { progress.value > 0.98f || sheet.fullscreen } }
             val badgeShown by remember { derivedStateOf { progress.value >= 0.5f } }
+            if (audioOnly && badgeShown && !controlsShown) AudioOnlyBadge(Modifier.align(Alignment.Center))
             // Read through derived state: reading the progress here would rebuild the picture every frame of a flight.
             val atDock by remember { derivedStateOf { progress.value < 0.02f } }
-            VideoSurface(connection, video, Modifier.scaledPicture(fullW, fullH, aspect) { zoom }, contentScale = ContentScale.Fit, audioOnly = audioOnly, awake = !(inBar && atDock))
-            if (audioOnly && badgeShown && !controlsShown) AudioOnlyBadge(Modifier.align(Alignment.Center))
             if (controlsShown) {
                 VideoControls(
                     app,

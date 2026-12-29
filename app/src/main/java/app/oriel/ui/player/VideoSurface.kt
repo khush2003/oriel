@@ -15,7 +15,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
@@ -35,14 +34,10 @@ import kotlin.math.roundToInt
  * The picture: the service's own player drawn into a TextureView, so the
  * frame can be clipped to the floating window's rounded corners and fly between
  * the two without a black flash. The thumbnail stands in until the first frame.
- * [awake] and playing, it keeps the screen on.
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoSurface(
-    connection: PlayerConnection, video: Video?, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Fit,
-    audioOnly: Boolean = false, awake: Boolean = true,
-) {
+fun VideoSurface(connection: PlayerConnection, video: Video?, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Fit, audioOnly: Boolean = false) {
     val player by connection.surfacePlayer.collectAsState()
     // A fresh surface has nothing to keep: ContentFrame's own shutter covers it until a frame lands.
     val framed = remember(player) { player?.let(::FramedVideo) }
@@ -50,9 +45,7 @@ fun VideoSurface(
         framed?.let { it.player.addListener(it) }
         onDispose { framed?.let { it.player.removeListener(it) } }
     }
-    val watching by connection.watching.collectAsState()
-    val screenOn = if (awake && watching && !audioOnly) Modifier.keepScreenOn() else Modifier
-    Box(modifier.then(screenOn).background(Color.Black), contentAlignment = Alignment.Center) {
+    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
         if (!audioOnly && player != null) {
             ContentFrame(
                 player = player,

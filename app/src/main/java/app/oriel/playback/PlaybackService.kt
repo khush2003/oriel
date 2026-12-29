@@ -115,7 +115,7 @@ class PlaybackService : MediaLibraryService() {
         }
         player.addListener(listener)
 
-        queue = QueueController(player, graph, scope, ready)
+        queue = QueueController(player, graph, scope, ready) { _lastError.value = null }
         reporter = WatchReporter(graph)
 
         session = MediaLibrarySession.Builder(this, player, callback)
@@ -210,7 +210,7 @@ class PlaybackService : MediaLibraryService() {
         applicationContext.graph.let { it.abr.save(it.network.metered.value) }
         savePosition()
         applicationContext.graph.library.flush()
-        queue.saveNow()
+        queue.close()
         reporter.close()
         session.release()
         ready.close()
@@ -222,8 +222,8 @@ class PlaybackService : MediaLibraryService() {
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (queue.recovering) return
             val graph = applicationContext.graph
-            // Recovery and the automatic skip were for the video that failed.
             recoverJob?.cancel()
             skipJob?.cancel()
             // Moving off a failed video (Next, a tap in the queue) leaves the player idle with the old
@@ -236,7 +236,7 @@ class PlaybackService : MediaLibraryService() {
                 cancelSleepTimer()
             }
             // A decoder step-down was for the video that failed; the next one gets the normal ceiling.
-            if (decoderCapped != null && mediaItem?.mediaId != decoderCapped) {
+            if (decoderCapped != null && mediaItem?.mediaId != decoderCapped?.first) {
                 decoderCapped = null
                 queue.restoreCeiling()
             }
@@ -386,7 +386,7 @@ class PlaybackService : MediaLibraryService() {
         val resolveFailed = causes.any { it is ResolveNetworkIOException }
         CrashLog.note(this, "$mediaId ${error.errorCodeName}${http?.let { " HTTP ${it.responseCode} ${it.dataSpec.uri.host}" }.orEmpty()} ← " +
             causes.joinToString(" ← ") { "${it::class.simpleName}: ${it.message?.take(160)}" })
-        // Auto plays YouTube's HLS ladder; when that's refused or not offered, this video drops to the fixed-quality streams.
+        causes.filterIsInstance<CodecMismatchIOException>().firstOrNull()?.let { if (queue.reopenFile(it.height)) return }
         if (MediaItems.kind(player.currentMediaItem) == MediaItems.KIND_ABR && mediaId != null) {
             val refused = http?.responseCode in setOf(401, 403, 410)
             // Segment URLs expire (after a long pause, say): a fresh manifest is usually all it
@@ -396,6 +396,7 @@ class PlaybackService : MediaLibraryService() {
                 refusals[mediaId] = 1
                 graph.yt.forgetAdaptiveManifest(mediaId)
                 player.prepare()
+                player.play()
                 return
             }
             if (refused || causes.any { it is AdaptiveUnavailableIOException } || causes.any { it is androidx.media3.common.ParserException }) {
@@ -414,6 +415,7 @@ class PlaybackService : MediaLibraryService() {
                 refusals[mediaId] = attempts
                 if (attempts <= 3) {
                     player.prepare()
+                    player.play()
                 } else {
                     skipAfterError("This video can't be played right now.")
                 }
@@ -458,7 +460,7 @@ class PlaybackService : MediaLibraryService() {
                 val item = player.currentMediaItem
                 // Heights here are the short edge, as the quality menu's are, so a portrait video steps down too.
                 val playing = player.videoFormat?.let { minOf(it.width, it.height) }?.takeIf { it > 0 }
-                val current = minOf(playing ?: 2160, MediaItems.height(item) ?: 2160)
+                val current = minOf(playing ?: 2160, queue.streamHeight() ?: 2160, decoderCapped?.second ?: 2160)
                 val lower = listOf(1440, 1080, 720, 480).firstOrNull { it < current } ?: 360
                 val video = MediaItems.video(item)
                 if (MediaItems.kind(item) == MediaItems.KIND_AV && video != null) {
@@ -471,9 +473,10 @@ class PlaybackService : MediaLibraryService() {
                     // A ladder only needs its ceiling lowered, which the player's track selection honours.
                     val long = (lower * 16 + 8) / 9
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(long, long).build()
-                    decoderCapped = mediaId
+                    decoderCapped = mediaId to lower
                 }
                 player.prepare()
+                player.play()
             }
             error.errorCode in DECODER_ERRORS -> skipAfterError("This phone can't decode this video. Try a lower quality.")
             error.errorCode in 4000..4999 -> skipAfterError("This phone can't play this video's format.")
@@ -484,7 +487,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val decoderSteps = HashMap<String, Int>()
     /** The video a decoder step-down capped the shared player for, until it's moved off. */
-    private var decoderCapped: String? = null
+    private var decoderCapped: Pair<String, Int>? = null
 
     /** Shows why, and moves on only when there's something to move on to; a lone video stays put with its message. */
     private fun skipAfterError(message: String) {
@@ -523,7 +526,7 @@ class PlaybackService : MediaLibraryService() {
         if (!graph.settings.current.prefetching || player.mediaItemCount == 0) return
         prefetchWaiting = true
         precacheJob = scope.launch {
-            while (!hasLead()) delay(1_000)
+            while (!player.isPlaying || !player.hasPlaybackLead()) delay(1_000)
             prefetchWaiting = false
             val index = player.currentTimeline.takeIf { !it.isEmpty }?.getNextWindowIndex(player.currentMediaItemIndex, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled) ?: C.INDEX_UNSET
             if (index == C.INDEX_UNSET) return@launch
@@ -540,16 +543,9 @@ class PlaybackService : MediaLibraryService() {
             val metered = graph.network.metered.value
             graph.resolver.prefetch(StreamRequest(next.mediaId, graph.settings.streamQuality(metered), height))
             if (metered) return@launch
-            withContext(Dispatchers.IO) { graph.dataSources.precache(next.mediaId, height) }
+            val speed = player.playbackParameters.speed
+            withContext(Dispatchers.IO) { graph.dataSources.precache(next.mediaId, height, speed) }
         }
-    }
-
-    /** Playing, with half a minute buffered or the rest of the video in hand. */
-    private fun hasLead(): Boolean {
-        if (!player.isPlaying) return false
-        if (player.totalBufferedDuration >= PREFETCH_LEAD_MS) return true
-        val duration = player.duration
-        return duration != C.TIME_UNSET && player.bufferedPosition >= duration - 1_000
     }
 
     // ---- sleep timer ---------------------------------------------------------------------
@@ -711,7 +707,6 @@ class PlaybackService : MediaLibraryService() {
             PlaybackException.ERROR_CODE_DECODING_FAILED,
             PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
         )
-        private const val PREFETCH_LEAD_MS = 30_000L
 
         /** googlevideo refusing a URL: expired, minted by a client it no longer trusts, or gone. */
         private val REFUSED_HTTP = setOf(401, 403, 404, 410)

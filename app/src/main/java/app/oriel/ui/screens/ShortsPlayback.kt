@@ -19,7 +19,6 @@ import app.oriel.playback.OrielMediaSourceFactory
 import app.oriel.playback.MediaItems
 import app.oriel.playback.OrielLoadErrorPolicy
 import app.oriel.playback.StreamResolveIOException
-import app.oriel.playback.isUnderWay
 import app.oriel.ui.AppState
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -57,7 +56,9 @@ internal class ShortsPlayback(context: android.content.Context, private val grap
         }
     }
 
-    private val sources = OrielMediaSourceFactory(graph.dataSources.playback, graph.dataSources.live, graph.adaptive.dataSource, graph::audioPreference) { graph.settings.lowAudio(graph.network.metered.value) }
+    private val sources = OrielMediaSourceFactory(graph.dataSources.playback, graph.dataSources.live, graph.adaptive.dataSource, graph::audioPreference, graph.dataSources.rungs) {
+        graph.settings.lowAudio(graph.network.metered.value)
+    }
     private val builder = DefaultPreloadManager.Builder(context, control)
         .setMediaSourceFactory(sources)
         // Starts on half a second of picture: a short is a swipe away from being skipped.
@@ -88,7 +89,7 @@ internal class ShortsPlayback(context: android.content.Context, private val grap
     val failed = MutableStateFlow<ShortFailure?>(null)
 
     fun togglePlay(): Boolean {
-        held = player.isUnderWay
+        held = player.isPlaying
         if (held) player.pause() else { if (failed.value != null) retry() else player.play() }
         return !held
     }

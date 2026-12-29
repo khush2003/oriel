@@ -4,11 +4,12 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import app.oriel.AppGraph
 import app.oriel.core.model.Video
+import app.oriel.data.Transport
+import app.oriel.core.stream.StreamQuality
 import app.oriel.util.AppJson
 import app.oriel.util.AtomicJson
 import app.oriel.util.CrashLog
@@ -67,6 +68,7 @@ class QueueController(
     private val graph: AppGraph,
     private val scope: CoroutineScope,
     private val ready: ReadyVideos,
+    private val clearError: () -> Unit = {},
 ) {
     private val _context = MutableStateFlow(QueueContext())
     val context: StateFlow<QueueContext> = _context.asStateFlow()
@@ -78,6 +80,18 @@ class QueueController(
     /** A height picked from the quality menu; overrides the setting until the app restarts. */
     private val _heightOverride = MutableStateFlow<Int?>(null)
     val heightOverride: StateFlow<Int?> = _heightOverride.asStateFlow()
+
+    private val rescue = Rescue(player, graph.dataSources.rungs) { !pinned() }
+    internal val recovering get() = rescue.replacing
+    /** The line can't carry the height picked, and less is showing for now; see [Rescue]. */
+    val struggling: StateFlow<Boolean> get() = rescue.struggling
+
+    internal fun reopenFile(height: Int) = rescue.reopenFile(height)
+
+    fun close() {
+        rescue.release()
+        saveNow()
+    }
 
     private var extending: Job? = null
     /**
@@ -101,60 +115,58 @@ class QueueController(
 
     fun height(): Int? = if (_audioOnly.value) null else _heightOverride.value ?: graph.settings.videoHeight(graph.network.metered.value)
 
-    /** Videos whose HLS ladder was refused or missing this session: Auto plays them at a fixed height. */
+    /** A progressive step-down resolves a different file while the user's target stays put. */
+    internal fun streamHeight(): Int? {
+        val item = player.currentMediaItem
+        return if (MediaItems.kind(item) == MediaItems.KIND_AV) MediaItems.height(item) else height()
+    }
+
+    /** Videos whose HLS ladder was refused or missing this session: they play on the separate streams. */
     private val noLadder = HashSet<String>()
 
-    /** Auto (no height picked, here or in Settings) plays YouTube's HLS ladder, adapting as it goes. */
-    fun adaptive(video: Video): Boolean =
-        !_audioOnly.value && _heightOverride.value == null && graph.settings.isAuto(graph.network.metered.value) && video.id !in noLadder
+    /** Whether a height was picked, here or in Settings, rather than Auto. */
+    private fun pinned(): Boolean = _heightOverride.value != null || !graph.settings.isAuto(graph.network.metered.value)
+
+    /**
+     * Whether [video] plays YouTube's HLS ladder: Auto adapting as it goes, a picked height held at
+     * its rung ([RungSelection]). A height above the ladder's plays the fixed-quality streams.
+     */
+    fun adaptive(video: Video): Boolean {
+        if (_audioOnly.value || video.id in noLadder || graph.settings.current.transport == Transport.SABR) return false
+        if (!pinned()) return true
+        // HLS has no high-quality Opus rendition. Keep the requested audio on manual picks.
+        return (height() ?: 0) <= LADDER_TOP && graph.settings.streamQuality(graph.network.metered.value) != StreamQuality.HIGH
+    }
 
     fun item(video: Video): MediaItem = MediaItems.build(video, height(), adaptive(video))
 
     init {
-        player.addListener(object : Player.Listener {
-            override fun onTimelineChanged(timeline: Timeline, reason: Int) = startRecording()
-        })
         // Auto's ceiling follows the network as it changes, without rebuilding anything:
         // the data saver holds the ladder at 480p, and lifting it lets it climb again.
         scope.launch {
-            combine(graph.network.metered, graph.settings.state) { metered, _ -> graph.settings.videoHeight(metered) }
+            combine(graph.network.metered, graph.settings.state) { metered, _ -> graph.settings.videoHeight(metered) to graph.settings.isAuto(metered) }
                 .distinctUntilChanged()
-                .collect { capAdaptive(it) }
+                .collect { restoreCeiling() }
         }
     }
 
     /** Puts back the setting's ceiling, after a step-down that was meant for one video. */
-    fun restoreCeiling() = capAdaptive(graph.settings.videoHeight(graph.network.metered.value))
+    fun restoreCeiling() {
+        graph.abr.hold = pinned()
+        capAdaptive(_heightOverride.value ?: graph.settings.videoHeight(graph.network.metered.value))
+    }
 
     private fun capAdaptive(height: Int) {
         // Both sides at the long edge of [height]p, so a portrait video's ladder is capped the same.
         val long = (height * 16 + 8) / 9
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(long, long).build()
+        val parameters = player.trackSelectionParameters.buildUpon().setMaxVideoSize(long, long)
+        // The display size limits Auto, but a manual pick may be above the panel's resolution.
+        if (pinned()) parameters.clearViewportSizeConstraints() else parameters.setViewportSizeToPhysicalDisplaySize(true)
+        player.trackSelectionParameters = parameters.build()
     }
 
     private fun startPosition(video: Video): Long =
         if (graph.settings.current.resumePlayback && !video.isLive) graph.library.position(video.id) ?: 0L else 0L
-
-    /**
-     * The place asked for in a video marked live. It means something only in a finished stream's
-     * recording, and which of the two this is isn't known until the player has its timeline.
-     */
-    private var recordingStart: Pair<String, Long>? = null
-
-    /** Where the player should open [video] when [positionMs] is asked for. In a live window 0 is the oldest moment, not the start. */
-    private fun startAt(video: Video, positionMs: Long): Long {
-        recordingStart = (video.id to positionMs).takeIf { video.isLive && positionMs > 0 }
-        return if (video.isLive) C.TIME_UNSET else positionMs
-    }
-
-    private fun startRecording() {
-        val (id, position) = recordingStart ?: return
-        if (player.currentMediaItem?.mediaId != id) return
-        val window = player.currentTimeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
-        if (window.isPlaceholder) return
-        recordingStart = null
-        if (!window.isLive) player.seekTo(position)
-    }
 
     // ---- starting playback --------------------------------------------------------------
 
@@ -168,7 +180,7 @@ class QueueController(
         _context.value = context
         player.shuffleModeEnabled = shuffle
         val start = if (shuffle && startIndex == 0) videos.indices.random() else startIndex.coerceIn(videos.indices)
-        val from = startAt(videos[start], positionMs ?: startPosition(videos[start]))
+        val from = positionMs ?: startPosition(videos[start])
         val loaded = if (videos.size == 1) ready.take(item(videos[0]), from) else null
         if (loaded != null) player.setMediaSource(loaded, from) else player.setMediaItems(videos.map(::item), start, from)
         applySpeed()
@@ -197,12 +209,8 @@ class QueueController(
 
     /** Plays one video, keeping the playlist it's part of when there is one. */
     fun playVideo(video: Video, context: QueueContext = QueueContext(), positionMs: Long? = null) {
-        val current = player.currentMediaItem
-        if (current?.mediaId == video.id) {
-            if (positionMs != null && !player.isCurrentMediaItemLive) {
-                player.seekTo(startAt(MediaItems.video(current) ?: video, positionMs))
-                startRecording()
-            }
+        if (player.currentMediaItem?.mediaId == video.id) {
+            positionMs?.let { player.seekTo(it) }
             player.play()
             return
         }
@@ -287,7 +295,10 @@ class QueueController(
 
     /** Picks a height for this session; null goes back to the setting (Auto). */
     fun setHeight(height: Int?) {
+        if (height != null) graph.abr.pickedAtMs = android.os.SystemClock.elapsedRealtime()
         _heightOverride.value = height
+        restoreCeiling()
+        rescue.picked()
         if (!_audioOnly.value) rebuild()
     }
 
@@ -301,16 +312,35 @@ class QueueController(
         if (videos.size != player.mediaItemCount) return
         val current = player.currentMediaItem
         if (index + 1 < videos.size) player.replaceMediaItems(index + 1, videos.size, videos.drop(index + 1).map(::item))
-        // A live stream keeps its manifest; only on-demand video switches streams.
-        if (MediaItems.kind(current) != MediaItems.KIND_HLS) {
-            player.replaceMediaItem(index, item(videos[index]))
+        val next = item(videos[index])
+        // Changing the ceiling on the same ladder keeps the buffered picture and the chosen audio track.
+        val kind = MediaItems.kind(current)
+        if (player.playerError != null) clearError()
+        val sameLadder = kind == MediaItems.kind(next) && (kind == MediaItems.KIND_ABR || hasFileHeight(next))
+        if (kind == MediaItems.KIND_HLS || sameLadder) {
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            return
+        }
+        if (current != next) {
+            player.replaceMediaItem(index, next)
             player.seekTo(index, position)
         }
         player.playWhenReady = wasPlaying
         player.prepare()
     }
 
-    /** Auto's HLS ladder wasn't offered or was refused: this video plays at a fixed height from where it was. */
+    private fun hasFileHeight(item: MediaItem): Boolean {
+        if (MediaItems.kind(item) != MediaItems.KIND_AV) return false
+        val height = MediaItems.height(item) ?: return false
+        if (!graph.dataSources.rungs.compatible(item.mediaId, height)) return false
+        return player.currentTracks.groups.any { group ->
+            group.type == C.TRACK_TYPE_VIDEO && group.length > 1 && (0 until group.length).any {
+                group.isTrackSelected(it) && group.getTrackFormat(it).id?.substringAfterLast(':')?.toIntOrNull() == height
+            }
+        }
+    }
+
+    /** The HLS ladder wasn't offered or was refused. Its initial height may predate a change in the ceiling. */
     fun switchToProgressive(index: Int) {
         if (index !in 0 until player.mediaItemCount) return
         val item = player.getMediaItemAt(index)
@@ -318,22 +348,20 @@ class QueueController(
         noLadder += item.mediaId
         graph.yt.forgetAdaptiveManifest(item.mediaId)
         val position = if (index == player.currentMediaItemIndex) player.currentPosition else 0L
-        player.replaceMediaItem(index, MediaItems.asProgressive(item))
+        player.replaceMediaItem(index, MediaItems.build(MediaItems.video(item) ?: return, height()))
         player.seekTo(index, position)
         player.prepare()
+        player.play()
     }
 
     /** A progressive item turned out to be live: swap it for its HLS manifest. */
     fun switchToLive(index: Int) {
         if (index !in 0 until player.mediaItemCount) return
-        val live = MediaItems.asLive(player.getMediaItemAt(index))
-        // Some clients answer a finished stream's recording this way too: that keeps its place.
-        val position = if (index == player.currentMediaItemIndex) player.currentPosition else 0L
-        MediaItems.video(live)?.let { startAt(it, position) }
-        player.replaceMediaItem(index, live)
+        player.replaceMediaItem(index, MediaItems.asLive(player.getMediaItemAt(index)))
         player.seekToDefaultPosition(index)
         followLive()
         player.prepare()
+        player.play()
     }
 
     // ---- persistence ---------------------------------------------------------------------
@@ -360,9 +388,7 @@ class QueueController(
         val index = player.currentMediaItemIndex.coerceIn(0, (videos.size - 1).coerceAtLeast(0))
         // A window around what's playing, so a long queue played deep into still restores to it.
         val window = savedWindow(videos.size, index)
-        val waiting = recordingStart?.takeIf { it.first == player.currentMediaItem?.mediaId }?.second
-        val position = waiting ?: if (player.isCurrentMediaItemLive) 0L else player.currentPosition
-        return SavedQueue(videos.subList(window.first, window.last + 1), index - window.first, position, _context.value, _audioOnly.value)
+        return SavedQueue(videos.subList(window.first, window.last + 1), index - window.first, player.currentPosition, _context.value, _audioOnly.value)
     }
 
     /** From the main thread's [saveNow] and the IO dispatcher's scheduled saves alike, one at a time. */
@@ -399,8 +425,7 @@ class QueueController(
         _context.value = saved.context
         _audioOnly.value = saved.audioOnly
         player.playWhenReady = false
-        val index = saved.index.coerceIn(saved.videos.indices)
-        player.setMediaItems(saved.videos.map(::item), index, startAt(saved.videos[index], saved.positionMs))
+        player.setMediaItems(saved.videos.map(::item), saved.index.coerceIn(saved.videos.indices), saved.positionMs)
         applySpeed()
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -432,14 +457,15 @@ class QueueController(
 
     fun savedQueue(): Pair<List<MediaItem>, Pair<Int, Long>>? {
         val saved = readSaved() ?: return null
-        val index = saved.index.coerceIn(saved.videos.indices)
-        return saved.videos.map(::item) to (index to startAt(saved.videos[index], saved.positionMs))
+        return saved.videos.map(::item) to (saved.index.coerceIn(saved.videos.indices) to saved.positionMs)
     }
 
     internal companion object {
         private const val EXTEND_WHEN_REMAINING = 2
         const val MAX_SAVED = 300
         private const val EXTEND_RETRY_MS = 30_000L
+        /** The tallest rung YouTube's HLS ladder is counted on to have. */
+        private const val LADDER_TOP = 1080
 
         /** Which of [size] queued videos are saved: at most [MAX_SAVED], centred on [index] where the ends allow. */
         fun savedWindow(size: Int, index: Int, max: Int = MAX_SAVED): IntRange {

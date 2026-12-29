@@ -18,16 +18,20 @@ import app.oriel.core.stream.AudioPreference
 /**
  * Sound-only items play as one progressive stream. Video items (`oriel://av/…`)
  * merge two, since googlevideo serves picture and sound separately above 360p,
- * so the player buffers and seeks them as one. Live items play their HLS
+ * so the player buffers and seeks them as one; the picture steps between the
+ * video's heights as the line allows ([RungsMediaSource]). Live items play their HLS
  * manifest, and Auto items (`oriel://abr/…`) the video's HLS ladder.
  */
 @OptIn(UnstableApi::class)
 class OrielMediaSourceFactory(
-    dataSourceFactory: DataSource.Factory,
+    private val dataSourceFactory: DataSource.Factory,
     liveDataSourceFactory: DataSource.Factory,
     adaptiveDataSourceFactory: DataSource.Factory = liveDataSourceFactory,
     /** Which language's sound HLS starts in; see [AudioRenditionOrder]. */
     audioPreference: () -> AudioPreference = { AudioPreference() },
+    /** The heights a fixed-quality item can step between ([RungsMediaSource]); without it, it plays the one. */
+    private val rungs: RungStreams? = null,
+    private val openingSpeed: () -> Float = { 1f },
     /** HE-AAC over AAC-LC when HLS offers both; see [AudioRenditionOrder]. */
     preferLowAudio: () -> Boolean = { false },
 ) : MediaSource.Factory {
@@ -39,7 +43,9 @@ class OrielMediaSourceFactory(
     private val hls = HlsMediaSource.Factory(liveDataSourceFactory).setAllowChunklessPreparation(true).setPlaylistParserFactory(audioOrder)
     private val adaptive = HlsMediaSource.Factory(adaptiveDataSourceFactory).setAllowChunklessPreparation(true).setPlaylistParserFactory(audioOrder)
 
-    init { setLoadErrorHandlingPolicy(OrielLoadErrorPolicy()) }
+    private var errors: LoadErrorHandlingPolicy = OrielLoadErrorPolicy()
+
+    init { setLoadErrorHandlingPolicy(errors) }
 
     override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
         progressive.setDrmSessionManagerProvider(drmSessionManagerProvider)
@@ -49,6 +55,7 @@ class OrielMediaSourceFactory(
     }
 
     override fun setLoadErrorHandlingPolicy(loadErrorHandlingPolicy: LoadErrorHandlingPolicy): MediaSource.Factory {
+        errors = loadErrorHandlingPolicy
         progressive.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
         hls.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
         adaptive.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
@@ -66,8 +73,11 @@ class OrielMediaSourceFactory(
             MediaItems.KIND_ABR -> adaptive.createMediaSource(mediaItem)
             MediaItems.KIND_AV -> {
                 val height = uri.getQueryParameter("h") ?: MediaItems.DEFAULT_HEIGHT.toString()
-                val audio = progressive.createMediaSource(mediaItem.buildUpon().setUri("oriel://${MediaItems.KIND_AUDIO}/$id?vh=$height".toUri()).build())
-                val video = progressive.createMediaSource(MediaItem.Builder().setMediaId("$id#video").setUri("oriel://video/$id?h=$height".toUri()).build())
+                // The item as it is, which the resolver reads as its sound: the player reports the first source's item as the one playing.
+                val audio = progressive.createMediaSource(mediaItem)
+                val picture = MediaItem.Builder().setMediaId("$id#video").setUri("oriel://video/$id?h=$height".toUri()).build()
+                val flat = progressive.createMediaSource(picture)
+                val video = rungs?.let { RungsMediaSource(picture, height.toIntOrNull() ?: MediaItems.DEFAULT_HEIGHT, dataSourceFactory, it, flat, errors, openingSpeed()) } ?: flat
                 MergingMediaSource(true, true, audio, video)
             }
             else -> progressive.createMediaSource(mediaItem)

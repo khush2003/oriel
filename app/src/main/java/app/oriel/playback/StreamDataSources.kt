@@ -8,7 +8,6 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import app.oriel.AppGraph
@@ -17,8 +16,8 @@ import app.oriel.core.stream.StreamRequest
 import app.oriel.core.stream.StreamUnavailableException
 import com.metrolist.innertubex.extraction.StreamResolveException
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 
 /** A video that can't be resolved to a stream; the message is user-facing. */
 class StreamResolveIOException(val reason: StreamUnavailableException) : IOException(reason.message, reason)
@@ -46,33 +45,36 @@ class UnplayableIOException(message: String) : IOException(message)
  */
 @OptIn(UnstableApi::class)
 class StreamDataSources(private val graph: AppGraph) {
-    // Media gives up on a silent socket sooner than the API client does: eight seconds without a
-    // byte is a dead connection on a train, and the loader's retry (OrielLoadErrorPolicy) picks up
-    // from the same byte on a fresh one. Same connection pool, so nothing is re-handshaken.
+    private val regular = OkHttpDataSource.Factory(graph.okHttp.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build())
+
     private val http = OkHttpDataSource.Factory(
-        graph.okHttp.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build(),
+        graph.okHttp.newBuilder().connectTimeout(8, TimeUnit.SECONDS).mediaClient(graph.abr.throughput),
     )
 
-    /**
-     * Network bytes: SABR names to the SABR reader, googlevideo URLs as chunked
-     * range requests, each of which waits out a fresh URL's warm-up.
-     */
-    private val chunked = DataSource.Factory {
-        val requests = WarmUpDataSource(http.createDataSource(), graph.resolver::streamForUrl)
-        RoutingDataSource(SabrDataSource(graph.resolver), ChunkedDataSource(requests, ::chunkSizeFor))
-    }
-
-    private val streamCached = CacheDataSource.Factory()
+    private fun cached(measure: Boolean) = CacheDataSource.Factory()
         .setCache(graph.caches.stream)
-        .setUpstreamDataSourceFactory(chunked)
+        .setUpstreamDataSourceFactory {
+            val requests = WarmUpDataSource((if (measure) http else regular).createDataSource(), graph.resolver::streamForUrl)
+            val upstream = if (measure) MeasuredDataSource(requests, graph.abr.throughput) {
+                graph.resolver.streamForUrl(it.uri.toString())?.isWarmingUp() == true
+            } else requests
+            val sabr = SabrDataSource(graph.resolver)
+            RoutingDataSource(if (measure) MeasuredDataSource(sabr, graph.abr.throughput) else sabr, ChunkedDataSource(upstream, ::chunkSizeFor))
+        }
         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    private val background = cached(false)
+    private val videoCache = cached(true)
+    private val streamCached = DataSource.Factory { RoutingDataSource(videoCache.createDataSource(), background.createDataSource()) { it.key?.startsWith("v:") == true } }
 
     val playback: DataSource.Factory = ResolvingDataSource.Factory(streamCached, PlaybackResolver())
 
     /** Headers of the live stream last resolved, which its segment requests need too. */
     private val liveHeaders = ConcurrentHashMap<String, Map<String, String>>()
 
-    val live: DataSource.Factory = ResolvingDataSource.Factory(http, LiveResolver())
+    val live: DataSource.Factory = liveSource(regular)
+
+    internal fun liveSource(network: DataSource.Factory) = ResolvingDataSource.Factory(graph.abr.measured(network), LiveResolver())
 
     private fun chunkSizeFor(spec: DataSpec): Long {
         val host = spec.uri.host ?: return 0
@@ -112,16 +114,22 @@ class StreamDataSources(private val graph: AppGraph) {
                     val stream = resolve(StreamRequest(id, quality(), height))
                     if (stream.isHls) throw LiveStreamIOException(id)
                     val video = stream.video ?: throw UnplayableIOException("No picture for this video")
-                    dataSpec.to(video.url, "v:$id:${video.itag}", stream)
+                    val index = dataSpec.customData
+                    if (stream.isSabr && (index is Rungs.OpeningIndex || index === Rungs.AlternateIndex)) throw NoIndexIOException()
+                    if (index is Rungs.OpeningIndex) rungs.warmOpening(id, height, index.speed)
+                    dataSpec.buildUpon().setCustomData(uri).build().to(video.url, "v:$id:${video.itag}", stream)
                 }
-                else -> {
-                    val height = uri.getQueryParameter("vh")?.toIntOrNull()
-                    if (height == null) completeCachedKey("a:$id:")?.let { return dataSpec.buildUpon().setKey(it).build() }
-                    val stream = resolve(StreamRequest(id, quality(), height))
-                    if (stream.isHls) throw LiveStreamIOException(id)
-                    dataSpec.to(stream.url, "a:$id:${stream.itag}", stream)
-                }
+                else -> audio(dataSpec, id)
             }
+        }
+
+        private fun audio(dataSpec: DataSpec, id: String): DataSpec {
+            val uri = dataSpec.uri
+            val height = if (uri.host == MediaItems.KIND_AV) uri.getQueryParameter("h")?.toIntOrNull() ?: MediaItems.DEFAULT_HEIGHT else null
+            if (height == null) completeCachedKey("a:$id:")?.let { return dataSpec.buildUpon().setKey(it).build() }
+            val stream = resolve(StreamRequest(id, quality(), height))
+            if (stream.isHls) throw LiveStreamIOException(id)
+            return dataSpec.to(stream.url, "a:$id:${stream.itag}", stream)
         }
     }
 
@@ -143,6 +151,9 @@ class StreamDataSources(private val graph: AppGraph) {
         }
     }
 
+    /** A video's other heights for [RungsMediaSource]: each its own resolve, like the one it opened on. */
+    internal val rungs = WarmRungs(graph, background).also(graph.account::addSwitchListener)
+
     /** A key under which the stream cache holds a whole stream, so it can play with no network at all. */
     private fun completeCachedKey(prefix: String): String? {
         val cache = graph.caches.stream
@@ -154,19 +165,39 @@ class StreamDataSources(private val graph: AppGraph) {
         }
     }
 
+    private fun canPrecache(epoch: Int) = graph.account.epoch == epoch && rungs.speculative
+
+    private fun precacheStream(videoId: String, height: Int?, epoch: Int): ResolvedStream? {
+        if (!canPrecache(epoch)) return null
+        return runCatching { graph.resolver.resolveBlocking(StreamRequest(videoId, quality(), height)) }.getOrNull()
+    }
+
     /**
      * Fetches the opening of a video into the stream cache, so the switch to it
      * starts from local bytes. Blocking; call from IO.
      */
-    fun precache(videoId: String, height: Int?) {
-        val stream = runCatching { graph.resolver.resolveBlocking(StreamRequest(videoId, quality(), height)) }.getOrNull() ?: return
+    fun precache(videoId: String, height: Int?, speed: Float) {
+        val epoch = graph.account.epoch
+        val stream = precacheStream(videoId, height, epoch) ?: return
         if (stream.isHls) return
-        fun warm(url: String, key: String, bytes: Long) {
-            val spec = DataSpec.Builder().setUri(url.toUri()).setKey(key).setPosition(0).setLength(bytes).setHttpRequestHeaders(stream.headers).build()
-            runCatching { CacheWriter(streamCached.createDataSource(), spec, null, null).cache() }
+        fun warm(url: String, key: String, bytes: Long, resolved: ResolvedStream = stream) {
+            if (!canPrecache(epoch)) return
+            val spec = DataSpec.Builder().setUri(url.toUri()).setKey(key).setPosition(0).setLength(bytes).setHttpRequestHeaders(resolved.headers).build()
+            runCatching { rungs.cacheOpening(spec, resolved, epoch) }
         }
         warm(stream.url, "a:$videoId:${stream.itag}", precacheBytes(stream.bitrate, PRECACHE_AUDIO))
-        stream.video?.let { warm(it.url, "v:$videoId:${it.itag}", precacheBytes(it.bitrate, PRECACHE_VIDEO)) }
+        val video = stream.video ?: return
+        val lower = if (stream.isSabr || graph.abr.hold) null else {
+            precacheFallback(video.height, video.bitrate, stream.availableHeights, graph.abr.meter.bitrateEstimate, speed)
+        }
+        // Even when starting lower, the top file supplies the ladder's index.
+        val bytes = if (lower == null) precacheBytes(video.bitrate, PRECACHE_VIDEO) else Rungs.HEAD_BYTES
+        warm(video.url, "v:$videoId:${video.itag}", bytes)
+        if (lower != null) {
+            val fallback = precacheStream(videoId, lower, epoch) ?: return
+            val picture = fallback.video?.takeUnless { fallback.isSabr } ?: return
+            warm(picture.url, "v:$videoId:${picture.itag}", precacheBytes(picture.bitrate, PRECACHE_VIDEO), fallback)
+        }
     }
 
     internal companion object {
@@ -177,6 +208,14 @@ class StreamDataSources(private val graph: AppGraph) {
         /** Twice the 1.5 s the player waits for before starting ([Abr.loadControl]), with the stream's index in front. */
         private const val PRECACHE_SECONDS = 3L
         private const val PRECACHE_MAX = 8L * 1024 * 1024
+
+        fun precacheFallback(own: Int?, bitrate: Int?, heights: List<Int>, estimate: Long, speed: Float): Int? {
+            if (own == null || bitrate == null || estimate <= 0) return null
+            val carries = estimate * RungSelection.FRACTION / speed
+            if (bitrate <= carries) return null
+            val lower = heights.filter { it in 1 until own }.sortedDescending()
+            return lower.firstOrNull { Rungs.bitrate(bitrate, it, own) <= carries } ?: lower.lastOrNull()
+        }
 
         /** Enough of a stream's opening to start on at its bitrate; never less than [floor]. */
         fun precacheBytes(bitrate: Int?, floor: Long): Long =

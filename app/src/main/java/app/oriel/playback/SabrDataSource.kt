@@ -66,18 +66,18 @@ class SabrDataSource(private val resolver: StreamResolver) : BaseDataSource(true
     }
 }
 
-/** Sends `sabr://` names to [sabr] and everything else to [other]. */
+/** Chooses the upstream once per open, before reading any bytes. */
 @OptIn(UnstableApi::class)
-class RoutingDataSource(private val sabr: DataSource, private val other: DataSource) : DataSource {
+class RoutingDataSource(private val first: DataSource, private val other: DataSource, private val route: (DataSpec) -> Boolean = { it.uri.scheme == "sabr" }) : DataSource {
     private var current: DataSource? = null
 
     override fun addTransferListener(transferListener: TransferListener) {
-        sabr.addTransferListener(transferListener)
+        first.addTransferListener(transferListener)
         other.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        val target = if (dataSpec.uri.scheme == "sabr") sabr else other
+        val target = if (route(dataSpec)) first else other
         current = target
         return target.open(dataSpec)
     }

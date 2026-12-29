@@ -24,8 +24,8 @@ android {
         applicationId = "app.oriel"
         minSdk = 26
         targetSdk = 36
-        versionCode = 27
-        versionName = "1.0.0"
+        versionCode = 28
+        versionName = "1.1.0-beta.1"
         // Opt-in usage counts (see Telemetry.kt). Empty, the default, builds an app that reports
         // nowhere and never asks: set -PaptabaseKey=A-EU-… or APTABASE_KEY for official releases.
         val aptabaseKey = (project.findProperty("aptabaseKey") as String?) ?: System.getenv("APTABASE_KEY") ?: ""
@@ -131,6 +131,8 @@ android {
                     it.exclude("**/FrameCostTest.class")
                 }
                 it.systemProperty("oriel.record", project.findProperty("record")?.toString() ?: "false")
+                it.systemProperty("oriel.lab", project.findProperty("lab")?.toString() ?: "false")
+                project.findProperty("labOnly")?.let { only -> it.systemProperty("oriel.labOnly", only.toString()) }
                 it.inputs.dir("src/test/screenshots").withPathSensitivity(PathSensitivity.RELATIVE)
                 it.maxHeapSize = "2g"
                 // QuickJS (cipher solving) is Android-native in the app; its desktop build has the

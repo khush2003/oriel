@@ -23,7 +23,7 @@ class AdaptiveUnavailableIOException(val videoId: String) : IOException("No adap
  * player's own track selection then moves between the variants as the
  * measured bandwidth allows, capped by [QueueController]'s height for the
  * network, which is what YouTube's Auto does and what the merged progressive
- * streams can't: those are one fixed height until the item is rebuilt.
+ * streams do only by the resolves [RungsMediaSource] makes for each height.
  *
  * Segments go through the stream cache, so seeking back replays from disk.
  */
@@ -49,13 +49,13 @@ class AdaptiveSources(private val graph: AppGraph) {
     }
 
     private val http = OkHttpDataSource.Factory(
-        graph.okHttp.newBuilder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build(),
+        graph.okHttp.newBuilder().connectTimeout(12, TimeUnit.SECONDS).mediaClient(graph.abr.throughput),
     )
 
     val dataSource: DataSource.Factory = ResolvingDataSource.Factory(
         CacheDataSource.Factory()
             .setCache(graph.caches.stream)
-            .setUpstreamDataSourceFactory(http)
+            .setUpstreamDataSourceFactory(graph.abr.measured(http))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR),
         Resolver(),
     )
