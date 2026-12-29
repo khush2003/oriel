@@ -131,6 +131,14 @@ class Throughput(private val clock: () -> Long = SystemClock::elapsedRealtime) {
     @Synchronized
     internal fun videoRate(address: String?): Long? = progress[address]?.rate(clock())
 
+    /** The last two seconds can still include the burst that started playback. */
+    @Synchronized
+    internal fun recoveryRate(address: String?, stalled: Boolean): Long? {
+        val recent = lately()?.takeIf { it > 0 }
+        val video = videoRate(address)?.takeIf { it > 0 } ?: return recent
+        return if (stalled) minOf(video, recent ?: video) else recent ?: video
+    }
+
     @Synchronized
     internal fun readingMs(address: String?): Long = reads[address]?.let { clock() - it } ?: 0L
 

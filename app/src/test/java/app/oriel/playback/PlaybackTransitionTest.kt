@@ -36,8 +36,8 @@ class PlaybackTransitionTest {
     @get:Rule val codecs: ShadowMediaCodecConfig = ShadowMediaCodecConfig.withAllDefaultSupportedCodecs()
 
     private val rate = AtomicLong(40_000_000)
-    private fun start(kind: String, audioPauseMs: Long = 0, allowSpeculation: Boolean = true) = LabRun(
-        ApplicationProvider.getApplicationContext(), Scenario(Net("transition", { rate.get() }, audioPauseMs = audioPauseMs), 2f, kind), allowSpeculation,
+    private fun start(kind: String, audioPauseMs: Long = 0, allowSpeculation: Boolean = true, resolved: Boolean = false) = LabRun(
+        ApplicationProvider.getApplicationContext(), Scenario(Net("transition", { rate.get() }, audioPauseMs = audioPauseMs), 2f, kind, resolved = resolved), allowSpeculation,
     ).also { it.start() }
 
     @Test fun aPreloadedVideoKeepsItsOwnTransferWhenThePreviousVideoEnds() {
@@ -85,7 +85,7 @@ class PlaybackTransitionTest {
     }
 
     @Test fun slowAudioCannotRestartACompletedVideoSegment() {
-        val run = start(MediaItems.KIND_AV, audioPauseMs = 210)
+        val run = start(MediaItems.KIND_AV, audioPauseMs = 210, resolved = true)
         val player = run.player
         try {
             until { player.isPlaying && player.currentPosition > 1_000 }

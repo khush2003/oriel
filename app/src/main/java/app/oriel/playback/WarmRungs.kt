@@ -10,6 +10,7 @@ import app.oriel.AppGraph
 import app.oriel.core.stream.ResolvedStream
 import app.oriel.core.stream.StreamRequest
 import app.oriel.data.AccountManager
+import app.oriel.data.Transport
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +29,12 @@ internal class WarmRungs(private val graph: AppGraph, private val cache: CacheDa
 
     override val throughput get() = graph.abr.throughput
     override val speculative get() = !graph.network.metered.value && !graph.settings.current.dataSaver
+
+    override fun coldAuto(videoId: String, top: Int): Boolean {
+        if (!graph.network.online.value || graph.settings.current.transport == Transport.SABR) return false
+        if (graph.abr.hold || !graph.settings.isAuto(graph.network.metered.value)) return false
+        return stream(videoId, top) == null
+    }
 
     private fun request(id: String, height: Int) = StreamRequest(id, graph.settings.streamQuality(graph.network.metered.value), height)
     private fun stream(id: String, height: Int) = graph.resolver.cached(request(id, height))

@@ -92,11 +92,18 @@ selection or recovery, and compare:
 ./gradlew '-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8' :app:testDebugUnitTest --tests 'app.oriel.playback.lab.PlaybackLabTest' -Plab=before
 ```
 
-The first-frame column measures when the player starts playing. Sound is off, the server speaks
-HTTP/1.1 and nothing is decoded. A timer models the 4.5 s wait for another file to become usable.
+Append `-PlabOnly=drop` to run 18 shorter Auto cases at 1.35×, 1.7× and 2×. As playback
+starts, delivery falls to 600 kbit/s or 120 ms of 5 Mbit/s each second. Each pair runs on
+HLS, indexed files and indexed files with a competing audio transfer. Use
+`-PlabOnly=offsets` to repeat the burst case at 2× with six different timings
+on each of those three paths.
+
+The first-frame column measures when the player starts playing. The server speaks
+HTTP/1.1 and nothing is decoded. The audio cases consume samples with a fake renderer. A timer models the 4.5 s wait for another file to become usable.
 The waste estimate counts canceled loads retried at a different height and can miss restarts.
-`PlaybackResilienceTest` runs fourteen shorter cases in every build, including a fast line at 4×,
+`PlaybackResilienceTest` runs eighteen shorter cases in every build, including a fast line at 4×,
 an eight-second outage on separate files, a bursty start and a socket going silent on HLS.
+It checks the drop at all three speeds and the climb to 1080p on a fast connection.
 `PlaybackTransitionTest` lowers and restores the quality ceiling during an outage on HLS and
 indexed files. It opens a second video after a fast first one, with and without a buffered
 seek. It also checks metered playback

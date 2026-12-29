@@ -35,10 +35,12 @@ internal class RungChunkSource(
     private var selection: ExoTrackSelection,
     private val dataSource: DataSource,
     private val meter: BandwidthMeter,
+    private val retryAfter: (Long) -> Unit,
 ) : ChunkSource {
     private val extractors = arrayOfNulls<ChunkExtractor>(ladder.rungs.size)
     private var lookedAt = -LOOK_MS
     private var speed = 1f
+    private var awaitingUpgrade = false
 
     init {
         extractors[0] = ladder.opening.openingExtractor
@@ -77,13 +79,14 @@ internal class RungChunkSource(
             for (i in 0 until selection.length()) {
                 val rung = ladder.rungs[selection.getIndexInTrackGroup(i)]
                 if (!ladder.compatible(rung)) selection.excludeTrack(i, BROKEN_MS)
-                else if (!ladder.ready(rung)) selection.excludeTrack(i, NOT_READY_MS)
+                else if (!ladder.ready(rung)) selection.excludeTrack(i, LOOK_MS)
             }
         }
         prepareFit()
     }
 
     private fun prepareFit() {
+        awaitingUpgrade = false
         val index = ladder.opening.index ?: return
         val share = RungSelection.transferShare(index.durationUs / index.length, speed, ladder.throughput.latencyMs() ?: 0, thin = false)
         val carries = (meter.bitrateEstimate * RungSelection.FRACTION * share / speed).toLong()
@@ -91,26 +94,25 @@ internal class RungChunkSource(
         if (candidates.isEmpty()) return
         val fit = Rungs.worth(candidates, carries, ladder::ready) ?: return
         // On mobile, prepare a replacement only after measuring the line or when no allowed file is ready.
-        if (ladder.speculative || ladder.throughput.proven() || candidates.none(ladder::ready)) ladder.warm(fit)
+        val upgrade = fit.height > ladder.opening.height
+        val measureFirst = upgrade || !ladder.speculative
+        if (measureFirst && !ladder.throughput.proven() && candidates.any(ladder::ready)) return
+        ladder.warm(fit)
+        awaitingUpgrade = upgrade && SystemClock.elapsedRealtime() - fit.askedAt < UPGRADE_MS
     }
 
     /** The rungs the pick is made among, highest first: a ceiling leaves some out. */
     private fun picked(): List<Rung> = (0 until selection.length())
         .filter { (selection as? RungSelection)?.allowed(it) != false }
-        .map { selection.getIndexInTrackGroup(it) }.sorted().map { ladder.rungs[it] }
+        .map { ladder.rungs[selection.getIndexInTrackGroup(it)] }.sortedByDescending { it.height }
 
     override fun getNextChunk(loadingInfo: LoadingInfo, loadPositionUs: Long, queue: List<MediaChunk>, out: ChunkHolder) {
         speed = loadingInfo.playbackSpeed
         val previous = queue.lastOrNull()
         look(null)
-        val iterators = Array(selection.length()) { i ->
-            val rung = ladder.rungs[selection.getIndexInTrackGroup(i)]
-            val index = rung.index ?: return@Array MediaChunkIterator.EMPTY
-            val from = next(index, previous, rung, loadPositionUs)
-            // A rung that cuts its segments elsewhere can't be stepped to here; [Rescue] still reaches it, by starting over on it.
-            if (from == null) selection.excludeTrack(i, NOT_READY_MS)
-            from?.let { Segments(rung, index, it) } ?: MediaChunkIterator.EMPTY
-        }
+        // A fast line can queue a minute at the opening height while the higher file resolves.
+        if (awaitingUpgrade && loadPositionUs - loadingInfo.playbackPositionUs >= Rungs.FILE_LEAD_US * speed) return retryAfter(LOOK_MS)
+        val iterators = iterators(previous, loadPositionUs)
         selection.updateSelectedTrack(loadingInfo.playbackPositionUs, loadPositionUs - loadingInfo.playbackPositionUs, C.TIME_UNSET, queue, iterators)
         val at = selection.selectedIndexInTrackGroup
         val rung = ladder.rungs[at]
@@ -136,6 +138,16 @@ internal class RungChunkSource(
             startUs, startUs + index.durationsUs[i], C.TIME_UNSET, C.TIME_UNSET, i.toLong(), 1, 0, extractor,
         )
     }
+
+    private fun iterators(previous: MediaChunk?, loadPositionUs: Long) =
+        Array(selection.length()) { i ->
+            val rung = ladder.rungs[selection.getIndexInTrackGroup(i)]
+            val index = rung.index ?: return@Array MediaChunkIterator.EMPTY
+            val from = next(index, previous, rung, loadPositionUs)
+            // A rung that cuts its segments elsewhere can't be stepped to here; [Rescue] still reaches it, by starting over on it.
+            if (from == null) selection.excludeTrack(i, MISALIGNED_MS)
+            from?.let { Segments(rung, index, it) } ?: MediaChunkIterator.EMPTY
+        }
 
     private fun next(index: ChunkIndex, previous: MediaChunk?, rung: Rung, loadPositionUs: Long): Int? = when {
         previous == null -> if (loadPositionUs >= index.durationUs) index.length else index.getChunkIndex(loadPositionUs)
@@ -179,8 +191,8 @@ internal class RungChunkSource(
 
     private companion object {
         const val LOOK_MS = 250L
-        /** Longer than [LOOK_MS], so a rung stays out between looks, and is in soon after it's ready. */
-        const val NOT_READY_MS = 1_000L
+        const val UPGRADE_MS = 10_000L
+        const val MISALIGNED_MS = 1_000L
         const val BROKEN_MS = 60L * 60_000
         /** Not 403: a refused address is the whole video's to recover ([PlaybackService]). */
         val GONE_HTTP = setOf(404, 410, 416)

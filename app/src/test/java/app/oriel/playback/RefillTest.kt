@@ -33,6 +33,19 @@ class RefillTest {
         assertEquals(1_500_000, refill.needUs(1_000, nowMs = 3_000, bufferedUs = 8_000_000, speed = 2f))
     }
 
+    @Test fun sustainedHeadroomEndsTheRepeatStallPenaltyAtPlaybackSpeed() {
+        val refill = Refill()
+        refill.needUs(1_000)
+        refill.needUs(2_000)
+        fun need(ms: Long, buffered: Long, speed: Float = 1.7f) = refill.needUs(3_000, 3_000 + ms, buffered, speed)
+        assertEquals(10_000_000, need(0, 0))
+        assertEquals(10_000_000, need(700, 1_600_000))
+        assertEquals(10_000_000, need(1_400, 2_000_000))
+        assertEquals(10_000_000, need(2_100, 3_600_000))
+        assertEquals(2_000_000, need(2_800, 5_200_000))
+        assertEquals(10_000_000, need(2_900, 5_300_000, speed = 2f))
+    }
+
     @Test fun aTrickleStillWaits() {
         val refill = Refill()
         refill.needUs(1_000, nowMs = 1_000, bufferedUs = 0)

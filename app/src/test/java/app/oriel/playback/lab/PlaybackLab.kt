@@ -40,6 +40,7 @@ import java.io.File
 import java.nio.file.Files
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The networks every change to playback is measured over. */
 object Nets {
@@ -58,6 +59,21 @@ object Nets {
     /** Wi-Fi fading as it's walked away from, dropped, then mobile data. */
     val SWITCH = Net("switch", { if (it < 18_000) 10 * M else if (it < 22_000) 150 * K else 3 * M }, latencyMs = { if (it < 22_000) 20 else 120 }, resetAt = 22_000)
 
+    fun drop(path: String, speed: Float, intermittent: Boolean = true, sound: Boolean = false, offsetMs: Int = 0): Scenario {
+        val playing = AtomicBoolean()
+        val initial = if (path == MediaItems.KIND_ABR) 5 * M else 12 * M
+        val name = (if (intermittent) "pulse" else "steady") + if (sound) "-audio" else ""
+        val net = Net(if (offsetMs == 0) name else "$name-$offsetMs", { now ->
+            when {
+                !playing.get() -> initial
+                !intermittent -> 600 * K
+                (now + offsetMs) % 1_000 < 120 -> 5 * M
+                else -> 0
+            }
+        }, audioPauseMs = if (sound) 10 else 0)
+        return Scenario(net, speed, path) { playing.set(true) }
+    }
+
     val ALL = listOf(FAST, SLOW, COLLAPSE, BURSTY, LATENCY, LOSSY, OUTAGE, SWITCH)
 
     /** When each network turns bad, for the time to recover. */
@@ -68,7 +84,15 @@ object Nets {
  * [path] is a [MediaItems] kind: the ladder, or the fixed-quality streams that play when no ladder
  * is offered. [height] is Auto's ceiling, or a height picked by hand (not [auto]).
  */
-class Scenario(val net: Net, val speed: Float, val path: String, val auto: Boolean = true, val height: Int = 1080) {
+class Scenario(
+    val net: Net,
+    val speed: Float,
+    val path: String,
+    val auto: Boolean = true,
+    val height: Int = 1080,
+    val resolved: Boolean = false,
+    val onFirstPlay: () -> Unit = {},
+) {
     val name get() = "${if (auto) path else if (path == MediaItems.KIND_ABR) "pick" else "pick-av"}/${net.name}/${speed}x"
 }
 
@@ -142,6 +166,7 @@ class LabRun(private val context: Context, val scenario: Scenario, allowSpeculat
     /** Every height but the one a video opens on takes a resolve and its address's first seconds of refusals to be ready. */
     private val rungs = object : RungStreams {
         override val speculative = allowSpeculation
+        override fun coldAuto(videoId: String, top: Int) = scenario.auto && !scenario.resolved
         private val readyAt = java.util.concurrent.ConcurrentHashMap<Int, Long>()
         override fun offer(videoId: String, top: Int) = RungStreams.Offer(top, InventedMedia.LADDER.map { it.height })
         override fun ready(videoId: String, height: Int) = (readyAt[height] ?: Long.MAX_VALUE) <= now()
@@ -188,7 +213,10 @@ class LabRun(private val context: Context, val scenario: Scenario, allowSpeculat
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     failures = 0
-                    if (firstFrameMs == null) firstFrameMs = now() - preparedAt
+                    if (firstFrameMs == null) {
+                        firstFrameMs = now() - preparedAt
+                        scenario.onFirstPlay()
+                    }
                     stalledAt?.let { stallsAt += it to now() }
                     stalledAt = null
                 } else if (player.playbackState != Player.STATE_ENDED && firstFrameMs != null && stalledAt == null) {

@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -64,6 +65,13 @@ class OrielMediaSourceFactory(
 
     override fun getSupportedTypes(): IntArray = intArrayOf(C.CONTENT_TYPE_OTHER, C.CONTENT_TYPE_HLS)
 
+    /** Share the opening resolve with video while keeping the original item and ceiling in the queue. */
+    private fun audio(item: MediaItem, id: String, height: Int): MediaSource {
+        val uri = "oriel://av/$id?h=$height".toUri()
+        val source = ResolvingDataSource.Factory(dataSourceFactory) { spec -> spec.buildUpon().setUri(uri).build() }
+        return ProgressiveMediaSource.Factory(source).setLoadErrorHandlingPolicy(errors).createMediaSource(item)
+    }
+
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val uri = mediaItem.localConfiguration?.uri
         if (uri?.scheme != "oriel") return progressive.createMediaSource(mediaItem)
@@ -72,12 +80,13 @@ class OrielMediaSourceFactory(
             MediaItems.KIND_HLS -> hls.createMediaSource(mediaItem)
             MediaItems.KIND_ABR -> adaptive.createMediaSource(mediaItem)
             MediaItems.KIND_AV -> {
-                val height = uri.getQueryParameter("h") ?: MediaItems.DEFAULT_HEIGHT.toString()
-                // The item as it is, which the resolver reads as its sound: the player reports the first source's item as the one playing.
-                val audio = progressive.createMediaSource(mediaItem)
+                val top = MediaItems.height(mediaItem) ?: MediaItems.DEFAULT_HEIGHT
+                val speed = openingSpeed()
+                val height = if (rungs == null || MediaItems.restarted(mediaItem)) top else rungs.openingHeight(id, top, speed)
+                val audio = if (height == top) progressive.createMediaSource(mediaItem) else audio(mediaItem, id, height)
                 val picture = MediaItem.Builder().setMediaId("$id#video").setUri("oriel://video/$id?h=$height".toUri()).build()
                 val flat = progressive.createMediaSource(picture)
-                val video = rungs?.let { RungsMediaSource(picture, height.toIntOrNull() ?: MediaItems.DEFAULT_HEIGHT, dataSourceFactory, it, flat, errors, openingSpeed()) } ?: flat
+                val video = rungs?.let { RungsMediaSource(picture, height, dataSourceFactory, it, flat, errors, speed, top) } ?: flat
                 MergingMediaSource(true, true, audio, video)
             }
             else -> progressive.createMediaSource(mediaItem)

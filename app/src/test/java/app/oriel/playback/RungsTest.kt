@@ -52,6 +52,28 @@ class RungsTest {
         assertNull(lower.segment(first.index!!, 0).customData)
     }
 
+    @Test fun aSmallerOpeningIsOnlyForColdAutoAtSpeedWithSpeculation() {
+        val streams = object : RungStreams {
+            override val throughput = Throughput()
+            override var speculative = true
+            var cold = true
+            override fun coldAuto(videoId: String, top: Int) = cold
+            override fun offer(videoId: String, top: Int) = null
+            override fun ready(videoId: String, height: Int) = false
+            override fun warm(videoId: String, height: Int, headBytes: Long) = Unit
+        }
+        fun opening(top: Int = 1080, speed: Float = 2f) = streams.openingHeight("invented", top, speed)
+        assertEquals(480, opening())
+        assertEquals(480, opening(top = 720))
+        assertEquals(360, opening(top = 360))
+        assertEquals(1080, opening(speed = 1f))
+        streams.cold = false
+        assertEquals(1080, opening())
+        streams.cold = true
+        streams.speculative = false
+        assertEquals(1080, opening())
+    }
+
     @Test fun aPeakInTheFileCannotMaskTheRungsEstimatedRates() {
         val bytes = ByteArray(Rungs.HEAD_BYTES.toInt())
         InventedMedia.file(InventedMedia.Rung(720, 2_400_000, 6_000_000), 12).read(0, bytes, bytes.size)

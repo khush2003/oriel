@@ -15,6 +15,16 @@ class OpeningTest {
         }
     }
 
+    @Test fun aProtectedOpeningStopsWaitingAtTheBoundaryOrTimeLimit() {
+        fun ready(id: String, ms: Long, bufferedUs: Long) =
+            opening.ready(id, ms, bufferedUs, 2f, true, separate = false, leadUs = 4_000_000)
+        assertFalse(ready("one", 0, 3_000_000))
+        assertTrue(ready("one", 100, 4_000_000))
+        assertFalse(ready("two", 200, 3_000_000))
+        assertFalse(ready("two", 2_900, 3_100_000))
+        assertTrue(ready("two", 2_950, 3_200_000))
+    }
+
     @Test fun aManualHlsSwitchHasTimeForOverlapWithoutExtendingAnAlreadySlowStart() {
         fun ready(id: String, ms: Long, bufferedUs: Long) =
             opening.ready(id, ms, bufferedUs, 2f, true, separate = false, overlap = true)

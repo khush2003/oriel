@@ -157,6 +157,34 @@ class RungSelectionTest {
         assertEquals(720, pick(0.0))
     }
 
+    @Test fun aRememberedRateAtSpeedBudgetsAWholeSegment() {
+        estimate = 12_000_000
+        assertEquals(480, pick(0.0, speed = 1.35f))
+        assertEquals(5_000_000L, selection.openingLeadUs(1.35f, separate = false))
+        assertEquals(0L, selection.openingLeadUs(1f, separate = false))
+        hold = true
+        assertEquals(0L, selection.openingLeadUs(1.35f, separate = false))
+    }
+
+    @Test fun aSingleFastSampleCannotReleaseAPartialColdSegment() {
+        estimate = 12_000_000
+        pick(0.0, speed = 2f)
+        line(40_000_000, 300)
+        assertEquals(5_000_000L, selection.openingLeadUs(2f, separate = false))
+        assertEquals(10_000_000L, selection.openingLeadUs(1.7f, separate = true))
+        assertEquals(15_000_000L, selection.openingLeadUs(2f, separate = true))
+    }
+
+    @Test fun aFileCanCoverAnotherResolveWhileFastDeliveryStillStartsEarly() {
+        ceilings.limit(group).tracks = intArrayOf(1, 2, 3, 4, 5)
+        line(12_000_000)
+        assertEquals(720, pick(0.0, speed = 2f))
+        assertEquals(10_000_000L, selection.openingLeadUs(2f, separate = true))
+        assertEquals(5_000_000L, selection.openingLeadUs(2f, separate = false))
+        line(40_000_000, 10_000)
+        assertEquals(0L, selection.openingLeadUs(2f, separate = true))
+    }
+
     @Test fun aShortBurstMustCarryAWholeUpgradeBeforeTheBufferRunsOut() {
         estimate = 9_000_000
         assertEquals(720, pick(0.0))

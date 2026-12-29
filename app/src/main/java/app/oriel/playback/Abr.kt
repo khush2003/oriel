@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.SystemClock
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Timeline
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.TransferListener
@@ -151,38 +152,41 @@ private class QuickStart(private val quick: () -> Boolean) : DefaultLoadControl(
     }
 
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
-        val onDemand = parameters.targetLiveOffsetUs == C.TIME_UNSET
         val enough = super.shouldStartPlayback(parameters)
-        if (!onDemand || kind(parameters) == MediaItems.KIND_HLS) return enough
-        if (!parameters.rebuffering) return start(parameters, enough)
+        if (parameters.targetLiveOffsetUs != C.TIME_UNSET) return enough
+        val item = item(parameters)
+        if (MediaItems.kind(item) == MediaItems.KIND_HLS) return enough
+        if (!parameters.rebuffering) return start(parameters, enough, item)
         if (getAllocator(parameters.playerId).totalBytesAllocated >= targetBytes) return true
         val need = refill.needUs(parameters.lastRebufferRealtimeMs, SystemClock.elapsedRealtime(), parameters.bufferedDurationUs, parameters.playbackSpeed)
         // In media time, and never more than the buffer may hold at any speed.
         return parameters.bufferedDurationUs >= minOf((need * parameters.playbackSpeed).toLong(), MOST_US)
     }
 
-    private fun start(parameters: LoadControl.Parameters, enough: Boolean): Boolean {
+    private fun start(parameters: LoadControl.Parameters, enough: Boolean, item: MediaItem?): Boolean {
         val speed = parameters.playbackSpeed
         val bufferedUs = parameters.bufferedDurationUs
         // Media3 can also start below its time threshold when the allocator is full.
         if (enough && bufferedUs < START_US * speed) return true
         val canStart = enough || bufferedUs >= 500_000 * speed && quick()
-        val kind = kind(parameters)
+        val kind = MediaItems.kind(item)
         val separate = when (kind) {
             MediaItems.KIND_AV -> indexed
             MediaItems.KIND_ABR -> false
             else -> return canStart
         }
+        // A replacement is a new period to Media3. A single burst can start it and immediately run dry again.
+        if (video?.recovering() == true && MediaItems.restarted(item)) return enough
         val overlap = kind == MediaItems.KIND_ABR && video?.needsLead(speed) == true
-        return opening.ready(parameters.mediaPeriodId, SystemClock.elapsedRealtime(), bufferedUs, speed, canStart, separate, overlap)
+        val leadUs = if (parameters.playbackPositionUs == 0L) video?.openingLeadUs(speed, separate) ?: 0L else 0L
+        return opening.ready(parameters.mediaPeriodId, SystemClock.elapsedRealtime(), bufferedUs, speed, canStart, separate, overlap, leadUs)
     }
 
-    private fun kind(parameters: LoadControl.Parameters): String? {
+    private fun item(parameters: LoadControl.Parameters): MediaItem? {
         val timeline = parameters.timeline
         val index = timeline.getIndexOfPeriod(parameters.mediaPeriodId.periodUid)
         if (index == C.INDEX_UNSET) return null
-        val item = timeline.getWindow(timeline.getPeriod(index, period).windowIndex, window).mediaItem
-        return MediaItems.kind(item)
+        return timeline.getWindow(timeline.getPeriod(index, period).windowIndex, window).mediaItem
     }
 
     private companion object {
@@ -205,7 +209,7 @@ internal class Opening {
     private var sampledUs = 0L
     private var trickling = false
 
-    fun ready(id: Any, nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean, separate: Boolean = true, overlap: Boolean = false): Boolean {
+    fun ready(id: Any, nowMs: Long, bufferedUs: Long, speed: Float, canStart: Boolean, separate: Boolean = true, overlap: Boolean = false, leadUs: Long = 0): Boolean {
         val discontinuity = bufferedUs < lastUs || lastUs == 0L
         if (started || id != item || discontinuity) {
             item = id
@@ -215,11 +219,12 @@ internal class Opening {
             trickling = false
         }
         lastUs = bufferedUs
-        started = if (overlap) {
+        val ready = if (overlap) {
             bufferedUs >= START_US * speed && (bufferedUs >= OVERLAP_US * speed || nowMs - sinceMs >= OVERLAP_MS)
         } else {
             decide(nowMs, bufferedUs, speed, canStart, separate)
         }
+        started = ready && (bufferedUs >= leadUs || nowMs - sinceMs >= LEAD_WAIT_MS)
         return started
     }
 
@@ -268,6 +273,7 @@ internal class Opening {
     }
 
     private companion object {
+        const val LEAD_WAIT_MS = 2_750L
         const val OVERLAP_MS = 1_100L
         const val OVERLAP_US = 2_500_000L
         const val OBSERVE_MS = 180L
@@ -298,23 +304,33 @@ internal class Refill {
     private var sinceMs = 0L
     private var sinceUs = 0L
     private var fast = false
+    private var sustained = 0
+    private var sampledSpeed = 1f
 
     /** [stalledAtMs] is when the stall being waited out began; [bufferedUs] of video is in hand at [nowMs]. */
     fun needUs(stalledAtMs: Long, nowMs: Long = stalledAtMs, bufferedUs: Long = 0, speed: Float = 1f): Long {
-        if (stalledAtMs != at) {
+        val newStall = stalledAtMs != at
+        if (newStall) {
             count = if (at != C.TIME_UNSET && stalledAtMs - at < MEMORY_MS) count + 1 else 1
             at = stalledAtMs
+        }
+        if (newStall || sampledSpeed != speed || bufferedUs < sinceUs) {
+            sampledSpeed = speed
+            sustained = 0
             sinceMs = nowMs
             sinceUs = bufferedUs
             fast = false
         }
         val watchedMs = nowMs - sinceMs
         if (watchedMs >= WATCH_MS) {
-            fast = (bufferedUs - sinceUs) / speed >= watchedMs * 1_000 * FAST
+            val pace = (bufferedUs - sinceUs) / (watchedMs * 1_000 * speed)
+            fast = pace >= FAST
+            sustained = if (pace >= SUSTAINABLE) sustained + 1 else 0
             sinceMs = nowMs
             sinceUs = bufferedUs
         }
         if (fast) return QUICK_US
+        if (sustained >= 2) return RECOVERED_US
         return NEED_US[(count - 1).coerceIn(0, NEED_US.lastIndex)]
     }
 
@@ -323,6 +339,8 @@ internal class Refill {
         const val WATCH_MS = 700L
         /** Arriving this many times faster than it plays. */
         const val FAST = 2
+        const val SUSTAINABLE = 1.25f
+        const val RECOVERED_US = 2_000_000L
         const val QUICK_US = 1_500_000L
         val NEED_US = longArrayOf(3_000_000, 6_000_000, 10_000_000)
     }

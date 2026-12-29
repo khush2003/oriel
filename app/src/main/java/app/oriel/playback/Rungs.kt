@@ -28,6 +28,7 @@ import androidx.media3.extractor.mp4.FragmentedMp4Extractor
 import androidx.media3.extractor.text.SubtitleParser
 import java.io.EOFException
 import java.io.IOException
+import kotlin.math.ceil
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -48,6 +49,13 @@ interface RungStreams {
 
     val throughput: Throughput
     val speculative: Boolean get() = true
+    fun coldAuto(videoId: String, top: Int): Boolean = false
+
+    fun openingHeight(videoId: String, top: Int, speed: Float): Int {
+        if (speed <= 1f || top <= Rungs.OPENING_HEIGHT || !speculative) return top
+        return if (!throughput.proven() && coldAuto(videoId, top)) Rungs.OPENING_HEIGHT else top
+    }
+
     fun acquire(videoId: String) = Unit
     fun release(videoId: String) = Unit
     fun videoBitrate(videoId: String, height: Int): Int? = null
@@ -82,7 +90,7 @@ internal class Rung(val height: Int, val format: Format, val uri: Uri) {
     fun segment(index: ChunkIndex, i: Int): DataSpec = DataSpec.Builder().setUri(uri).setPosition(index.offsets[i]).setLength(index.sizes[i].toLong()).build()
 }
 
-/** A video's rungs, highest first; the first is the one it opened on, resolved with its sound. */
+/** The first rung opened with the sound. The others may be above or below it. */
 @OptIn(UnstableApi::class)
 internal class Ladder(private val videoId: String, private val streams: RungStreams, val rungs: List<Rung>, val durationUs: Long) {
     val group = rungs.map { it.format }.toTypedArray().let(::TrackGroup)
@@ -108,11 +116,19 @@ internal object Rungs {
     class OpeningIndex(val speed: Float)
     object AlternateIndex
 
+    const val OPENING_HEIGHT = 480
+    const val FILE_LEAD_US = 5_500_000L
     const val HEAD_BYTES = 48L * 1024
     const val MOST_HEAD_BYTES = 4L * 1024 * 1024
     const val ASK_AGAIN_MS = 30_000L
     /** Rungs cut their segments at the same times, give or take a frame's rounding. */
     private const val ALIGN_US = 50_000L
+
+    /** Leave time for the lower file to resolve and its index to arrive before the first switch. */
+    fun openingLeadUs(segmentUs: Long, speed: Float): Long {
+        val segments = ceil(FILE_LEAD_US * speed / segmentUs).toLong()
+        return segments.coerceAtLeast(2) * segmentUs
+    }
 
     // A peak from the opening file's btrt would override every estimated average.
     fun openingFormat(picture: Format, height: Int, bitrate: Int): Format =

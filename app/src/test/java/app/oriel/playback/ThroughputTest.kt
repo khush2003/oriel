@@ -48,6 +48,20 @@ class ThroughputTest {
         assertTrue("already well under what it was: ${throughput.steady()}", throughput.steady()!! < 6_000_000)
     }
 
+    @Test fun aStalledVideoUsesItsOwnSlowTransferDespiteTheOpeningBurst() {
+        read(12_000_000, 1_000)
+        repeat(5) {
+            throughput.begin("video")
+            now += 200
+            throughput.end(15_000, "video")
+        }
+        assertTrue(throughput.recoveryRate("video", stalled = false)!! > 4_000_000)
+        assertEquals(600_000L, throughput.recoveryRate("video", stalled = true))
+        assertEquals(throughput.lately(), throughput.recoveryRate("other", stalled = true))
+        now += 1_500
+        assertEquals(throughput.lately(), throughput.recoveryRate("video", stalled = true))
+    }
+
     @Test fun aSingleFastReadCannotUndoADropButTwoFastTransfersCan() {
         read(700_000, 3_000)
         throughput.doubt(700_000)

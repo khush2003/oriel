@@ -79,6 +79,8 @@ object MediaItems {
         return item.buildUpon().setUri(fresh.appendQueryParameter("again", ((uri.getQueryParameter("again")?.toIntOrNull() ?: 0) + 1).toString()).build()).build()
     }
 
+    internal fun restarted(item: MediaItem?) = item?.localConfiguration?.uri?.getQueryParameter("again") != null
+
     fun metadata(video: Video): MediaMetadata = MediaMetadata.Builder()
         .setTitle(video.title)
         .setArtist(video.channel?.name)
