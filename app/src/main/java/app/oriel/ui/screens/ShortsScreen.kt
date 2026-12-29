@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -50,6 +51,7 @@ import app.oriel.core.model.ShortInfo
 import app.oriel.core.model.ShortSound
 import app.oriel.core.model.Video
 import app.oriel.playback.WatchReporter
+import app.oriel.playback.isUnderWay
 import app.oriel.ui.AppState
 import app.oriel.ui.BackSwipe
 import app.oriel.ui.LiquidPage
@@ -115,6 +117,7 @@ fun ShortsScreen(startId: String?, queue: List<String> = emptyList()) {
     var commentsFor by remember { mutableStateOf<ShortInfo?>(null) }
     var soundFor by remember { mutableStateOf<ShortSound?>(null) }
     var playing by remember { mutableStateOf(false) }
+    var watching by remember { mutableStateOf(false) }
     val reporter = remember { WatchReporter(graph) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -122,6 +125,8 @@ fun ShortsScreen(startId: String?, queue: List<String> = emptyList()) {
                 playing = isPlaying
                 if (!isPlaying) reporter.paused(player.currentPosition)
             }
+
+            override fun onEvents(player: Player, events: Player.Events) { watching = player.isUnderWay }
         }
         player.addListener(listener)
         onDispose {
@@ -184,6 +189,7 @@ fun ShortsScreen(startId: String?, queue: List<String> = emptyList()) {
         Box(
             Modifier
                 .fillMaxSize()
+                .then(if (watching) Modifier.keepScreenOn() else Modifier)
                 .onPlaced { boxCoords[0] = it }
                 .then(
                     if (origin != null && liquid) Modifier.graphicsLayer {

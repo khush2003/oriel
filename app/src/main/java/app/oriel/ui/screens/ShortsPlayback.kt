@@ -19,6 +19,7 @@ import app.oriel.playback.OrielMediaSourceFactory
 import app.oriel.playback.MediaItems
 import app.oriel.playback.OrielLoadErrorPolicy
 import app.oriel.playback.StreamResolveIOException
+import app.oriel.playback.isUnderWay
 import app.oriel.ui.AppState
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -89,7 +90,7 @@ internal class ShortsPlayback(context: android.content.Context, private val grap
     val failed = MutableStateFlow<ShortFailure?>(null)
 
     fun togglePlay(): Boolean {
-        held = player.isPlaying
+        held = player.isUnderWay
         if (held) player.pause() else { if (failed.value != null) retry() else player.play() }
         return !held
     }

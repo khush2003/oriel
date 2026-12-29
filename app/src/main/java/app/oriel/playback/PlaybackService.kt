@@ -396,7 +396,6 @@ class PlaybackService : MediaLibraryService() {
                 refusals[mediaId] = 1
                 graph.yt.forgetAdaptiveManifest(mediaId)
                 player.prepare()
-                player.play()
                 return
             }
             if (refused || causes.any { it is AdaptiveUnavailableIOException } || causes.any { it is androidx.media3.common.ParserException }) {
@@ -415,7 +414,6 @@ class PlaybackService : MediaLibraryService() {
                 refusals[mediaId] = attempts
                 if (attempts <= 3) {
                     player.prepare()
-                    player.play()
                 } else {
                     skipAfterError("This video can't be played right now.")
                 }
@@ -476,7 +474,6 @@ class PlaybackService : MediaLibraryService() {
                     decoderCapped = mediaId to lower
                 }
                 player.prepare()
-                player.play()
             }
             error.errorCode in DECODER_ERRORS -> skipAfterError("This phone can't decode this video. Try a lower quality.")
             error.errorCode in 4000..4999 -> skipAfterError("This phone can't play this video's format.")
