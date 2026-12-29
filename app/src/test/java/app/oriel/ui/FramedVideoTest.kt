@@ -9,6 +9,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.test.utils.FakeClock
+import androidx.media3.test.utils.robolectric.RobolectricUtil.runMainLooperUntil
 import androidx.media3.test.utils.robolectric.ShadowMediaCodecConfig
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.playUntilPosition
 import androidx.media3.test.utils.robolectric.TestPlayerRunHelper.runUntilPlaybackState
@@ -74,9 +75,11 @@ class FramedVideoTest {
         picture(false)
         playUntilPosition(player, 1, 500)
         assertNotEquals("b", framed.id)
+        // Held inside the clip: the fake clock can reach its end before a frame is decoded.
+        player.pause()
+        player.seekTo(500)
         picture(true)
-        playUntilPosition(player, 1, 1_500)
-        assertEquals("b", framed.id)
+        runMainLooperUntil { framed.id == "b" }
     }
 
     private fun picture(on: Boolean) {
