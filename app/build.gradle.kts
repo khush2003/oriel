@@ -199,7 +199,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 
-    hostQuickJsNative("io.github.dokar3:quickjs-kt-jvm:1.0.15")
+    hostQuickJsNative("io.github.dokar3:quickjs-kt-jvm:1.1.4")
     testImplementation("junit:junit:4.13.2")
     // Fake MediaCodec decoders, so ExoPlayer can play a live stream under Robolectric.
     testImplementation("androidx.media3:media3-test-utils-robolectric:1.11.1")
