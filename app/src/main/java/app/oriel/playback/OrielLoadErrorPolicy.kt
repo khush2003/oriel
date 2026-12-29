@@ -41,7 +41,7 @@ class OrielLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(RETRIES) {
 
         /** Failures that asking again can't fix; see the class comment. */
         fun isFinal(error: Throwable): Boolean = generateSequence(error) { it.cause }.any { e ->
-            e is LiveStreamIOException || e is StreamResolveIOException || e is UnplayableIOException || e is AdaptiveUnavailableIOException ||
+            e is LiveStreamIOException || e is StreamResolveIOException || e is UnplayableIOException || e is AdaptiveUnavailableIOException || e is NoIndexIOException ||
                 (e is SabrIOException && e.refused) ||
                 (e is HttpDataSource.InvalidResponseCodeException && e.responseCode in FINAL_HTTP)
         }

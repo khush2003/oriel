@@ -92,8 +92,9 @@ class AppGraph(val context: Context) {
 
     val settings = Settings(context)
     val telemetry = Telemetry(settings, scope)
+    private val throughput = app.oriel.playback.Throughput()
     val network = NetworkMonitor(context)
-    val connection = Connection(network, { yt }, scope).also { network.onSwitch = it::onSwitch }
+    val connection = Connection(network, { yt }, scope).also { network.onSwitch = { it.onSwitch(); throughput.reset() } }
     val ahead = Ahead(context, settings, connection, scope)
 
     private val logger = InnerTubeLogger { event ->
@@ -192,7 +193,7 @@ class AppGraph(val context: Context) {
     /** Which sound a video starts in, read as each HLS ladder is parsed. */
     fun audioPreference(): AudioPreference = sessionAudio ?: AudioPreference(preferOriginal = settings.current.preferOriginalAudio)
     @get:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    val abr by lazy { app.oriel.playback.Abr(context) }
+    val abr by lazy { app.oriel.playback.Abr(context, throughput) }
 
     private val session = context.getSharedPreferences("session", Context.MODE_PRIVATE)
 

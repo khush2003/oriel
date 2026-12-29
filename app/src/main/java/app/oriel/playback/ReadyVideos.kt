@@ -17,6 +17,16 @@ import androidx.media3.exoplayer.source.preload.PreloadManagerListener
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import app.oriel.AppGraph
 
+/** At high speeds the 90 s media buffer cannot hold a full 30 s of playout. */
+internal fun Player.hasPlaybackLead(): Boolean {
+    if (totalBufferedDuration >= 30_000 * minOf(playbackParameters.speed, 2.5f)) return true
+    return duration != C.TIME_UNSET && bufferedPosition >= duration - 1_000
+}
+
+/** [Player.isPlaying] is false during the initial load and every rebuffer. */
+internal fun Player.needsBandwidth(): Boolean =
+    playbackState == Player.STATE_BUFFERING || isPlaying && !hasPlaybackLead()
+
 /**
  * The main player, and the videos likely to be tapped next loaded ahead in its own pipeline, so
  * one of them starts from memory. The loading gives way to whatever is playing. Main thread only.
@@ -34,14 +44,17 @@ class ReadyVideos(context: Context, graph: AppGraph) {
 
     private val builder = DefaultPreloadManager.Builder(context) { rank -> wanted(rank) }
         .setMediaSourceFactory(
-            OrielMediaSourceFactory(graph.dataSources.playback, graph.dataSources.live, graph.adaptive.dataSource, graph::audioPreference) {
+            OrielMediaSourceFactory(
+                graph.dataSources.playback, graph.dataSources.live, graph.adaptive.dataSource, graph::audioPreference,
+                graph.dataSources.rungs, { graph.settings.current.defaultSpeed },
+            ) {
                 graph.settings.lowAudio(graph.network.metered.value)
             },
         )
         .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
         .setLoadControl(Abr.loadControl { graph.connection.roomy })
         .setBandwidthMeter(graph.abr.meter)
-        .setTrackSelectorFactory { graph.abr.trackSelector(it).also { s -> selector = s } }
+        .setTrackSelectorFactory { graph.abr.trackSelector(it) { graph.abr.hold }.also { s -> selector = s } }
 
     /** The one last made: the manager's, as it's built after the player. */
     private lateinit var selector: DefaultTrackSelector
