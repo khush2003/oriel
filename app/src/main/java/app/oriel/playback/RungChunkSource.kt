@@ -61,8 +61,11 @@ internal class RungChunkSource(
 
     override fun maybeThrowError() = Unit
 
-    override fun getPreferredQueueSize(playbackPositionUs: Long, queue: List<MediaChunk>): Int =
-        if (selection.length() < 2) queue.size else selection.evaluateQueueSize(playbackPositionUs, queue)
+    override fun getPreferredQueueSize(playbackPositionUs: Long, queue: List<MediaChunk>): Int {
+        if (selection.length() < 2) return queue.size
+        look(null)
+        return selection.evaluateQueueSize(playbackPositionUs, queue)
+    }
 
     override fun shouldCancelLoad(playbackPositionUs: Long, loadingChunk: Chunk, queue: List<MediaChunk>): Boolean {
         look(loadingChunk)
@@ -108,19 +111,27 @@ internal class RungChunkSource(
 
     override fun getNextChunk(loadingInfo: LoadingInfo, loadPositionUs: Long, queue: List<MediaChunk>, out: ChunkHolder) {
         speed = loadingInfo.playbackSpeed
+        if (loadPositionUs >= ladder.durationUs) {
+            out.endOfStream = true
+            return
+        }
         val previous = queue.lastOrNull()
         look(null)
         // A fast line can queue a minute at the opening height while the higher file resolves.
-        if (awaitingUpgrade && loadPositionUs - loadingInfo.playbackPositionUs >= Rungs.FILE_LEAD_US * speed) return retryAfter(LOOK_MS)
+        val aheadUs = loadPositionUs - loadingInfo.playbackPositionUs
+        if (awaitingUpgrade && canWaitForUpgrade(loadingInfo, aheadUs)) return retryAfter(LOOK_MS)
         val iterators = iterators(previous, loadPositionUs)
-        selection.updateSelectedTrack(loadingInfo.playbackPositionUs, loadPositionUs - loadingInfo.playbackPositionUs, C.TIME_UNSET, queue, iterators)
+        selection.updateSelectedTrack(loadingInfo.playbackPositionUs, aheadUs, C.TIME_UNSET, queue, iterators)
         val at = selection.selectedIndexInTrackGroup
         val rung = ladder.rungs[at]
         ladder.warm(rung)
         val extractor = extractors[at]
         val index = rung.index
         if (extractor == null || index == null) {
-            out.chunk = RungHead(dataSource, rung, rung.uri, rung.headBytes, rung.format, selection.selectionReason, selection.selectionData)
+            out.chunk = RungHead(
+                dataSource, rung, rung.uri, rung.headBytes, rung.format, selection.selectionReason, selection.selectionData,
+                upgrade = rung.height > ladder.opening.height,
+            )
             return
         }
         // Only where every rung is left out does the pick land on one that cuts elsewhere: the segment under the cut, then.
@@ -137,6 +148,12 @@ internal class RungChunkSource(
             dataSource, rung.segment(index, i), rung.format, selection.selectionReason, selection.selectionData,
             startUs, startUs + index.durationsUs[i], C.TIME_UNSET, C.TIME_UNSET, i.toLong(), 1, 0, extractor,
         )
+    }
+
+    private fun canWaitForUpgrade(info: LoadingInfo, aheadUs: Long): Boolean {
+        if (info.rebufferedSince(SystemClock.elapsedRealtime() - UPGRADE_MS)) return false
+        val lead = if (info.playbackPositionUs == 0L) (selection as? RungSelection)?.openingLeadUs(speed, separate = true) else null
+        return aheadUs >= maxOf((Rungs.FILE_LEAD_US * speed).toLong(), lead ?: 0L)
     }
 
     private fun iterators(previous: MediaChunk?, loadPositionUs: Long) =

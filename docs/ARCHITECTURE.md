@@ -51,7 +51,8 @@ With less than five seconds of playout buffered, a higher rung must fit a whole 
 the available time. A partially loaded segment can get up to three extra seconds during a dip
 while a complete lower-quality replacement still fits. With under five seconds left, Auto
 also checks the rate between the first and latest bytes of the current segment. Once
-those samples span 600 ms, the player can switch during a gap between bursts. A dead
+those samples span 600 ms, Auto can switch during a pause using the rate up to the last
+byte. A gap of at least a second resets that measurement when bytes resume. A dead
 socket still resumes a partial transfer at the same byte. If HLS requires the same segment again
 at the same quality, the player lets the retry proceed.
 Video reads are tracked per period, including across buffered seeks and playlist transitions,
@@ -80,15 +81,17 @@ seconds of playout. Two fast transfers can restore the bandwidth estimate before
 segments fill the rest of the video at low quality.
 
 Above the HLS ladder or without one, `RungsMediaSource` switches between indexed files at aligned
-segment boundaries. Each height needs its own resolve. A lower H.264 file can join the queue
-if a hardware decoder supports its format. Other codec changes require a new source.
+segment boundaries. Each height needs its own resolve. A hardware decoder must support the new format
+to switch to H.264 or climb to VP9 or AV1. Other codec changes require a new source.
 On unmetered connections without Data Saver, `WarmRungs` can prepare a smaller file alongside
 the opening index. Under those conditions, Auto above 1× can open an unresolved file
 at 480p on an unmeasured connection. Audio shares the opening resolve. Auto aims for
 at least two complete segments covering 5.5 seconds of playout before starting, subject
 to the same time limit. At 2× that takes three five-second segments. The original
-ceiling stays in the queue. While a higher file resolves, loading ahead pauses at
-the first segment boundary beyond 5.5 seconds of playout for up to ten seconds. A pending file is reconsidered
+ceiling stays in the queue. If the ceiling is still unresolved, a restart can reuse the
+cached 480p opening. While a higher file resolves, loading ahead can pause for up to
+ten seconds once both the opening target and 5.5 seconds of playout are covered. A stall disables
+this pause for ten seconds to allow a refill. A pending file is reconsidered
 every 250 ms during a cancellable transfer.
 On metered connections and with Data Saver, a measured shortfall can
 still trigger preparation of a suitable file. While buffering, delivery below half the required

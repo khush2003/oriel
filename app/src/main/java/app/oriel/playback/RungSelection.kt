@@ -226,8 +226,10 @@ internal class RungSelection(
         val now = minOf(throughput.lately(NOW_MS) ?: lately, lately)
         val silentMs = silentMs(loadingChunk)
         val pace = transferRate(slackUs)
+        // The meter counts an unfinished gap as slow delivery even before the next burst arrives.
         val limit = pace ?: Long.MAX_VALUE
-        val rate = minOf(expectedRate(slackUs, lately, now), limit)
+        val paused = pace?.takeIf { silentMs >= Abandon.PAUSE_MS }
+        val rate = paused ?: minOf(expectedRate(slackUs, lately, now), limit)
         // A rung left out for now is no rung to give this one up for.
         val open = alternatives(bitrate) ?: return false
         val segment = segment(loadingChunk, slackUs)
@@ -236,11 +238,12 @@ internal class RungSelection(
         if (Abandon.dead(slackUs, silentMs)) {
             retriedAtUs = loadingChunk.startTimeUs
         } else {
-            if (keepTransfer(loadingChunk, segment, open.last(), now)) return false
+            val recent = paused ?: minOf(now, limit)
+            if (keepTransfer(loadingChunk, segment, open.last(), recent)) return false
             gaveUpAtUs = queue.lastOrNull { it.isLoadCompleted }?.endTimeUs ?: NOTHING_US
             gaveUpStartUs = loadingChunk.startTimeUs
             gaveUpBitrate = bitrate
-            minOf(now, limit).takeIf { it > 0 }?.let(throughput::doubt)
+            recent.takeIf { it > 0 }?.let(throughput::doubt)
         }
         gaveUp = WeakReference(loadingChunk)
         return true
@@ -274,7 +277,9 @@ internal class RungSelection(
         val bytes = loading.bytesLoaded()
         val changed = loading !== watched?.get()
         if (changed) atRiskSince = C.TIME_UNSET
-        if (changed || watchedBytes == 0L) {
+        // Media3 can resume the same chunk on a fresh socket after timeout and backoff.
+        val resumed = bytes != watchedBytes && now - movedAt >= Abandon.SILENT_LEAST_MS
+        if (changed || watchedBytes == 0L || resumed) {
             firstAt = now
             firstBytes = bytes
         }
@@ -412,10 +417,10 @@ internal object Abandon {
     /** Whether a connection has gone dead: three seconds without a byte, or half the time until its segment is needed, down to one. */
     fun dead(slackUs: Long, silentMs: Long): Boolean = silentMs >= (slackUs / 2_000).coerceIn(SILENT_LEAST_MS, SILENT_MS)
 
-    private const val PAUSE_MS = 200L
+    const val PAUSE_MS = 200L
     private const val DIP_MS = 3_000L
     private const val SILENT_MS = 3_000L
-    private const val SILENT_LEAST_MS = 1_000L
+    const val SILENT_LEAST_MS = 1_000L
     private const val SILENT_DUE_US = 10_000_000L
     /** The share of the time it has that one segment may take: the rest stays in hand. */
     private const val ROOM = 0.6

@@ -47,6 +47,7 @@ class PlaybackResilienceTest {
                 Scenario(Nets.SLOW, 1f, MediaItems.KIND_AV),
                 Scenario(Nets.BURSTY, 1f, MediaItems.KIND_AV),
                 Scenario(Nets.LOSSY, 1f, MediaItems.KIND_ABR, auto = false),
+                Scenario(Nets.LOSSY, 2f, MediaItems.KIND_ABR),
                 Scenario(Nets.BURSTY, 2f, MediaItems.KIND_AV),
                 Scenario(slowSecond, 3f, MediaItems.KIND_AV, auto = false),
                 Scenario(Nets.LATENCY, 2f, MediaItems.KIND_AV),
@@ -112,7 +113,7 @@ class PlaybackResilienceTest {
     }
 
     private fun checkOpenings(results: Map<String, Result>) {
-        for (name in listOf("av/bursty/1.0x", "av/bursty/2.0x", "pick/lossy/1.0x")) {
+        for (name in listOf("av/bursty/1.0x", "av/bursty/2.0x", "pick/lossy/1.0x", "abr/lossy/2.0x")) {
             val result = results.getValue(name)
             assertTrue(result.row(), result.errors == 0 && result.playedMs > 20_000 && result.stalls == 0)
         }

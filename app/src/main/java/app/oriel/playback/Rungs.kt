@@ -51,9 +51,12 @@ interface RungStreams {
     val speculative: Boolean get() = true
     fun coldAuto(videoId: String, top: Int): Boolean = false
 
-    fun openingHeight(videoId: String, top: Int, speed: Float): Int {
-        if (speed <= 1f || top <= Rungs.OPENING_HEIGHT || !speculative) return top
-        return if (!throughput.proven() && coldAuto(videoId, top)) Rungs.OPENING_HEIGHT else top
+    fun openingHeight(videoId: String, top: Int, speed: Float, restarting: Boolean = false): Int {
+        val opening = Rungs.OPENING_HEIGHT
+        if (top <= opening || !speculative) return top
+        // A restart needs the index and sound again, even when a lower segment is ready.
+        val smaller = if (restarting) offer(videoId, opening) != null && compatible(videoId, opening) else speed > 1f && !throughput.proven()
+        return if (smaller && coldAuto(videoId, top)) opening else top
     }
 
     fun acquire(videoId: String) = Unit
@@ -130,21 +133,29 @@ internal object Rungs {
         return segments.coerceAtLeast(2) * segmentUs
     }
 
+    /** Scaling a rounded 854×480 literally would put 1080p one pixel over the 1920 limit. */
+    fun scaledWidth(width: Int, own: Int, height: Int): Int {
+        val standard = kotlin.math.abs(width * 9L - own * 16L) <= 9
+        val halfWidth = if (standard) (height * 8L + 4) / 9 else (width.toLong() * height + own) / (2L * own)
+        return halfWidth.toInt().coerceAtLeast(1) * 2
+    }
+
     // A peak from the opening file's btrt would override every estimated average.
     fun openingFormat(picture: Format, height: Int, bitrate: Int): Format =
         picture.buildUpon().setId(height.toString()).setPeakBitrate(Format.NO_VALUE).setAverageBitrate(bitrate).build()
 
     /** The extractor queues the real format at the boundary, even when the ladder assumed another codec. */
-    fun canQueue(expected: Format, actual: Format?, supported: (Format) -> Boolean = ::hardwareAvc): Boolean {
+    fun canQueue(expected: Format, actual: Format?, upgrade: Boolean = false, supported: (Format) -> Boolean = ::hardwareDecoder): Boolean {
         val mime = actual?.sampleMimeType ?: return false
         if (mime == expected.sampleMimeType) return true
-        if (actual.drmInitData != null || mime != MimeTypes.VIDEO_H264) return false
+        val higher = upgrade && (mime == MimeTypes.VIDEO_VP9 || mime == MimeTypes.VIDEO_AV1)
+        if (actual.drmInitData != null || mime != MimeTypes.VIDEO_H264 && !higher) return false
         return actual.width > 0 && actual.height > 0 && supported(actual)
     }
 
-    private fun hardwareAvc(actual: Format): Boolean = try {
+    private fun hardwareDecoder(actual: Format): Boolean = try {
         val format = MediaFormatUtil.createMediaFormatFromFormat(actual)
-        MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_H264, false, false).any {
+        MediaCodecUtil.getDecoderInfos(requireNotNull(actual.sampleMimeType), false, false).any {
             it.hardwareAccelerated && it.capabilities?.isFormatSupported(format) == true
         }
     } catch (_: IllegalArgumentException) {
@@ -203,11 +214,20 @@ internal object Rungs {
  * is then ready for the rung's segments; [short] says the opening asked for ended before the index did.
  */
 @OptIn(UnstableApi::class)
-internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private val bytes: Long, format: Format, reason: Int = C.SELECTION_REASON_UNKNOWN, data: Any? = null, speed: Float = 1f) :
-    Chunk(
-        source, DataSpec.Builder().setUri(uri).setLength(bytes).setCustomData(if (rung == null) Rungs.OpeningIndex(speed) else Rungs.AlternateIndex).build(),
-        C.DATA_TYPE_MEDIA_INITIALIZATION, format, reason, data, C.TIME_UNSET, C.TIME_UNSET, null,
-    ) {
+internal class RungHead(
+    source: DataSource,
+    val rung: Rung?,
+    uri: Uri,
+    private val bytes: Long,
+    format: Format,
+    reason: Int = C.SELECTION_REASON_UNKNOWN,
+    data: Any? = null,
+    speed: Float = 1f,
+    private val upgrade: Boolean = false,
+) : Chunk(
+    source, DataSpec.Builder().setUri(uri).setLength(bytes).setCustomData(if (rung == null) Rungs.OpeningIndex(speed) else Rungs.AlternateIndex).build(),
+    C.DATA_TYPE_MEDIA_INITIALIZATION, format, reason, data, C.TIME_UNSET, C.TIME_UNSET, null,
+) {
     @Volatile private var canceled = false
     @Volatile var extractor: ChunkExtractor? = null
         private set
@@ -254,7 +274,7 @@ internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private v
             known() -> {
                 if (reading.chunkIndex?.let(Rungs::usable) != true) throw NoIndexIOException()
                 val actual = reading.sampleFormats?.firstOrNull { MimeTypes.isVideo(it.sampleMimeType) }
-                if (rung != null && !Rungs.canQueue(trackFormat, actual)) throw CodecMismatchIOException(rung.height)
+                if (rung != null && !Rungs.canQueue(trackFormat, actual, upgrade)) throw CodecMismatchIOException(rung.height)
                 return true
             }
             // Nothing more to ask for: the index isn't there, or the file ended before what was asked.

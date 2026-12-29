@@ -38,7 +38,7 @@ object InventedMedia {
     private const val FRAMES = (SEGMENT_MS / FRAME_MS).toInt()
 
     class Rung(val height: Int, val bitrate: Int, val peak: Int = 0) {
-        val width = height * 16 / 9
+        val width = (height * 8 + 4) / 9 * 2
         val segmentBytes = bitrate / 8 * SEGMENT_MS / 1000
     }
 

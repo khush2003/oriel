@@ -44,11 +44,13 @@ class OrielMediaSourceFactory(
     private val hls = HlsMediaSource.Factory(liveDataSourceFactory).setAllowChunklessPreparation(true).setPlaylistParserFactory(audioOrder)
     private val adaptive = HlsMediaSource.Factory(adaptiveDataSourceFactory).setAllowChunklessPreparation(true).setPlaylistParserFactory(audioOrder)
 
+    private var drm: DrmSessionManagerProvider? = null
     private var errors: LoadErrorHandlingPolicy = OrielLoadErrorPolicy()
 
     init { setLoadErrorHandlingPolicy(errors) }
 
     override fun setDrmSessionManagerProvider(drmSessionManagerProvider: DrmSessionManagerProvider): MediaSource.Factory {
+        drm = drmSessionManagerProvider
         progressive.setDrmSessionManagerProvider(drmSessionManagerProvider)
         hls.setDrmSessionManagerProvider(drmSessionManagerProvider)
         adaptive.setDrmSessionManagerProvider(drmSessionManagerProvider)
@@ -69,7 +71,9 @@ class OrielMediaSourceFactory(
     private fun audio(item: MediaItem, id: String, height: Int): MediaSource {
         val uri = "oriel://av/$id?h=$height".toUri()
         val source = ResolvingDataSource.Factory(dataSourceFactory) { spec -> spec.buildUpon().setUri(uri).build() }
-        return ProgressiveMediaSource.Factory(source).setLoadErrorHandlingPolicy(errors).createMediaSource(item)
+        val factory = ProgressiveMediaSource.Factory(source, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true))
+        drm?.let(factory::setDrmSessionManagerProvider)
+        return factory.setLoadErrorHandlingPolicy(errors).createMediaSource(item)
     }
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
@@ -82,10 +86,10 @@ class OrielMediaSourceFactory(
             MediaItems.KIND_AV -> {
                 val top = MediaItems.height(mediaItem) ?: MediaItems.DEFAULT_HEIGHT
                 val speed = openingSpeed()
-                val height = if (rungs == null || MediaItems.restarted(mediaItem)) top else rungs.openingHeight(id, top, speed)
+                val height = rungs?.openingHeight(id, top, speed, MediaItems.restarted(mediaItem)) ?: top
                 val audio = if (height == top) progressive.createMediaSource(mediaItem) else audio(mediaItem, id, height)
-                val picture = MediaItem.Builder().setMediaId("$id#video").setUri("oriel://video/$id?h=$height".toUri()).build()
-                val flat = progressive.createMediaSource(picture)
+                val picture = MediaItem.Builder().setMediaId("$id#video").setUri(Rungs.uri(id, height)).build()
+                val flat = progressive.createMediaSource(picture.buildUpon().setUri(Rungs.uri(id, top)).build())
                 val video = rungs?.let { RungsMediaSource(picture, height, dataSourceFactory, it, flat, errors, speed, top) } ?: flat
                 MergingMediaSource(true, true, audio, video)
             }

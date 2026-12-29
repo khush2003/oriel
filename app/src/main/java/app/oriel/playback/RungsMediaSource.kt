@@ -109,7 +109,7 @@ internal class RungsMediaSource(
             // Each height is resolved on its own and may come in another codec: only the kind of picture is taken as known.
             val format = opening.format.buildUpon().setId(height.toString()).setAverageBitrate(Rungs.bitrate(bitrate, height, own))
                 .setCodecs(null).setInitializationData(null).setColorInfo(null).setFrameRate(Format.NO_VALUE.toFloat())
-            if (picture.width > 0 && picture.height > 0) format.setWidth(picture.width * height / own).setHeight(picture.height * height / own)
+            if (picture.width > 0 && picture.height > 0) format.setWidth(Rungs.scaledWidth(picture.width, own, height)).setHeight(picture.height * height / own)
             Rung(height, format.build(), Rungs.uri(videoId, height))
         }
         return Ladder(videoId, streams, listOf(opening) + others, index.durationUs)

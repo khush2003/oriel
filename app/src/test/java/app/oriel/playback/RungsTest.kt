@@ -58,7 +58,10 @@ class RungsTest {
             override var speculative = true
             var cold = true
             override fun coldAuto(videoId: String, top: Int) = cold
-            override fun offer(videoId: String, top: Int) = null
+            var cached = false
+            var rejected = false
+            override fun offer(videoId: String, top: Int) = if (cached && top == 480) RungStreams.Offer(480, listOf(144, 480, 1080)) else null
+            override fun compatible(videoId: String, height: Int) = !rejected
             override fun ready(videoId: String, height: Int) = false
             override fun warm(videoId: String, height: Int, headBytes: Long) = Unit
         }
@@ -72,6 +75,22 @@ class RungsTest {
         streams.cold = true
         streams.speculative = false
         assertEquals(1080, opening())
+
+        fun restart() = streams.openingHeight("invented", 1080, 2f, restarting = true)
+        streams.speculative = true
+        streams.throughput.begin()
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(2))
+        streams.throughput.end(400_000)
+        assertTrue(streams.throughput.proven())
+        assertEquals(1080, restart())
+        streams.cached = true
+        assertEquals(1080, opening())
+        assertEquals(480, restart())
+        streams.rejected = true
+        assertEquals(1080, restart())
+        streams.rejected = false
+        streams.cold = false
+        assertEquals(1080, restart())
     }
 
     @Test fun aPeakInTheFileCannotMaskTheRungsEstimatedRates() {
@@ -91,6 +110,26 @@ class RungsTest {
         assertFalse(Rungs.canQueue(opening, avc) { false })
         assertFalse(Rungs.canQueue(avc, opening) { true })
         assertFalse(Rungs.canQueue(opening, avc.buildUpon().setHeight(Format.NO_VALUE).build()) { true })
+    }
+
+    @Test fun roundedOpeningDimensionsStayWithinTheAdaptiveCeiling() {
+        for (height in listOf(720, 1080, 1440, 2160)) {
+            assertEquals((height * 16 + 8) / 9, Rungs.scaledWidth(854, 480, height))
+        }
+        assertEquals(960, Rungs.scaledWidth(640, 480, 720))
+        assertEquals(1440, Rungs.scaledWidth(960, 480, 720))
+    }
+
+    @Test fun anAvcOpeningCanClimbToHardwareSupportedVp9OrAv1() {
+        val avc = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).build()
+        val vp9 = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(1920).setHeight(1080).build()
+        assertTrue(Rungs.canQueue(avc, vp9, upgrade = true) { it === vp9 })
+        val av1 = vp9.buildUpon().setSampleMimeType(MimeTypes.VIDEO_AV1).build()
+        assertTrue(Rungs.canQueue(avc, av1, upgrade = true) { it === av1 })
+        assertFalse(Rungs.canQueue(avc, av1, upgrade = true) { false })
+        assertFalse(Rungs.canQueue(avc, vp9, upgrade = true) { false })
+        assertFalse(Rungs.canQueue(avc, vp9) { true })
+        assertFalse(Rungs.canQueue(avc, vp9.buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265).build(), upgrade = true) { true })
     }
 
     @Test fun anUnsupportedCodecIsRejectedBeforeItsMediaEntersTheQueue() {
