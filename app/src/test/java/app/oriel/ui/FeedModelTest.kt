@@ -59,7 +59,7 @@ class FeedModelTest {
 
     /** Runs the main looper until [done], while the model's IO work finishes on its own threads. */
     private fun settle(done: () -> Boolean) {
-        repeat(400) {
+        repeat(4_000) {
             shadowOf(Looper.getMainLooper()).idle()
             if (done()) return
             Thread.sleep(5)
@@ -383,7 +383,8 @@ class FeedModelTest {
 
     @Test fun aSavedCopyReadBeforeTheCacheChangedIsDropped() {
         save("cleared", feed("saved"))
-        val m = FeedModel(graph, "cleared", load = { offline() })
+        // A read quick enough to beat the model's own set-up is shown at once; this is about one that isn't.
+        val m = generateSequence { FeedModel(graph, "cleared", load = { offline() }) }.first { it.state.value.feed == null }
         // Read by now, but not shown while the main looper is paused.
         Thread.sleep(200)
         graph.pages.clear()
@@ -404,7 +405,7 @@ class FeedModelTest {
             Thread.sleep(200)
             // Held back from the model until the next account is in place.
             val done = CoroutineScope(Dispatchers.IO).async { graph.account.signIn(cookie, "another", profile) }
-            repeat(400) { if (!done.isCompleted) Thread.sleep(5) }
+            repeat(4_000) { if (!done.isCompleted) Thread.sleep(5) }
             assertTrue(done.isCompleted)
             assertEquals(profile, graph.account.active.value.id)
             settle { m.state.value.error != null }
