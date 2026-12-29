@@ -1,5 +1,7 @@
 package app.oriel.playback
 
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -37,7 +39,7 @@ import java.io.IOException
  * so the player can take each segment from whichever height the line carries ([RungSelection]), as
  * it does on YouTube's HLS ladder, with no reload between them.
  *
- * It opens on [top], which is resolved with the sound; the heights under it are each a resolve of
+ * It opens on [openingHeight], resolved with the sound. Other heights up to [ceiling] are each a resolve of
  * their own and join as they're made ready ([RungChunkSource]). A stream with no index in its
  * opening, or one read over SABR (a session a request, where this asks a segment at a time), plays as
  * [flat], the one file at one height.
@@ -45,12 +47,13 @@ import java.io.IOException
 @OptIn(UnstableApi::class)
 internal class RungsMediaSource(
     private val item: MediaItem,
-    private val top: Int,
+    private val openingHeight: Int,
     private val dataSources: DataSource.Factory,
     private val streams: RungStreams,
     private val flat: MediaSource,
     private val errors: LoadErrorHandlingPolicy,
     private val speed: Float = 1f,
+    private val ceiling: Int = openingHeight,
 ) : CompositeMediaSource<Unit>(), Loader.Callback<RungHead> {
     private val videoId = item.mediaId.substringBefore('#')
     private var loader: Loader? = null
@@ -72,7 +75,7 @@ internal class RungsMediaSource(
     private fun source(): DataSource = dataSources.createDataSource().also { source -> transfers?.let(source::addTransferListener) }
 
     private fun read() {
-        val head = RungHead(source(), null, Rungs.uri(videoId, top), headBytes, Format.Builder().build(), speed = speed)
+        val head = RungHead(source(), null, Rungs.uri(videoId, openingHeight), headBytes, Format.Builder().build(), speed = speed)
         loader?.startLoading(head, this, errors.getMinimumLoadableRetryCount(C.DATA_TYPE_MEDIA_INITIALIZATION))
     }
 
@@ -98,17 +101,18 @@ internal class RungsMediaSource(
 
     private fun ladder(index: ChunkIndex, picture: Format): Ladder {
         val bitrate = (index.sizes.sumOf { it.toLong() } * 8_000_000 / index.durationUs).coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
-        val offer = streams.offer(videoId, top)
-        val own = offer?.height?.takeIf { it > 0 } ?: top
-        val opening = Rung(own, Rungs.openingFormat(picture, own, bitrate), Rungs.uri(videoId, top)).also { it.index = index }
-        val lower = offer?.heights.orEmpty().filter { it in 1 until own }.sortedDescending().map { height ->
+        val offer = streams.offer(videoId, openingHeight)
+        val own = offer?.height?.takeIf { it > 0 } ?: openingHeight
+        val opening = Rung(own, Rungs.openingFormat(picture, own, bitrate), Rungs.uri(videoId, openingHeight)).also { it.index = index }
+        val limit = if (openingHeight < ceiling) ceiling else own
+        val others = offer?.heights.orEmpty().filter { it in 1..limit && it != own }.sortedDescending().map { height ->
             // Each height is resolved on its own and may come in another codec: only the kind of picture is taken as known.
             val format = opening.format.buildUpon().setId(height.toString()).setAverageBitrate(Rungs.bitrate(bitrate, height, own))
                 .setCodecs(null).setInitializationData(null).setColorInfo(null).setFrameRate(Format.NO_VALUE.toFloat())
-            if (picture.width > 0 && picture.height > 0) format.setWidth(picture.width * height / own).setHeight(picture.height * height / own)
+            if (picture.width > 0 && picture.height > 0) format.setWidth(Rungs.scaledWidth(picture.width, own, height)).setHeight(picture.height * height / own)
             Rung(height, format.build(), Rungs.uri(videoId, height))
         }
-        return Ladder(videoId, streams, listOf(opening) + lower, index.durationUs)
+        return Ladder(videoId, streams, listOf(opening) + others, index.durationUs)
     }
 
     override fun onLoadCanceled(loadable: RungHead, elapsedRealtimeMs: Long, loadDurationMs: Long, released: Boolean) {
@@ -170,6 +174,14 @@ internal class RungsPeriod(
     private val groups = TrackGroupArray(ladder.group)
     private var callback: MediaPeriod.Callback? = null
     private var stream: ChunkSampleStream<RungChunkSource>? = null
+    private val handler = Handler(checkNotNull(Looper.myLooper()))
+    private val retry = Runnable { callback?.onContinueLoadingRequested(this) }
+
+    /** With no chunk to load, Media3 waits for the period to signal that the next one is available. */
+    private fun retryAfter(ms: Long) {
+        handler.removeCallbacks(retry)
+        handler.postDelayed(retry, ms)
+    }
 
     override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
         this.callback = callback
@@ -209,7 +221,7 @@ internal class RungsPeriod(
                 // Its own data source: the stream let go above may still be closing its last read.
                 kept?.release()
                 val made = ChunkSampleStream(
-                    C.TRACK_TYPE_VIDEO, null, null, RungChunkSource(ladder, selection, dataSource(), meter), this, parts.allocator, positionUs,
+                    C.TRACK_TYPE_VIDEO, null, null, RungChunkSource(ladder, selection, dataSource(), meter, ::retryAfter), this, parts.allocator, positionUs,
                     DrmSessionManager.DRM_UNSUPPORTED, parts.drmEvents, parts.errors, parts.events, false, C.TIME_UNSET, null,
                 )
                 stream = made
@@ -251,6 +263,7 @@ internal class RungsPeriod(
     }
 
     fun release() {
+        handler.removeCallbacks(retry)
         stream?.release()
         stream = null
         callback = null

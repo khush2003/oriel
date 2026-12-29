@@ -49,7 +49,11 @@ For on-demand playback, `Throughput` times reads while a transfer is in progress
 accounts for request latency, playback speed and bytes already received before changing height.
 With less than five seconds of playout buffered, a higher rung must fit a whole segment into
 the available time. A partially loaded segment can get up to three extra seconds during a dip
-while a complete lower-quality replacement still fits. If HLS requires the same segment again
+while a complete lower-quality replacement still fits. With under five seconds left, Auto
+also checks the rate between the first and latest bytes of the current segment. Once
+those samples span 600 ms, Auto can switch during a pause using the rate up to the last
+byte. A gap of at least a second resets that measurement when bytes resume. A dead
+socket still resumes a partial transfer at the same byte. If HLS requires the same segment again
 at the same quality, the player lets the retry proceed.
 Video reads are tracked per period, including across buffered seeks and playlist transitions,
 so audio cannot hide a stuck segment. Media3 can
@@ -65,7 +69,10 @@ the file resolver to preserve those preferences.
 
 On both video paths, `Opening` measures how fast the playable buffer grows at the chosen speed.
 At twice the rate playback needs, 0.6 seconds of playout can be enough to start. A shorter
-playout time per segment also allows a one-second start with a smaller margin. At 2× and above,
+playout time per segment also allows a one-second start with a smaller margin. Above 1×,
+Auto budgets a whole opening segment against an unverified estimate. On an unmeasured
+or marginal line it aims to finish that segment before playback enters it, with a 2.75 s
+limit from the first buffered samples. At 2× and above,
 manual HLS aims for 2.5 seconds of playout unless the bandwidth budget covers three times
 demand. A switch can require loading the preceding segment at the new quality as well. After
 1.1 seconds of buffer growth the normal 1.5-second threshold is enough. After a sudden
@@ -74,18 +81,31 @@ seconds of playout. Two fast transfers can restore the bandwidth estimate before
 segments fill the rest of the video at low quality.
 
 Above the HLS ladder or without one, `RungsMediaSource` switches between indexed files at aligned
-segment boundaries. Each height needs its own resolve. A lower H.264 file can join the queue
-if a hardware decoder supports its format. Other codec changes require a new source.
+segment boundaries. Each height needs its own resolve. A hardware decoder must support the new format
+to switch to H.264 or climb to VP9 or AV1. Other codec changes require a new source.
 On unmetered connections without Data Saver, `WarmRungs` can prepare a smaller file alongside
-the opening index. On metered connections and with Data Saver, a measured shortfall can
+the opening index. Under those conditions, Auto above 1× can open an unresolved file
+at 480p on an unmeasured connection. Audio shares the opening resolve. Auto aims for
+at least two complete segments covering 5.5 seconds of playout before starting, subject
+to the same time limit. At 2× that takes three five-second segments. The original
+ceiling stays in the queue. If the ceiling is still unresolved, a restart can reuse the
+cached 480p opening. While a higher file resolves, loading ahead can pause for up to
+ten seconds once both the opening target and 5.5 seconds of playout are covered. A stall disables
+this pause for ten seconds to allow a refill. A pending file is reconsidered
+every 250 ms during a cancellable transfer.
+On metered connections and with Data Saver, a measured shortfall can
 still trigger preparation of a suitable file. While buffering, delivery below half the required
 rate can start that resolve after half a second of samples. `Rescue` can request a lower file even after
 a previous video established a fast bandwidth estimate. On marginal connections,
 `Opening` allows up to three extra seconds for the segment or the smaller stream to arrive.
 While a completed segment covers the playhead, the selector can replace the next segment
 without losing the first. For a slow segment already being played, `Rescue` can restart at
-the same position once a lower height is ready. This continues the same viewing.
-SABR and unindexed files play progressively and require a restart to step down. `Refill` controls resumes after a stall.
+the same position once a lower height is ready. After playback starts, gaps shorter than
+1.5 seconds preserve the buffer samples. During a stall, the active video transfer can
+lower the estimate used for the restart. A lower-quality restart uses the normal start
+threshold while the estimate is uncertain. SABR and unindexed files require a restart to step down.
+After a stall, `Refill` relaxes the wait to two seconds of playout when the buffer
+grows at least 25% faster than playback for two consecutive 700 ms samples.
 Measure any change to these with the playback lab ([QA.md](QA.md#playback-lab)). Persisted user data
 has migration rules in CONTRIBUTING; disposable cached pages use a cache version instead.
 

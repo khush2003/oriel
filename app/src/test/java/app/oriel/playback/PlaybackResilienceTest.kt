@@ -47,6 +47,7 @@ class PlaybackResilienceTest {
                 Scenario(Nets.SLOW, 1f, MediaItems.KIND_AV),
                 Scenario(Nets.BURSTY, 1f, MediaItems.KIND_AV),
                 Scenario(Nets.LOSSY, 1f, MediaItems.KIND_ABR, auto = false),
+                Scenario(Nets.LOSSY, 2f, MediaItems.KIND_ABR),
                 Scenario(Nets.BURSTY, 2f, MediaItems.KIND_AV),
                 Scenario(slowSecond, 3f, MediaItems.KIND_AV, auto = false),
                 Scenario(Nets.LATENCY, 2f, MediaItems.KIND_AV),
@@ -56,11 +57,23 @@ class PlaybackResilienceTest {
                 Scenario(Nets.FAST, 1f, MediaItems.KIND_ABR),
                 Scenario(collapse, 2f, MediaItems.KIND_AV, auto = false),
                 Scenario(Nets.OUTAGE, 2f, MediaItems.KIND_AV, auto = false),
+                Nets.drop(MediaItems.KIND_ABR, 1.35f),
+                Nets.drop(MediaItems.KIND_AV, 1.7f),
+                Nets.drop(MediaItems.KIND_AV, 2f, sound = true),
+                Scenario(Nets.FAST, 2f, MediaItems.KIND_AV),
             ),
             WALL_MS,
         ).associateBy { it.scenario.name }
 
         checkOpenings(results)
+        for (name in listOf("abr/pulse/1.35x", "av/pulse/1.7x", "av/pulse-audio/2.0x")) {
+            val result = results.getValue(name)
+            assertTrue(result.row(), result.errors == 0 && result.playedMs > 15_000 && result.lastHeight() in 1..360)
+            assertTrue(result.row(), result.stalls == 0 && result.restarts == 0)
+            assertTrue(result.row(), (result.firstFrameMs ?: Long.MAX_VALUE) < 5_000)
+        }
+        val files = results.getValue("av/fast/2.0x")
+        assertTrue(files.row(), files.errors == 0 && files.stalls == 0 && files.heights().take(3).contains(1080))
         val outage = results.getValue("pick-av/outage/2.0x")
         assertTrue(outage.row(), outage.stalls == 0 && outage.errors == 0 && outage.playedMs > 40_000)
 
@@ -100,7 +113,7 @@ class PlaybackResilienceTest {
     }
 
     private fun checkOpenings(results: Map<String, Result>) {
-        for (name in listOf("av/bursty/1.0x", "av/bursty/2.0x", "pick/lossy/1.0x")) {
+        for (name in listOf("av/bursty/1.0x", "av/bursty/2.0x", "pick/lossy/1.0x", "abr/lossy/2.0x")) {
             val result = results.getValue(name)
             assertTrue(result.row(), result.errors == 0 && result.playedMs > 20_000 && result.stalls == 0)
         }

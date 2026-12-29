@@ -43,6 +43,7 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     private var lastBufferedMs = C.TIME_UNSET
     private var actedAt = -AGAIN_MS
     private var watching = false
+    private var played = false
     /** Media3 reports a playlist change synchronously while replacing the item, within the same viewing. */
     var replacing = false
         private set
@@ -63,9 +64,11 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.containsAny(Player.EVENT_POSITION_DISCONTINUITY, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                played = false
                 requestedAt = -Rungs.ASK_AGAIN_MS
                 forget()
             }
+            if (player.isPlaying) played = true
             if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) tell()
             if (!watching && active()) {
                 watching = true
@@ -124,8 +127,11 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
      */
     private fun pace(now: Long): Double? {
         val buffered = player.bufferedPosition
-        // Coming back from an outage the first of it trickles: that isn't the line's pace either.
-        if (!player.isLoading || throughput.silentMs() >= QUIET_MS) return null.also { forget() }
+        val quiet = throughput.silentMs()
+        val resetAfter = if (played) DEAD_MS else QUIET_MS
+        if (!player.isLoading || quiet >= resetAfter) return null.also { forget() }
+        // Keep the samples across gaps between bursts, but don't act on silence alone.
+        if (quiet >= QUIET_MS) return null
         if (samples.isEmpty() && (lastBufferedMs == C.TIME_UNSET || buffered <= lastBufferedMs)) return null.also { lastBufferedMs = buffered }
         samples.addLast(longArrayOf(now, buffered))
         while (samples.size > 1 && now - samples.elementAt(1)[0] >= WATCH_MS) samples.removeFirst()
@@ -198,7 +204,7 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
     /** Puts [item] in place of the one playing, from where it stands: what was being waited for is dropped with the old one. */
     private fun rebuild(item: MediaItem, now: Long, slow: Boolean = true) {
         actedAt = now
-        if (slow) throughput.lately()?.takeIf { it > 0 }?.let(throughput::doubt)
+        if (slow) recoveryRate()?.let(throughput::doubt)
         val index = player.currentMediaItemIndex
         val position = player.currentPosition
         replacing = true
@@ -231,9 +237,14 @@ class Rescue(private val player: ExoPlayer, private val streams: RungStreams, pr
         prepareFile(item, lower, playing, now, waiting)
     }
 
+    private fun recoveryRate(): Long? {
+        val stalled = played && player.playbackState == Player.STATE_BUFFERING
+        return throughput.recoveryRate(videoLoad?.address, stalled)
+    }
+
     private fun replacement(heights: Map<Int, Int>, playing: Int): Int? {
         val speed = player.playbackParameters.speed
-        val rate = throughput.lately() ?: throughput.videoRate(videoLoad?.address)
+        val rate = recoveryRate()
         // Without a speculative backup, use the measured fit before a tiny file fills the entire queue.
         if (!streams.speculative && rate != null) {
             val budget = rate * RungSelection.FRACTION / speed

@@ -51,6 +51,8 @@ internal class RungSelection(
     private var applied = C.TIME_UNSET
     private var loweredUntil = 0L
     private var speed = 1f
+    private var openingUs = USUAL_SEGMENT_US
+    private var coldStart = false
     private var live = false
     /** The picked height's rung while a pick is made under [hold], and whether the buffer can carry it through a dip. */
     private var held: Format? = null
@@ -64,6 +66,8 @@ internal class RungSelection(
     private var watched: WeakReference<Chunk>? = null
     private var watchedBytes = 0L
     private var movedAt = 0L
+    private var firstAt = 0L
+    private var firstBytes = 0L
     private var atRiskSince = C.TIME_UNSET
     private var gaveUpBitrate = 0
     private var under = Int.MAX_VALUE
@@ -72,6 +76,10 @@ internal class RungSelection(
     private var segmentUs = C.TIME_UNSET
     /** While a pick is made with enough in hand to ride out a dip. */
     private var comfortable = false
+
+    /** A manual target can use the full line once buffered, so its file must be available by then. */
+    fun fileBudget(available: Long, target: Int): Long =
+        if (hold() && target <= available) available else (available * FRACTION).toLong()
 
     fun allowed(index: Int) = limit.tracks?.contains(getIndexInTrackGroup(index)) != false
 
@@ -83,6 +91,16 @@ internal class RungSelection(
     }
 
     fun recovering() = !live && selectedIndex > 0 && (throughput.doubting() || SystemClock.elapsedRealtime() < loweredUntil)
+
+    /** Once playback enters the first segment it can only be replaced by restarting the item. */
+    fun openingLeadUs(speed: Float, separate: Boolean): Long {
+        if (live || speed <= 1f || hold()) return 0
+        if (selectedIndex == length() - 1) return 0
+        if (coldStart && separate && selectedFormat.height in 1..Rungs.OPENING_HEIGHT) return Rungs.openingLeadUs(openingUs, speed)
+        val rate = throughput.steady() ?: 0L
+        if (rate >= selectedFormat.bitrate * maxOf(7f, speed * 3)) return if (coldStart) openingUs else 0
+        return if (separate && (coldStart || rate >= selectedFormat.bitrate * 4L)) 2 * openingUs else openingUs
+    }
 
     /** At speed an HLS switch may have to fetch the preceding segment too. */
     fun needsLead(speed: Float): Boolean {
@@ -122,6 +140,7 @@ internal class RungSelection(
         val previous = selectedIndex
         try {
             super.updateSelectedTrack(playbackPositionUs, counted, availableDurationUs, queue, mediaChunkIterators)
+            rememberOpening(queue, mediaChunkIterators)
             if (selectedIndex > previous && !allowed(previous)) loweredUntil = SystemClock.elapsedRealtime() + Throughput.DOUBT_MS
         } finally {
             withinUs = C.TIME_UNSET
@@ -129,6 +148,12 @@ internal class RungSelection(
             held = null
             under = Int.MAX_VALUE
         }
+    }
+
+    private fun rememberOpening(queue: List<MediaChunk>, iterators: Array<out MediaChunkIterator>) {
+        if (queue.isNotEmpty()) return
+        coldStart = !throughput.proven()
+        openingUs = segmentUs(queue, iterators).takeIf { it > 0 } ?: USUAL_SEGMENT_US
     }
 
     private fun checkForDrop() {
@@ -139,6 +164,7 @@ internal class RungSelection(
 
     private fun segmentUs(queue: List<MediaChunk>, iterators: Array<out MediaChunkIterator>): Long =
         queue.lastOrNull()?.let { it.endTimeUs - it.startTimeUs } ?: iterators.getOrNull(selectedIndex)?.let { next ->
+            next.reset()
             if (next.next()) (next.chunkEndTimeUs - next.chunkStartTimeUs).also { next.reset() } else null
         } ?: USUAL_SEGMENT_US
 
@@ -171,9 +197,11 @@ internal class RungSelection(
 
     private fun startsInTime(trackBitrate: Int, trust: Double, keeping: Boolean): Boolean {
         if (segmentUs <= 0) return true
-        // Playback can start on a partial segment. An upgrade should fit a whole segment before the buffer runs out.
-        val startUs = if (keeping) minOf(segmentUs, (START_US * speed).toLong()) else segmentUs
-        val transferUs = withinUs - (throughput.latencyMs() ?: 0) * 1_000
+        // At speed a remembered rate must cover a whole opening segment, including the playlist wait.
+        val cold = speed > 1f && trust < 1.0
+        val startUs = if (keeping && !cold) minOf(segmentUs, (START_US * speed).toLong()) else segmentUs
+        val budgetUs = if (cold) maxOf(withinUs, COLD_US) else withinUs
+        val transferUs = budgetUs - (throughput.latencyMs() ?: 0) * 1_000
         return trackBitrate.toDouble() * startUs <= meter.bitrateEstimate * FRACTION * trust * maxOf(transferUs, withinUs / 4)
     }
 
@@ -200,21 +228,26 @@ internal class RungSelection(
         val slackUs = ((loadingChunk.startTimeUs - playbackPositionUs).coerceAtLeast(0) / speed).toLong()
         // What the line does this moment counts as much: the last two seconds still hold some of what it did before.
         val now = minOf(throughput.lately(NOW_MS) ?: lately, lately)
-        val rate = expectedRate(slackUs, lately, now)
+        val silentMs = silentMs(loadingChunk)
+        val pace = transferRate(slackUs)
+        // The meter counts an unfinished gap as slow delivery even before the next burst arrives.
+        val limit = pace ?: Long.MAX_VALUE
+        val paused = pace?.takeIf { silentMs >= Abandon.PAUSE_MS }
+        val rate = paused ?: minOf(expectedRate(slackUs, lately, now), limit)
         // A rung left out for now is no rung to give this one up for.
         val open = alternatives(bitrate) ?: return false
         val segment = segment(loadingChunk, slackUs)
-        val silentMs = silentMs(loadingChunk)
-        if (!Abandon.should(open, segment, rate, silentMs)) return false
+        if (!Abandon.should(open, segment, rate, silentMs, pace != null)) return false
         // A connection gone dead says nothing of the line: the same rung is asked for again, on another.
         if (Abandon.dead(slackUs, silentMs)) {
             retriedAtUs = loadingChunk.startTimeUs
         } else {
-            if (keepTransfer(loadingChunk, segment, open.last(), now)) return false
+            val recent = paused ?: minOf(now, limit)
+            if (keepTransfer(loadingChunk, segment, open.last(), recent)) return false
             gaveUpAtUs = queue.lastOrNull { it.isLoadCompleted }?.endTimeUs ?: NOTHING_US
             gaveUpStartUs = loadingChunk.startTimeUs
             gaveUpBitrate = bitrate
-            now.takeIf { it > 0 }?.let(throughput::doubt)
+            recent.takeIf { it > 0 }?.let(throughput::doubt)
         }
         gaveUp = WeakReference(loadingChunk)
         return true
@@ -248,6 +281,12 @@ internal class RungSelection(
         val bytes = loading.bytesLoaded()
         val changed = loading !== watched?.get()
         if (changed) atRiskSince = C.TIME_UNSET
+        // Media3 can resume the same chunk on a fresh socket after timeout and backoff.
+        val resumed = bytes != watchedBytes && now - movedAt >= Abandon.SILENT_LEAST_MS
+        if (changed || watchedBytes == 0L || resumed) {
+            firstAt = now
+            firstBytes = bytes
+        }
         if (changed || bytes != watchedBytes) {
             watched = WeakReference(loading)
             watchedBytes = bytes
@@ -257,6 +296,13 @@ internal class RungSelection(
         // After one fresh connection, leave a slow reply to the socket timeout instead of canceling forever.
         if (loading.startTimeUs == retriedAtUs) return 0
         return Abandon.overdueMs(silence, bytes, throughput.latencyMs() ?: 0)
+    }
+
+    /** Count a gap only after bytes have arrived on both sides of it. */
+    private fun transferRate(slackUs: Long): Long? {
+        val elapsed = movedAt - firstAt
+        if (elapsed < NOW_MS || slackUs >= THIN_US || hold()) return null
+        return ((watchedBytes - firstBytes) * 8_000 / elapsed).takeIf { it > 0 }
     }
 
     override fun onDiscontinuity() {
@@ -299,6 +345,7 @@ internal class RungSelection(
         private const val RIDE_US = 10_000_000L
         /** How soon what the player starts on must arrive when nothing is in hand, and how much video that is ([Abr.loadControl]). */
         private const val QUICK_US = 1_500_000L
+        private const val COLD_US = 1_800_000L
         private const val START_US = 1_500_000L
         private const val NOW_MS = 600L
         private const val LEAST_REACH = 0.25
@@ -339,16 +386,14 @@ internal object Abandon {
      * @param latelyBps what the line is taken to carry from here on
      * @param silentMs how long no byte has arrived
      */
-    fun should(bitrates: IntArray, segment: Segment, latelyBps: Long, silentMs: Long): Boolean {
+    fun should(bitrates: IntArray, segment: Segment, latelyBps: Long, silentMs: Long, measured: Boolean = false): Boolean {
         val index = segment.index
         val segmentUs = segment.durationUs
-        // During silence the loader resumes a partial transfer at the same byte. Switching throws it away.
-        if (segment.loadedBytes > 0 && silentMs >= PAUSE_MS) return false
-        if (dead(segment.slackUs, silentMs)) return segment.dueUs < SILENT_DUE_US
+        // A dead socket can resume a partial transfer at the same byte. A gap between measured bursts can still allow a switch.
+        if (dead(segment.slackUs, silentMs)) return segment.loadedBytes == 0L && segment.dueUs < SILENT_DUE_US
+        if (segment.loadedBytes > 0 && silentMs >= PAUSE_MS && !measured) return false
         if (index >= bitrates.lastIndex || latelyBps <= 0 || segmentUs <= 0) return false
-        val loadedBits = segment.loadedBytes * 8.0
-        val leftBits = if (segment.bytes > 0) segment.bytes * 8.0 - loadedBits else maxOf(bitrates[index] * (segmentUs / 1e6), loadedBits * 1.06) - loadedBits
-        val leftUs = leftBits / latelyBps * 1e6
+        val leftUs = segment.remainingBits(bitrates[index]) / latelyBps * 1e6
         val progress = if (segment.bytes > 0) segment.loadedBytes.toDouble() / segment.bytes else 0.0
         val roomUs = segment.dueUs * (ROOM + progress * FINISH_MARGIN)
         if (leftUs <= roomUs + GRACE_US) return false
@@ -357,6 +402,12 @@ internal object Abandon {
         val lower = (index + 1..bitrates.lastIndex).firstOrNull { wholeUs(it) <= maxOf(roomUs, GRACE_US.toDouble()) } ?: bitrates.lastIndex
         // Starting over throws away what has arrived: only when it's clearly the sooner.
         return wholeUs(lower) < leftUs * SOONER
+    }
+
+    private fun Segment.remainingBits(bitrate: Int): Double {
+        val loaded = loadedBytes * 8.0
+        val total = if (bytes > 0) bytes * 8.0 else maxOf(bitrate * (durationUs / 1e6), loaded * 1.06)
+        return total - loaded
     }
 
     /** A nearly complete segment can ride out a dip while the smallest replacement still fits. */
@@ -370,10 +421,10 @@ internal object Abandon {
     /** Whether a connection has gone dead: three seconds without a byte, or half the time until its segment is needed, down to one. */
     fun dead(slackUs: Long, silentMs: Long): Boolean = silentMs >= (slackUs / 2_000).coerceIn(SILENT_LEAST_MS, SILENT_MS)
 
-    private const val PAUSE_MS = 200L
+    const val PAUSE_MS = 200L
     private const val DIP_MS = 3_000L
     private const val SILENT_MS = 3_000L
-    private const val SILENT_LEAST_MS = 1_000L
+    const val SILENT_LEAST_MS = 1_000L
     private const val SILENT_DUE_US = 10_000_000L
     /** The share of the time it has that one segment may take: the rest stays in hand. */
     private const val ROOM = 0.6

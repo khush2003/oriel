@@ -52,6 +52,47 @@ class RungsTest {
         assertNull(lower.segment(first.index!!, 0).customData)
     }
 
+    @Test fun aSmallerOpeningIsOnlyForColdAutoAtSpeedWithSpeculation() {
+        val streams = object : RungStreams {
+            override val throughput = Throughput()
+            override var speculative = true
+            var cold = true
+            override fun coldAuto(videoId: String, top: Int) = cold
+            var cached = false
+            var rejected = false
+            override fun offer(videoId: String, top: Int) = if (cached && top == 480) RungStreams.Offer(480, listOf(144, 480, 1080)) else null
+            override fun compatible(videoId: String, height: Int) = !rejected
+            override fun ready(videoId: String, height: Int) = false
+            override fun warm(videoId: String, height: Int, headBytes: Long) = Unit
+        }
+        fun opening(top: Int = 1080, speed: Float = 2f) = streams.openingHeight("invented", top, speed)
+        assertEquals(480, opening())
+        assertEquals(480, opening(top = 720))
+        assertEquals(360, opening(top = 360))
+        assertEquals(1080, opening(speed = 1f))
+        streams.cold = false
+        assertEquals(1080, opening())
+        streams.cold = true
+        streams.speculative = false
+        assertEquals(1080, opening())
+
+        fun restart() = streams.openingHeight("invented", 1080, 2f, restarting = true)
+        streams.speculative = true
+        streams.throughput.begin()
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(2))
+        streams.throughput.end(400_000)
+        assertTrue(streams.throughput.proven())
+        assertEquals(1080, restart())
+        streams.cached = true
+        assertEquals(1080, opening())
+        assertEquals(480, restart())
+        streams.rejected = true
+        assertEquals(1080, restart())
+        streams.rejected = false
+        streams.cold = false
+        assertEquals(1080, restart())
+    }
+
     @Test fun aPeakInTheFileCannotMaskTheRungsEstimatedRates() {
         val bytes = ByteArray(Rungs.HEAD_BYTES.toInt())
         InventedMedia.file(InventedMedia.Rung(720, 2_400_000, 6_000_000), 12).read(0, bytes, bytes.size)
@@ -69,6 +110,31 @@ class RungsTest {
         assertFalse(Rungs.canQueue(opening, avc) { false })
         assertFalse(Rungs.canQueue(avc, opening) { true })
         assertFalse(Rungs.canQueue(opening, avc.buildUpon().setHeight(Format.NO_VALUE).build()) { true })
+    }
+
+    @Test fun roundedOpeningDimensionsStayWithinTheAdaptiveCeiling() {
+        for (height in listOf(720, 1080, 1440, 2160)) {
+            assertEquals((height * 16 + 8) / 9, Rungs.scaledWidth(854, 480, height))
+        }
+        assertEquals(1920, Rungs.scaledWidth(854, 426, 960))
+        assertEquals(1920, Rungs.scaledWidth(854, 360, 810))
+        assertEquals(1920, Rungs.scaledWidth(854, 362, 816))
+        assertEquals(1920, Rungs.scaledWidth(854, 384, 864))
+        assertEquals(1920, Rungs.scaledWidth(854, 462, 1040))
+        assertEquals(960, Rungs.scaledWidth(640, 480, 720))
+        assertEquals(1440, Rungs.scaledWidth(960, 480, 720))
+    }
+
+    @Test fun anAvcOpeningCanClimbToHardwareSupportedVp9OrAv1() {
+        val avc = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H264).build()
+        val vp9 = Format.Builder().setSampleMimeType(MimeTypes.VIDEO_VP9).setWidth(1920).setHeight(1080).build()
+        assertTrue(Rungs.canQueue(avc, vp9, upgrade = true) { it === vp9 })
+        val av1 = vp9.buildUpon().setSampleMimeType(MimeTypes.VIDEO_AV1).build()
+        assertTrue(Rungs.canQueue(avc, av1, upgrade = true) { it === av1 })
+        assertFalse(Rungs.canQueue(avc, av1, upgrade = true) { false })
+        assertFalse(Rungs.canQueue(avc, vp9, upgrade = true) { false })
+        assertFalse(Rungs.canQueue(avc, vp9) { true })
+        assertFalse(Rungs.canQueue(avc, vp9.buildUpon().setSampleMimeType(MimeTypes.VIDEO_H265).build(), upgrade = true) { true })
     }
 
     @Test fun anUnsupportedCodecIsRejectedBeforeItsMediaEntersTheQueue() {
@@ -147,6 +213,7 @@ class RungsTest {
     fun aRungIsMadeReadyWhenTheLineCallsForItAndNoneNearItIs() {
         val rungs = rungs(1440, 1080, 720, 480, 360, 240, 144)
         val ready = setOf(rungs[0], rungs[4])
+        assertSame(rungs[0], Rungs.worth(rungs, 20_000_000) { it.height == 1080 })
         // The line carries 720p: 360p is all that's ready under it.
         assertSame(rungs[2], Rungs.worth(rungs, 3_000_000, ready::contains))
         // It carries the top, which is ready.

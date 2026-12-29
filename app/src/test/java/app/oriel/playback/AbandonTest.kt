@@ -62,6 +62,14 @@ class AbandonTest {
         assertFalse(should(slackS = 2.0, loaded = whole / 3, bps = 0, silentMs = 2_000))
     }
 
+    @Test fun aMeasuredShortfallCanSwitchBetweenBurstsButPreservesADeadSocketsProgress() {
+        val segment = Abandon.Segment(2, 120_000L, 687_500L, segmentUs, 1_200_000L, 3_700_000L)
+        assertFalse(Abandon.should(ladder, segment, 600_000, 500))
+        assertTrue(Abandon.should(ladder, segment, 600_000, 500, measured = true))
+        assertFalse(Abandon.should(ladder, segment, 4_000_000, 500, measured = true))
+        assertFalse(Abandon.should(ladder, segment, 600_000, 1_500, measured = true))
+    }
+
     @Test fun aHalfLoadedSegmentCanUseMoreOfItsDeadline() {
         // Seven seconds left to load, ten to play. Keep the first half, but still react to a collapse.
         assertFalse(should(slackS = 5.0, loaded = whole / 2, bytes = whole, bps = 1_900_000))

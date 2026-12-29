@@ -10,9 +10,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.LoadingInfo
+import androidx.media3.exoplayer.source.chunk.ChunkHolder
 import androidx.media3.exoplayer.source.chunk.MediaChunk
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection.Definition
 import androidx.media3.exoplayer.upstream.BandwidthMeter
+import androidx.media3.extractor.ChunkIndex
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.common.collect.ImmutableList
 import org.junit.Assert.assertEquals
@@ -65,6 +68,83 @@ class RungSelectionTest {
         override fun cancelLoad() = Unit
         override fun load() = Unit
         override fun isLoadCompleted() = false
+    }
+
+    @Test fun aManualPickCanPrepareTheCeilingInsideAutosMargin() {
+        val files = listOf(0, 1, 2).map { Rung(heights[it], group.getFormat(it), Rungs.uri("invented", heights[it])) }
+        fun prepare(available: Long) = Rungs.worth(files, selection.fileBudget(available, bitrates[0])) { it.height <= 720 }
+        assertEquals(null, prepare(5_000_000))
+        hold = true
+        assertEquals(1080, prepare(5_000_000)?.height)
+        assertEquals(null, prepare(4_000_000))
+    }
+
+    @Test fun waitingForAnUpgradeAllowsLongOpeningSegmentsAndRefillsToFinish() {
+        val streams = object : RungStreams {
+            override val throughput = this@RungSelectionTest.throughput
+            override fun offer(videoId: String, top: Int) = null
+            override fun ready(videoId: String, height: Int) = false
+            override fun warm(videoId: String, height: Int, headBytes: Long) = Unit
+        }
+        val rungs = listOf(2, 0, 5).map { Rung(heights[it], group.getFormat(it), Rungs.uri("invented", heights[it])) }
+        val segmentUs = 10_000_000L
+        rungs.first().index = ChunkIndex(IntArray(3) { 100 }, LongArray(3) { it * 100L }, LongArray(3) { segmentUs }, LongArray(3) { it * segmentUs })
+        val ladder = Ladder("invented", streams, rungs, 3 * segmentUs)
+        val pick = RungSelection(ladder.group, intArrayOf(0, 1, 2), C.SELECTION_REASON_UNKNOWN, meter, RungSelection.Line(throughput), ImmutableList.of())
+        var waits = 0
+        val source = RungChunkSource(ladder, pick, ByteArrayDataSource(byteArrayOf(1)), meter) { waits++ }
+        val info = LoadingInfo.Builder().setPlaybackSpeed(1.35f).setPlaybackPositionUs(0)
+        fun next(at: Long) = ChunkHolder().also { source.getNextChunk(info.build(), at, emptyList(), it) }
+        estimate = 20_000_000
+        pick.onPlaybackSpeed(1.35f)
+        next(0)
+        assertEquals(2 * segmentUs, pick.openingLeadUs(1.35f, separate = true))
+        line(20_000_000)
+        assertTrue(next(segmentUs).chunk != null)
+        assertEquals(0, waits)
+        next(2 * segmentUs)
+        assertEquals(1, waits)
+        assertTrue(next(3 * segmentUs).endOfStream)
+        info.setLastRebufferRealtimeMs(android.os.SystemClock.elapsedRealtime())
+        assertTrue(next(2 * segmentUs).chunk != null)
+        assertEquals(1, waits)
+    }
+
+    @Test fun aGapAfterFastReadsDoesNotSacrificeAPartialSegment() {
+        val bytes = ByteArray(716_001)
+        val chunk = object : MediaChunk(
+            ByteArrayDataSource(bytes), DataSpec(Rungs.uri("invented", 1080)), group.getFormat(0),
+            C.SELECTION_REASON_INITIAL, null, 6_000_000, 11_000_000, 0, null,
+        ) {
+            override fun cancelLoad() = Unit
+            override fun isLoadCompleted() = false
+            override fun load() {
+                dataSource.open(dataSpec)
+                dataSource.read(bytes, 0, 1)
+                assertFalse(selection.shouldCancelChunkLoad(0, this, emptyList()))
+                line(8_000_000, 700)
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(700))
+                dataSource.read(bytes, 1, 700_000)
+            }
+            fun resume() {
+                dataSource.read(bytes, 700_001, 16_000)
+                dataSource.close()
+            }
+        }
+        line(8_000_000)
+        selection.onPlaybackSpeed(2f)
+        chunk.load()
+        assertFalse(selection.shouldCancelChunkLoad(1_400_000, chunk, emptyList()))
+        throughput.begin()
+        now += 540
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(540))
+        assertFalse(selection.shouldCancelChunkLoad(2_480_000, chunk, emptyList()))
+        now += 5_000
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(5))
+        throughput.end(0)
+        chunk.resume()
+        assertFalse(selection.shouldCancelChunkLoad(2_480_000, chunk, emptyList()))
+        assertFalse(throughput.doubting())
     }
 
     @Test fun aCancelledPartialHlsChunkStillInTheQueueForcesALowerRetry() {
@@ -155,6 +235,34 @@ class RungSelectionTest {
     @Test fun aRememberedEstimateOpensLower() {
         estimate = 9_000_000
         assertEquals(720, pick(0.0))
+    }
+
+    @Test fun aRememberedRateAtSpeedBudgetsAWholeSegment() {
+        estimate = 12_000_000
+        assertEquals(480, pick(0.0, speed = 1.35f))
+        assertEquals(5_000_000L, selection.openingLeadUs(1.35f, separate = false))
+        assertEquals(0L, selection.openingLeadUs(1f, separate = false))
+        hold = true
+        assertEquals(0L, selection.openingLeadUs(1.35f, separate = false))
+    }
+
+    @Test fun aSingleFastSampleCannotReleaseAPartialColdSegment() {
+        estimate = 12_000_000
+        pick(0.0, speed = 2f)
+        line(40_000_000, 300)
+        assertEquals(5_000_000L, selection.openingLeadUs(2f, separate = false))
+        assertEquals(10_000_000L, selection.openingLeadUs(1.7f, separate = true))
+        assertEquals(15_000_000L, selection.openingLeadUs(2f, separate = true))
+    }
+
+    @Test fun aFileCanCoverAnotherResolveWhileFastDeliveryStillStartsEarly() {
+        ceilings.limit(group).tracks = intArrayOf(1, 2, 3, 4, 5)
+        line(12_000_000)
+        assertEquals(720, pick(0.0, speed = 2f))
+        assertEquals(10_000_000L, selection.openingLeadUs(2f, separate = true))
+        assertEquals(5_000_000L, selection.openingLeadUs(2f, separate = false))
+        line(40_000_000, 10_000)
+        assertEquals(0L, selection.openingLeadUs(2f, separate = true))
     }
 
     @Test fun aShortBurstMustCarryAWholeUpgradeBeforeTheBufferRunsOut() {

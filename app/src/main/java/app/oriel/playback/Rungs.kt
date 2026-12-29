@@ -1,5 +1,6 @@
 package app.oriel.playback
 
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -9,6 +10,7 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.TrackGroup
+import androidx.media3.common.util.CodecSpecificDataUtil
 import androidx.media3.common.util.MediaFormatUtil
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
@@ -28,6 +30,7 @@ import androidx.media3.extractor.mp4.FragmentedMp4Extractor
 import androidx.media3.extractor.text.SubtitleParser
 import java.io.EOFException
 import java.io.IOException
+import kotlin.math.ceil
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -48,6 +51,16 @@ interface RungStreams {
 
     val throughput: Throughput
     val speculative: Boolean get() = true
+    fun coldAuto(videoId: String, top: Int): Boolean = false
+
+    fun openingHeight(videoId: String, top: Int, speed: Float, restarting: Boolean = false): Int {
+        val opening = Rungs.OPENING_HEIGHT
+        if (top <= opening || !speculative) return top
+        // A restart needs the index and sound again, even when a lower segment is ready.
+        val smaller = if (restarting) offer(videoId, opening) != null && compatible(videoId, opening) else speed > 1f && !throughput.proven()
+        return if (smaller && coldAuto(videoId, top)) opening else top
+    }
+
     fun acquire(videoId: String) = Unit
     fun release(videoId: String) = Unit
     fun videoBitrate(videoId: String, height: Int): Int? = null
@@ -82,7 +95,7 @@ internal class Rung(val height: Int, val format: Format, val uri: Uri) {
     fun segment(index: ChunkIndex, i: Int): DataSpec = DataSpec.Builder().setUri(uri).setPosition(index.offsets[i]).setLength(index.sizes[i].toLong()).build()
 }
 
-/** A video's rungs, highest first; the first is the one it opened on, resolved with its sound. */
+/** The first rung opened with the sound. The others may be above or below it. */
 @OptIn(UnstableApi::class)
 internal class Ladder(private val videoId: String, private val streams: RungStreams, val rungs: List<Rung>, val durationUs: Long) {
     val group = rungs.map { it.format }.toTypedArray().let(::TrackGroup)
@@ -108,27 +121,50 @@ internal object Rungs {
     class OpeningIndex(val speed: Float)
     object AlternateIndex
 
+    const val OPENING_HEIGHT = 480
+    const val FILE_LEAD_US = 5_500_000L
     const val HEAD_BYTES = 48L * 1024
     const val MOST_HEAD_BYTES = 4L * 1024 * 1024
     const val ASK_AGAIN_MS = 30_000L
     /** Rungs cut their segments at the same times, give or take a frame's rounding. */
     private const val ALIGN_US = 50_000L
 
+    /** Leave time for the lower file to resolve and its index to arrive before the first switch. */
+    fun openingLeadUs(segmentUs: Long, speed: Float): Long {
+        val segments = ceil(FILE_LEAD_US * speed / segmentUs).toLong()
+        return segments.coerceAtLeast(2) * segmentUs
+    }
+
+    private val LONG_EDGES = intArrayOf(256, 426, 640, 854, 1280, 1920, 2560, 3840)
+
+    /** Both dimensions of the opening may be rounded by one pixel, including on cropped videos. */
+    fun scaledWidth(width: Int, own: Int, height: Int): Int {
+        val scaled = width.toLong() * height
+        val edge = LONG_EDGES.firstOrNull { kotlin.math.abs(scaled - it.toLong() * own) <= it + height }
+        return edge ?: ((scaled + own) / (2L * own)).toInt().coerceAtLeast(1) * 2
+    }
+
     // A peak from the opening file's btrt would override every estimated average.
     fun openingFormat(picture: Format, height: Int, bitrate: Int): Format =
         picture.buildUpon().setId(height.toString()).setPeakBitrate(Format.NO_VALUE).setAverageBitrate(bitrate).build()
 
     /** The extractor queues the real format at the boundary, even when the ladder assumed another codec. */
-    fun canQueue(expected: Format, actual: Format?, supported: (Format) -> Boolean = ::hardwareAvc): Boolean {
+    fun canQueue(expected: Format, actual: Format?, upgrade: Boolean = false, supported: (Format) -> Boolean = ::hardwareDecoder): Boolean {
         val mime = actual?.sampleMimeType ?: return false
         if (mime == expected.sampleMimeType) return true
-        if (actual.drmInitData != null || mime != MimeTypes.VIDEO_H264) return false
+        val higher = upgrade && (mime == MimeTypes.VIDEO_VP9 || mime == MimeTypes.VIDEO_AV1)
+        if (actual.drmInitData != null || mime != MimeTypes.VIDEO_H264 && !higher) return false
         return actual.width > 0 && actual.height > 0 && supported(actual)
     }
 
-    private fun hardwareAvc(actual: Format): Boolean = try {
+    private fun hardwareDecoder(actual: Format): Boolean = try {
         val format = MediaFormatUtil.createMediaFormatFromFormat(actual)
-        MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_H264, false, false).any {
+        CodecSpecificDataUtil.getMediaCodecProfileAndLevel(actual)?.let {
+            if (!it.isSupportableByMediaCodec) return false
+            format.setInteger(MediaFormat.KEY_PROFILE, it.profile)
+            format.setInteger(MediaFormat.KEY_LEVEL, it.level)
+        }
+        MediaCodecUtil.getDecoderInfos(requireNotNull(actual.sampleMimeType), false, false).any {
             it.hardwareAccelerated && it.capabilities?.isFormatSupported(format) == true
         }
     } catch (_: IllegalArgumentException) {
@@ -172,11 +208,12 @@ internal object Rungs {
 
     /**
      * The rung worth getting ready when the line carries [carriesBps]: the highest it carries, unless
-     * one already [ready] is within a step of it. Each rung is a resolve, so not every step is taken.
+     * one already [ready] is within a step of it. Always prepare the ceiling when it fits.
      */
     fun worth(rungs: List<Rung>, carriesBps: Long, ready: (Rung) -> Boolean): Rung? {
         val fit = rungs.firstOrNull { it.format.bitrate <= carriesBps } ?: rungs.last()
         if (ready(fit)) return null
+        if (fit === rungs.first()) return fit
         val best = rungs.firstOrNull { it.format.bitrate <= carriesBps && ready(it) } ?: return fit
         return fit.takeIf { it.height * 5 > best.height * 7 }
     }
@@ -187,11 +224,20 @@ internal object Rungs {
  * is then ready for the rung's segments; [short] says the opening asked for ended before the index did.
  */
 @OptIn(UnstableApi::class)
-internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private val bytes: Long, format: Format, reason: Int = C.SELECTION_REASON_UNKNOWN, data: Any? = null, speed: Float = 1f) :
-    Chunk(
-        source, DataSpec.Builder().setUri(uri).setLength(bytes).setCustomData(if (rung == null) Rungs.OpeningIndex(speed) else Rungs.AlternateIndex).build(),
-        C.DATA_TYPE_MEDIA_INITIALIZATION, format, reason, data, C.TIME_UNSET, C.TIME_UNSET, null,
-    ) {
+internal class RungHead(
+    source: DataSource,
+    val rung: Rung?,
+    uri: Uri,
+    private val bytes: Long,
+    format: Format,
+    reason: Int = C.SELECTION_REASON_UNKNOWN,
+    data: Any? = null,
+    speed: Float = 1f,
+    private val upgrade: Boolean = false,
+) : Chunk(
+    source, DataSpec.Builder().setUri(uri).setLength(bytes).setCustomData(if (rung == null) Rungs.OpeningIndex(speed) else Rungs.AlternateIndex).build(),
+    C.DATA_TYPE_MEDIA_INITIALIZATION, format, reason, data, C.TIME_UNSET, C.TIME_UNSET, null,
+) {
     @Volatile private var canceled = false
     @Volatile var extractor: ChunkExtractor? = null
         private set
@@ -238,7 +284,7 @@ internal class RungHead(source: DataSource, val rung: Rung?, uri: Uri, private v
             known() -> {
                 if (reading.chunkIndex?.let(Rungs::usable) != true) throw NoIndexIOException()
                 val actual = reading.sampleFormats?.firstOrNull { MimeTypes.isVideo(it.sampleMimeType) }
-                if (rung != null && !Rungs.canQueue(trackFormat, actual)) throw CodecMismatchIOException(rung.height)
+                if (rung != null && !Rungs.canQueue(trackFormat, actual, upgrade)) throw CodecMismatchIOException(rung.height)
                 return true
             }
             // Nothing more to ask for: the index isn't there, or the file ended before what was asked.
