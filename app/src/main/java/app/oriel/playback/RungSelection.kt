@@ -46,6 +46,7 @@ internal class RungSelection(
 ) {
     private val throughput = line.throughput
     private val limit = line.ceilings.limit(group)
+    private val pendingFiles = BooleanArray(tracks.size)
     private val hold = line.hold
     private val pickedAtMs = line.pickedAtMs
     private var applied = C.TIME_UNSET
@@ -83,11 +84,23 @@ internal class RungSelection(
 
     fun allowed(index: Int) = limit.tracks?.contains(getIndexInTrackGroup(index)) != false
 
+    /** File readiness can change before a timed exclusion expires. Keep it separate from load errors. */
+    fun refreshFiles(ladder: Ladder) {
+        for (i in pendingFiles.indices) {
+            val rung = ladder.rungs[getIndexInTrackGroup(i)]
+            pendingFiles[i] = !ladder.ready(rung) || !ladder.compatible(rung)
+        }
+        // A new ceiling can leave no ready file. Let the selector request one and wait for it.
+        if (pendingFiles.indices.none { allowed(it) && !pendingFiles[it] }) pendingFiles.fill(false)
+    }
+
+    private fun excluded(index: Int, nowMs: Long) = pendingFiles[index] || super.isTrackExcluded(index, nowMs)
+
     override fun isTrackExcluded(index: Int, nowMs: Long): Boolean {
         if (!allowed(index)) return true
-        if (!super.isTrackExcluded(index, nowMs)) return false
+        if (!excluded(index, nowMs)) return false
         // A lower ceiling may leave only temporarily excluded tracks. Keep the lowest available.
-        return (0 until length()).any { allowed(it) && (it > index || !super.isTrackExcluded(it, nowMs)) }
+        return (0 until length()).any { allowed(it) && (it > index || !excluded(it, nowMs)) }
     }
 
     fun recovering() = !live && selectedIndex > 0 && (throughput.doubting() || SystemClock.elapsedRealtime() < loweredUntil)

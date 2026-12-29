@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.LoadingInfo
 import androidx.media3.exoplayer.source.chunk.ChunkHolder
 import androidx.media3.exoplayer.source.chunk.MediaChunk
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection.Definition
+import androidx.media3.exoplayer.trackselection.ForwardingTrackSelection
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.extractor.ChunkIndex
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -81,9 +82,10 @@ class RungSelectionTest {
 
     @Test fun waitingForAnUpgradeAllowsLongOpeningSegmentsAndRefillsToFinish() {
         val streams = object : RungStreams {
+            var upgraded = false
             override val throughput = this@RungSelectionTest.throughput
             override fun offer(videoId: String, top: Int) = null
-            override fun ready(videoId: String, height: Int) = false
+            override fun ready(videoId: String, height: Int) = upgraded && height == 1080
             override fun warm(videoId: String, height: Int, headBytes: Long) = Unit
         }
         val rungs = listOf(2, 0, 5).map { Rung(heights[it], group.getFormat(it), Rungs.uri("invented", heights[it])) }
@@ -92,7 +94,7 @@ class RungSelectionTest {
         val ladder = Ladder("invented", streams, rungs, 3 * segmentUs)
         val pick = RungSelection(ladder.group, intArrayOf(0, 1, 2), C.SELECTION_REASON_UNKNOWN, meter, RungSelection.Line(throughput), ImmutableList.of())
         var waits = 0
-        val source = RungChunkSource(ladder, pick, ByteArrayDataSource(byteArrayOf(1)), meter) { waits++ }
+        val source = RungChunkSource(ladder, ForwardingTrackSelection(pick), ByteArrayDataSource(byteArrayOf(1)), meter) { waits++ }
         val info = LoadingInfo.Builder().setPlaybackSpeed(1.35f).setPlaybackPositionUs(0)
         fun next(at: Long) = ChunkHolder().also { source.getNextChunk(info.build(), at, emptyList(), it) }
         estimate = 20_000_000
@@ -108,6 +110,13 @@ class RungSelectionTest {
         info.setLastRebufferRealtimeMs(android.os.SystemClock.elapsedRealtime())
         assertTrue(next(2 * segmentUs).chunk != null)
         assertEquals(1, waits)
+        streams.upgraded = true
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(250))
+        assertEquals(1080, next(2 * segmentUs).chunk?.trackFormat?.height)
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(500))
+        assertTrue(pick.isTrackExcluded(2, android.os.SystemClock.elapsedRealtime()))
+        assertTrue(pick.excludeTrack(0, 10_000))
+        assertEquals(480, next(2 * segmentUs).chunk?.trackFormat?.height)
     }
 
     @Test fun aGapAfterFastReadsDoesNotSacrificeAPartialSegment() {
