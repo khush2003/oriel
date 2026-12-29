@@ -14,7 +14,7 @@ dependencies {
     api("io.ktor:ktor-serialization-kotlinx-json:3.6.2")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
-    api("com.squareup.okhttp3:okhttp:5.5.0")
+    api("com.squareup.okhttp3:okhttp:5.5.1")
 
     testImplementation(kotlin("test"))
 }
