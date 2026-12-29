@@ -15,6 +15,11 @@ val hostQuickJs = tasks.register<Sync>("hostQuickJs") {
     includeEmptyDirs = false
 }
 
+// CodeQL's own set-up runs a plain `assemble`; the debug variant is all the code it has to see, without R8.
+if (System.getenv("CODEQL_ACTION_VERSION") != null) {
+    androidComponents { beforeVariants { it.enable = it.buildType == "debug" } }
+}
+
 android {
     namespace = "app.oriel"
     // Compose is compiled against 37.1; runtime behaviour targets 36.

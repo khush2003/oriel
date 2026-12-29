@@ -65,7 +65,7 @@ jobs:
       - name: Verify
         run: scripts/verify.sh
       - name: Release build (R8, unsigned)
-        run: ./gradlew '-Dorg.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8' :app:assembleRelease
+        run: ./gradlew :app:assembleRelease
       - name: Keep screenshots and reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
