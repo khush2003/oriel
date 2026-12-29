@@ -101,7 +101,7 @@ on each of those three paths.
 The first-frame column measures when the player starts playing. The server speaks
 HTTP/1.1 and nothing is decoded. The audio cases consume samples with a fake renderer. A timer models the 4.5 s wait for another file to become usable.
 The waste estimate counts canceled loads retried at a different height and can miss restarts.
-`PlaybackResilienceTest` runs eighteen shorter cases in every build, including a fast line at 4×,
+`PlaybackResilienceTest` runs nineteen shorter cases in every build, including a fast line at 4×,
 an eight-second outage on separate files, a bursty start and a socket going silent on HLS.
 It checks the drop at all three speeds and the climb to 1080p on a fast connection.
 `PlaybackTransitionTest` lowers and restores the quality ceiling during an outage on HLS and

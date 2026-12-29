@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.source.chunk.ContainerMediaChunk
 import androidx.media3.exoplayer.source.chunk.MediaChunk
 import androidx.media3.exoplayer.source.chunk.MediaChunkIterator
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.trackselection.ForwardingTrackSelection
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.ChunkIndex
@@ -42,6 +43,14 @@ internal class RungChunkSource(
     private var speed = 1f
     private var awaitingUpgrade = false
 
+    // MergingMediaPeriod wraps the selection to map formats back to the video track group.
+    private val policy: RungSelection?
+        get() {
+            var pick = selection
+            while (pick is ForwardingTrackSelection) pick = pick.wrappedInstance
+            return pick as? RungSelection
+        }
+
     init {
         extractors[0] = ladder.opening.openingExtractor
         ladder.opening.openingExtractor = null
@@ -49,6 +58,7 @@ internal class RungChunkSource(
 
     fun select(selection: ExoTrackSelection) {
         this.selection = selection
+        lookedAt = -LOOK_MS
     }
 
     override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters): Long {
@@ -77,14 +87,7 @@ internal class RungChunkSource(
         val now = SystemClock.elapsedRealtime()
         if (loading != null && now - lookedAt < LOOK_MS) return
         lookedAt = now
-        // With none of them ready (a ceiling under the height it opened on) the pick is left free: the one it takes is waited for.
-        if (picked().any { ladder.ready(it) && ladder.compatible(it) }) {
-            for (i in 0 until selection.length()) {
-                val rung = ladder.rungs[selection.getIndexInTrackGroup(i)]
-                if (!ladder.compatible(rung)) selection.excludeTrack(i, BROKEN_MS)
-                else if (!ladder.ready(rung)) selection.excludeTrack(i, NOT_READY_MS)
-            }
-        }
+        policy?.refreshFiles(ladder)
         prepareFit()
     }
 
@@ -95,7 +98,7 @@ internal class RungChunkSource(
         val available = (meter.bitrateEstimate * share / speed).toLong()
         val candidates = picked().filter(ladder::compatible)
         val top = candidates.firstOrNull() ?: return
-        val carries = (selection as? RungSelection)?.fileBudget(available, top.format.bitrate) ?: (available * RungSelection.FRACTION).toLong()
+        val carries = policy?.fileBudget(available, top.format.bitrate) ?: (available * RungSelection.FRACTION).toLong()
         val fit = Rungs.worth(candidates, carries, ladder::ready) ?: return
         // On mobile, prepare a replacement only after measuring the line or when no allowed file is ready.
         val upgrade = fit.height > ladder.opening.height
@@ -107,7 +110,7 @@ internal class RungChunkSource(
 
     /** The rungs the pick is made among, highest first: a ceiling leaves some out. */
     private fun picked(): List<Rung> = (0 until selection.length())
-        .filter { (selection as? RungSelection)?.allowed(it) != false }
+        .filter { policy?.allowed(it) != false }
         .map { ladder.rungs[selection.getIndexInTrackGroup(it)] }.sortedByDescending { it.height }
 
     override fun getNextChunk(loadingInfo: LoadingInfo, loadPositionUs: Long, queue: List<MediaChunk>, out: ChunkHolder) {
@@ -153,7 +156,7 @@ internal class RungChunkSource(
 
     private fun canWaitForUpgrade(info: LoadingInfo, aheadUs: Long): Boolean {
         if (info.rebufferedSince(SystemClock.elapsedRealtime() - UPGRADE_MS)) return false
-        val lead = if (info.playbackPositionUs == 0L) (selection as? RungSelection)?.openingLeadUs(speed, separate = true) else null
+        val lead = if (info.playbackPositionUs == 0L) policy?.openingLeadUs(speed, separate = true) else null
         return aheadUs >= maxOf((Rungs.FILE_LEAD_US * speed).toLong(), lead ?: 0L)
     }
 
@@ -209,8 +212,6 @@ internal class RungChunkSource(
 
     private companion object {
         const val LOOK_MS = 250L
-        // The clock can advance between checking the ladder and evaluating a cancellation.
-        const val NOT_READY_MS = LOOK_MS + 50L
         const val UPGRADE_MS = 10_000L
         const val MISALIGNED_MS = 1_000L
         const val BROKEN_MS = 60L * 60_000
