@@ -70,6 +70,15 @@ class RungSelectionTest {
         override fun isLoadCompleted() = false
     }
 
+    @Test fun aManualPickCanPrepareTheCeilingInsideAutosMargin() {
+        val files = listOf(0, 1, 2).map { Rung(heights[it], group.getFormat(it), Rungs.uri("invented", heights[it])) }
+        fun prepare(available: Long) = Rungs.worth(files, selection.fileBudget(available, bitrates[0])) { it.height <= 720 }
+        assertEquals(null, prepare(5_000_000))
+        hold = true
+        assertEquals(1080, prepare(5_000_000)?.height)
+        assertEquals(null, prepare(4_000_000))
+    }
+
     @Test fun waitingForAnUpgradeAllowsLongOpeningSegmentsAndRefillsToFinish() {
         val streams = object : RungStreams {
             override val throughput = this@RungSelectionTest.throughput

@@ -77,6 +77,10 @@ internal class RungSelection(
     /** While a pick is made with enough in hand to ride out a dip. */
     private var comfortable = false
 
+    /** A manual target can use the full line once buffered, so its file must be available by then. */
+    fun fileBudget(available: Long, target: Int): Long =
+        if (hold() && target <= available) available else (available * FRACTION).toLong()
+
     fun allowed(index: Int) = limit.tracks?.contains(getIndexInTrackGroup(index)) != false
 
     override fun isTrackExcluded(index: Int, nowMs: Long): Boolean {

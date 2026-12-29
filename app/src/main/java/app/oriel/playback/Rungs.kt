@@ -1,5 +1,6 @@
 package app.oriel.playback
 
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -9,6 +10,7 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.TrackGroup
+import androidx.media3.common.util.CodecSpecificDataUtil
 import androidx.media3.common.util.MediaFormatUtil
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
@@ -133,11 +135,13 @@ internal object Rungs {
         return segments.coerceAtLeast(2) * segmentUs
     }
 
-    /** Scaling a rounded 854×480 literally would put 1080p one pixel over the 1920 limit. */
+    private val LONG_EDGES = intArrayOf(256, 426, 640, 854, 1280, 1920, 2560, 3840)
+
+    /** Both dimensions of the opening may be rounded by one pixel, including on cropped videos. */
     fun scaledWidth(width: Int, own: Int, height: Int): Int {
-        val standard = kotlin.math.abs(width * 9L - own * 16L) <= 9
-        val halfWidth = if (standard) (height * 8L + 4) / 9 else (width.toLong() * height + own) / (2L * own)
-        return halfWidth.toInt().coerceAtLeast(1) * 2
+        val scaled = width.toLong() * height
+        val edge = LONG_EDGES.firstOrNull { kotlin.math.abs(scaled - it.toLong() * own) <= it + height }
+        return edge ?: ((scaled + own) / (2L * own)).toInt().coerceAtLeast(1) * 2
     }
 
     // A peak from the opening file's btrt would override every estimated average.
@@ -155,6 +159,11 @@ internal object Rungs {
 
     private fun hardwareDecoder(actual: Format): Boolean = try {
         val format = MediaFormatUtil.createMediaFormatFromFormat(actual)
+        CodecSpecificDataUtil.getMediaCodecProfileAndLevel(actual)?.let {
+            if (!it.isSupportableByMediaCodec) return false
+            format.setInteger(MediaFormat.KEY_PROFILE, it.profile)
+            format.setInteger(MediaFormat.KEY_LEVEL, it.level)
+        }
         MediaCodecUtil.getDecoderInfos(requireNotNull(actual.sampleMimeType), false, false).any {
             it.hardwareAccelerated && it.capabilities?.isFormatSupported(format) == true
         }
@@ -199,11 +208,12 @@ internal object Rungs {
 
     /**
      * The rung worth getting ready when the line carries [carriesBps]: the highest it carries, unless
-     * one already [ready] is within a step of it. Each rung is a resolve, so not every step is taken.
+     * one already [ready] is within a step of it. Always prepare the ceiling when it fits.
      */
     fun worth(rungs: List<Rung>, carriesBps: Long, ready: (Rung) -> Boolean): Rung? {
         val fit = rungs.firstOrNull { it.format.bitrate <= carriesBps } ?: rungs.last()
         if (ready(fit)) return null
+        if (fit === rungs.first()) return fit
         val best = rungs.firstOrNull { it.format.bitrate <= carriesBps && ready(it) } ?: return fit
         return fit.takeIf { it.height * 5 > best.height * 7 }
     }

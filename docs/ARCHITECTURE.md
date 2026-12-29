@@ -104,7 +104,7 @@ the same position once a lower height is ready. After playback starts, gaps shor
 1.5 seconds preserve the buffer samples. During a stall, the active video transfer can
 lower the estimate used for the restart. A lower-quality restart uses the normal start
 threshold while the estimate is uncertain. SABR and unindexed files require a restart to step down.
-After repeated stalls, `Refill` relaxes the wait to two seconds of playout when the buffer
+After a stall, `Refill` relaxes the wait to two seconds of playout when the buffer
 grows at least 25% faster than playback for two consecutive 700 ms samples.
 Measure any change to these with the playback lab ([QA.md](QA.md#playback-lab)). Persisted user data
 has migration rules in CONTRIBUTING; disposable cached pages use a cache version instead.

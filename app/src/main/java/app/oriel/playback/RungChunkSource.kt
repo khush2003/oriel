@@ -63,7 +63,7 @@ internal class RungChunkSource(
 
     override fun getPreferredQueueSize(playbackPositionUs: Long, queue: List<MediaChunk>): Int {
         if (selection.length() < 2) return queue.size
-        look(null)
+        if (SystemClock.elapsedRealtime() - lookedAt >= LOOK_MS) look(null)
         return selection.evaluateQueueSize(playbackPositionUs, queue)
     }
 
@@ -82,7 +82,7 @@ internal class RungChunkSource(
             for (i in 0 until selection.length()) {
                 val rung = ladder.rungs[selection.getIndexInTrackGroup(i)]
                 if (!ladder.compatible(rung)) selection.excludeTrack(i, BROKEN_MS)
-                else if (!ladder.ready(rung)) selection.excludeTrack(i, LOOK_MS)
+                else if (!ladder.ready(rung)) selection.excludeTrack(i, NOT_READY_MS)
             }
         }
         prepareFit()
@@ -92,9 +92,10 @@ internal class RungChunkSource(
         awaitingUpgrade = false
         val index = ladder.opening.index ?: return
         val share = RungSelection.transferShare(index.durationUs / index.length, speed, ladder.throughput.latencyMs() ?: 0, thin = false)
-        val carries = (meter.bitrateEstimate * RungSelection.FRACTION * share / speed).toLong()
+        val available = (meter.bitrateEstimate * share / speed).toLong()
         val candidates = picked().filter(ladder::compatible)
-        if (candidates.isEmpty()) return
+        val top = candidates.firstOrNull() ?: return
+        val carries = (selection as? RungSelection)?.fileBudget(available, top.format.bitrate) ?: (available * RungSelection.FRACTION).toLong()
         val fit = Rungs.worth(candidates, carries, ladder::ready) ?: return
         // On mobile, prepare a replacement only after measuring the line or when no allowed file is ready.
         val upgrade = fit.height > ladder.opening.height
@@ -208,6 +209,8 @@ internal class RungChunkSource(
 
     private companion object {
         const val LOOK_MS = 250L
+        // The clock can advance between checking the ladder and evaluating a cancellation.
+        const val NOT_READY_MS = LOOK_MS + 50L
         const val UPGRADE_MS = 10_000L
         const val MISALIGNED_MS = 1_000L
         const val BROKEN_MS = 60L * 60_000

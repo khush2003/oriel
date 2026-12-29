@@ -116,6 +116,11 @@ class RungsTest {
         for (height in listOf(720, 1080, 1440, 2160)) {
             assertEquals((height * 16 + 8) / 9, Rungs.scaledWidth(854, 480, height))
         }
+        assertEquals(1920, Rungs.scaledWidth(854, 426, 960))
+        assertEquals(1920, Rungs.scaledWidth(854, 360, 810))
+        assertEquals(1920, Rungs.scaledWidth(854, 362, 816))
+        assertEquals(1920, Rungs.scaledWidth(854, 384, 864))
+        assertEquals(1920, Rungs.scaledWidth(854, 462, 1040))
         assertEquals(960, Rungs.scaledWidth(640, 480, 720))
         assertEquals(1440, Rungs.scaledWidth(960, 480, 720))
     }
@@ -208,6 +213,7 @@ class RungsTest {
     fun aRungIsMadeReadyWhenTheLineCallsForItAndNoneNearItIs() {
         val rungs = rungs(1440, 1080, 720, 480, 360, 240, 144)
         val ready = setOf(rungs[0], rungs[4])
+        assertSame(rungs[0], Rungs.worth(rungs, 20_000_000) { it.height == 1080 })
         // The line carries 720p: 360p is all that's ready under it.
         assertSame(rungs[2], Rungs.worth(rungs, 3_000_000, ready::contains))
         // It carries the top, which is ready.
